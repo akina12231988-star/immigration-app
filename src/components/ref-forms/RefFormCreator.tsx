@@ -21,12 +21,18 @@ import {
   refFormCircles,
   refFormInitialText,
   refFormName,
+  REF_FORM_PHOTO_MAX_ZOOM,
+  formatRefFormPhotoCrop,
+  parseRefFormPhotoCrop,
+  refFormPhotoBox,
+  refFormPhotoPlacement,
   type RefFormEdits,
   type RefFormItem,
 } from "@/lib/ref-form";
 import { downloadBlob } from "@/lib/onboarding-pdf";
 import { useRefFormTemplates } from "./RefFormPanel";
 import { saveRefFormLayout } from "@/app/(app)/ref-forms/actions";
+import { getWorkerPhotoUrl } from "@/app/(app)/workers/actions";
 import { WorkerCardCheckPanel } from "./WorkerCardCheckPanel";
 import { SupportRosterPicker } from "./SupportRosterPicker";
 
@@ -89,6 +95,8 @@ export function RefFormCreator({
     () => layout.filter((i) => (isRefFormCircle(i.kind) && refFormCircleShown(i.kind, gender)) || i.kind === "check"),
     [layout, gender],
   );
+  // 顔写真の枠（申請書の写真欄）。写真は画面の上に重ねて出し、動かす・拡大してトリミングする
+  const photoItems = useMemo(() => layout.filter((i) => i.kind === "photo"), [layout]);
   // 自動で入る文字（氏名・生年月日・所属機関など）。文字の大きさだけこの画面で変えられる
   const autoTextItems = useMemo(
     () =>
@@ -99,6 +107,7 @@ export function RefFormCreator({
           !isRefFormMark(i.kind) &&
           i.kind !== "check" &&
           i.kind !== "strike" &&
+          i.kind !== "photo" &&
           !i.kind.startsWith("p117_check_"),
       ),
     [layout],
@@ -175,7 +184,13 @@ export function RefFormCreator({
       const draft = row && (!row.template_id || row.template_id === templateId) ? normalizeRefFormEdits(row) : null;
       const org = normalizeRefFormEdits({ texts: (o.data as { texts: unknown } | null)?.texts }).texts;
       setOrgTexts(org);
-      setTexts(Object.fromEntries(textItems.map((i) => [i.id, refFormInitialText(i, draft?.texts ?? {}, org)])));
+      setTexts({
+        ...Object.fromEntries(textItems.map((i) => [i.id, refFormInitialText(i, draft?.texts ?? {}, org)])),
+        // 顔写真のトリミング（拡大率,横のずれ,縦のずれ）。一時保存が無ければ枠いっぱい・真ん中
+        ...Object.fromEntries(
+          photoItems.filter((i) => draft?.texts && i.id in draft.texts).map((i) => [i.id, draft!.texts[i.id]]),
+        ),
+      });
       setMoves(draft?.moves ?? {});
       setSizes(draft?.sizes ?? {});
       setBgSizes(draft?.sizes ?? {});
@@ -186,7 +201,7 @@ export function RefFormCreator({
     return () => {
       cancelled = true;
     };
-  }, [templateId, workerId, todoNo, formKey, orgId, textItems]);
+  }, [templateId, workerId, todoNo, formKey, orgId, textItems, photoItems]);
 
   // いまの入力内容（印刷・PDF・一時保存に使う）
   const edits = (): RefFormEdits => ({ texts, moves, off, sizes });
@@ -243,7 +258,62 @@ export function RefFormCreator({
   }, [autoSizesKey]);
 
   // 下に敷く PDF: 自動で入る項目だけを書き込んだもの（自由な文字と○は画面の上に重ねて出す）
-  const baseOff = useMemo(() => [...textItems, ...circleItems].map((i) => i.id), [textItems, circleItems]);
+  const baseOff = useMemo(
+    () => [...textItems, ...circleItems, ...photoItems].map((i) => i.id),
+    [textItems, circleItems, photoItems],
+  );
+
+  // 顔写真（外国人詳細の顔写真）。枠がある様式のときだけ読む
+  const [photo, setPhoto] = useState<{ url: string; w: number; h: number } | null | "none">(null);
+  useEffect(() => {
+    if (photoItems.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      const { data } = await createClient().from("workers").select("photo_path").eq("id", workerId).maybeSingle();
+      const url = await getWorkerPhotoUrl((data as { photo_path: string | null } | null)?.photo_path ?? null);
+      if (cancelled) return;
+      if (!url) {
+        setPhoto("none");
+        return;
+      }
+      const img = new Image();
+      img.onload = () => !cancelled && setPhoto({ url, w: img.naturalWidth, h: img.naturalHeight });
+      img.onerror = () => !cancelled && setPhoto("none");
+      img.src = url;
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [photoItems.length, workerId]);
+  const cropOf = (i: RefFormItem) => parseRefFormPhotoCrop(texts[i.id]);
+  const setCrop = (i: RefFormItem, next: { zoom: number; ox: number; oy: number }) => {
+    if (!photo || photo === "none") return;
+    const fixed = refFormPhotoPlacement(refFormPhotoBox(i), photo, next).crop;
+    setTexts((t) => ({ ...t, [i.id]: formatRefFormPhotoCrop(fixed) }));
+  };
+  // 写真をドラッグして動かす（枠の大きさに対する割合で残す）
+  const photoDrag = useRef<{ item: RefFormItem; sx: number; sy: number; ox: number; oy: number; zoom: number } | null>(null);
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      const d = photoDrag.current;
+      if (!d) return;
+      const box = refFormPhotoBox(d.item);
+      setCrop(d.item, {
+        zoom: d.zoom,
+        ox: d.ox + (e.clientX - d.sx) / scale / box.w,
+        oy: d.oy + (e.clientY - d.sy) / scale / box.h,
+      });
+    };
+    const onUp = () => {
+      photoDrag.current = null;
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+  });
   useEffect(() => {
     if (!templateId) return;
     let cancelled = false;
@@ -588,6 +658,70 @@ export function RefFormCreator({
                         />
                       </div>
                     ))}
+                  {photoItems
+                    .filter((i) => i.page === pi && !off.includes(i.id))
+                    .map((i) => {
+                      const box = refFormPhotoBox(i);
+                      const p = posOf(i);
+                      const crop = cropOf(i);
+                      const pl = photo && photo !== "none" ? refFormPhotoPlacement(box, photo, crop) : null;
+                      return (
+                        <div key={i.id} className="absolute" style={{ left: p.x * scale, top: p.y * scale, width: box.w * scale }}>
+                          <div
+                            title="ドラッグで写真を動かせます（マウスのホイールで拡大・縮小）"
+                            className="relative cursor-grab touch-none overflow-hidden border border-dashed border-seal bg-white active:cursor-grabbing"
+                            style={{ width: box.w * scale, height: box.h * scale }}
+                            onPointerDown={(e) => {
+                              if (!pl) return;
+                              e.preventDefault();
+                              photoDrag.current = { item: i, sx: e.clientX, sy: e.clientY, ox: pl.crop.ox, oy: pl.crop.oy, zoom: crop.zoom };
+                            }}
+                            onWheel={(e) => {
+                              if (!pl) return;
+                              e.preventDefault();
+                              setCrop(i, { ...pl.crop, zoom: Math.min(REF_FORM_PHOTO_MAX_ZOOM, Math.max(1, crop.zoom * (e.deltaY < 0 ? 1.05 : 1 / 1.05))) });
+                            }}
+                          >
+                            {pl && photo && photo !== "none" ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={photo.url}
+                                alt="顔写真"
+                                draggable={false}
+                                className="pointer-events-none absolute max-w-none select-none"
+                                style={{ left: pl.x * scale, top: pl.y * scale, width: pl.w * scale, height: pl.h * scale }}
+                              />
+                            ) : (
+                              <span className="flex h-full items-center justify-center p-1 text-center text-[10px] text-seal">
+                                {photo === "none" ? "顔写真が未登録です（外国人詳細で登録）" : "顔写真を読み込み中…"}
+                              </span>
+                            )}
+                          </div>
+                          {pl && (
+                            <div className="mt-0.5 flex items-center gap-1 rounded bg-surface/95 px-1 py-0.5 text-[10px] shadow" data-print-hide>
+                              <span className="font-bold text-muted">拡大</span>
+                              <input
+                                type="range"
+                                min={1}
+                                max={REF_FORM_PHOTO_MAX_ZOOM}
+                                step={0.01}
+                                value={crop.zoom}
+                                aria-label="顔写真の拡大"
+                                onChange={(e) => setCrop(i, { ...pl.crop, zoom: Number(e.target.value) })}
+                                className="min-w-0 flex-1"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setTexts((t) => ({ ...t, [i.id]: formatRefFormPhotoCrop({ zoom: 1, ox: 0, oy: 0 }) }))}
+                                className="shrink-0 rounded border border-border px-1 font-bold text-brand"
+                              >
+                                戻す
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   {circleItems
                     .filter((i) => i.page === pi && !off.includes(i.id))
                     .map((i) => (

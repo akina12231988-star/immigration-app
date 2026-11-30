@@ -165,6 +165,12 @@ async function makePdf(sp: URLSearchParams, posted: Record<string, RefFormEdits>
         planDates: withDerivedPlanDates(await planDates(supabase, workerId, sp.get("todoNo") ?? "")),
       };
       data.docDate = data.planDates?.doc ?? "";
+      // 顔写真（申請書の写真欄）。顔写真の枠がある様式のときだけ読む
+      const photoPath = s("photo_path");
+      if (photoPath && targetsHavePhoto(templates, keys)) {
+        const { data: pb } = await admin.storage.from("app-files").download(photoPath);
+        data.photo = pb ? new Uint8Array(await pb.arrayBuffer()) : null;
+      }
       // 紹介手数料（1-16号）。作るときに画面で入れた金額
       data.referralFee = sp.get("fee") ?? "";
       const cw = await currentWage(supabase, workerId, orgId || null);
@@ -367,4 +373,9 @@ async function load117(
   } catch {
     return {};
   }
+}
+
+// 作る様式のどれかに顔写真の枠があるか（無ければ写真を読まない）
+function targetsHavePhoto(templates: { form_key: string; layout: unknown }[], keys: string[]): boolean {
+  return templates.some((t) => keys.includes(t.form_key) && normalizeRefFormLayout(t.layout).some((i) => i.kind === "photo"));
 }

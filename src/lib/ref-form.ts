@@ -1,4 +1,4 @@
-import { PDFDocument, rgb, type PDFFont, type PDFPage } from "pdf-lib";
+import { PDFDocument, clip, endPath, popGraphicsState, pushGraphicsState, rectangle, rgb, type PDFFont, type PDFImage, type PDFPage } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import { birthSeireki, birthWareki } from "@/lib/person-copy";
 import { warekiDate } from "@/lib/dependents";
@@ -18,7 +18,10 @@ import { P117_FIELDS, type P117Key } from "@/lib/ref-form-117";
 // 参考様式でもアプリで作らないので、ひな形の欄を出さない。
 // ただし健康診断個人票（1-3号）は病院で書いてもらう本人の言語の様式をこちらで用意するので、ひな形を使う
 const REF_FORM_ALSO_COLLECTED = new Set(["t1-8-1"]);
+// 参考様式ではないが、ひな形で作る申請書（在留期間更新許可申請書・特定技能2号用）
+export const APPLICATION_FORM_REF_KEYS = new Set(["v2-3"]);
 export function isRefFormItem(item: Pick<SubmissionItem, "formNo" | "key">): boolean {
+  if (APPLICATION_FORM_REF_KEYS.has(item.key)) return true;
   if (!/参考様式/.test(item.formNo)) return false;
   return REF_FORM_ALSO_COLLECTED.has(canonicalSubmissionKey(item.key)) || (submissionLink(item.key)?.docs ?? []).length === 0;
 }
@@ -27,6 +30,7 @@ export const REF_FORM_ITEMS: SubmissionItem[] = SUBMISSION_ITEMS.filter(isRefFor
 // 様式の短い名前（例: 参考様式第1-4号）
 export function refFormName(key: string): string {
   if (key in EXTRA_REF_FORMS) return EXTRA_REF_FORMS[key];
+  if (key === "v2-3") return "在留期間更新許可申請書（特定技能2号用）";
   const it = SUBMISSION_ITEMS.find((i) => i.key === key);
   return it ? it.formNo.replace(/（.*$/, "") : key;
 }
@@ -58,7 +62,7 @@ export const EXTRA_REF_FORMS: Record<string, string> = {
 // 入管に出す日本語の様式なので、本人の国籍の言語の版は要らない（「◯◯語の版がありません」の注意を出さない）。
 // 登録済みのひな形から判定する isJapaneseOnlyRefForm とは別（こちらは未登録でも日本語だけ扱い）
 export function isJapaneseOnlyFormKey(key: string): boolean {
-  return key.startsWith("teiki-") || key === "shien-itaku";
+  return key.startsWith("teiki-") || key === "shien-itaku" || APPLICATION_FORM_REF_KEYS.has(key);
 }
 
 // 定期報告書の画面に出す並び（入管の提出資料一覧表のA・Bに合わせたグループ）
@@ -240,6 +244,7 @@ export const BUNDLED_REF_FORMS: Record<string, string> = {
   "s2-8": "s2-8.pdf", // 参考様式第1-32号 2号特定技能外国人の業務内容に関する誓約書
   "t3a-2": "t3a-2.pdf", // 分野参考様式第11-1号 農業・直接雇用の誓約書
   "t3a-4": "t3a-4.pdf", // 分野参考様式第11-4号 登録支援機関誓約書
+  "v2-3": "v2-3.pdf", // 別記第30号の2様式 在留期間更新許可申請書（特定技能2号用。2026-11-30 に利用者からもらった）
 };
 
 // アプリに入れてある参考様式のうち、全員共通・日本語のひな形がまだ登録されていないもの
@@ -415,7 +420,8 @@ export type RefFormFieldKind =
   | "strike"
   | "circle"
   | "circle_male"
-  | "circle_female";
+  | "circle_female"
+  | "photo";
 
 export const REF_FORM_FIELDS: { kind: RefFormFieldKind; label: string; sample: string; group: string; hidden?: boolean }[] = [
   { kind: "name", label: "氏名", sample: "NGUYEN VAN A", group: "本人" },
@@ -432,6 +438,7 @@ export const REF_FORM_FIELDS: { kind: RefFormFieldKind; label: string; sample: s
   { kind: "address", label: "住所（本人）", sample: "熊本県八代市郡築四番町102-7", group: "本人" },
   { kind: "card_no", label: "在留カード番号", sample: "AB12345678CD", group: "本人" },
   { kind: "passport_no", label: "パスポート番号", sample: "C1234567", group: "本人" },
+  { kind: "photo", label: "顔写真（縦4cm×横3cm の枠。作るときにトリミング）", sample: "顔写真", group: "本人" },
   { kind: "org_name", label: "所属機関の名称", sample: "株式会社サンプル農園", group: "所属機関" },
   { kind: "org_postal", label: "所属機関の郵便番号", sample: "〒866-0000", group: "所属機関" },
   { kind: "org_address", label: "所属機関の住所", sample: "熊本県八代市本町1-1-1", group: "所属機関" },
@@ -663,6 +670,8 @@ export interface RefFormData {
   referralFee?: string;
   // 1-17号 支援計画書に記載する項目の値（prep117Values）。無ければ空欄
   p117?: Record<string, string>;
+  // 顔写真（外国人詳細の顔写真。JPEG か PNG のファイルの中身）。無ければ貼らない
+  photo?: Uint8Array | null;
   // 証明書類の請求で使う値（個人番号・税務署名・代理人）
   myNumber?: string;
   taxOfficeName?: string;
@@ -1029,6 +1038,8 @@ export function applyRefFormEdits(
       const m = edits.moves[i.id];
       const sz = edits.sizes?.[i.id];
       const moved = { ...i, ...(m ? { x: m.x, y: m.y } : {}), ...(sz ? { size: sz } : {}) };
+      // 顔写真のトリミングは、その人の一時保存の文字（拡大率,横のずれ,縦のずれ）
+      if (i.kind === "photo") return i.id in edits.texts ? { ...moved, text: edits.texts[i.id] } : moved;
       return isRefFormEditableText(i.kind) ? { ...moved, text: refFormInitialText(i, edits.texts, orgTexts) } : moved;
     });
 }
@@ -1068,7 +1079,77 @@ export function refFormCircleShown(kind: RefFormFieldKind, gender: string): bool
   return kind === "circle_male" ? sex === "male" : sex === "female";
 }
 
-function drawItem(page: PDFPage, font: PDFFont, item: RefFormItem, data: RefFormData) {
+// ---- 顔写真（申請書の写真欄。縦4cm×横3cm） ----
+// 記入位置の枠は「最大の幅」を横幅にし、高さは横幅の 4/3（縦4cm×横3cm）。既定は横3cm
+export const REF_FORM_PHOTO_DEFAULT_WIDTH = 85; // pt（30mm ≒ 85pt）
+export function refFormPhotoBox(item: Pick<RefFormItem, "maxWidth">): { w: number; h: number } {
+  const w = item.maxWidth && item.maxWidth > 0 ? item.maxWidth : REF_FORM_PHOTO_DEFAULT_WIDTH;
+  return { w, h: (w * 4) / 3 };
+}
+
+// トリミング（作成画面で決める。その人の一時保存の文字として「拡大率,横のずれ,縦のずれ」で残す）。
+// 拡大率は 1（枠いっぱい）〜4、ずれは枠の幅・高さに対する割合（写真を右・下へ動かすと正）
+export interface RefFormPhotoCrop {
+  zoom: number;
+  ox: number;
+  oy: number;
+}
+export const REF_FORM_PHOTO_MAX_ZOOM = 4;
+export function parseRefFormPhotoCrop(v: string | null | undefined): RefFormPhotoCrop {
+  const [z, x, y] = (v ?? "").split(",").map((n) => Number(n));
+  const fin = (n: number, d: number) => (Number.isFinite(n) ? n : d);
+  return { zoom: Math.min(REF_FORM_PHOTO_MAX_ZOOM, Math.max(1, fin(z, 1))), ox: fin(x, 0), oy: fin(y, 0) };
+}
+export function formatRefFormPhotoCrop(c: RefFormPhotoCrop): string {
+  const r = (n: number) => Math.round(n * 1000) / 1000;
+  return `${r(c.zoom)},${r(c.ox)},${r(c.oy)}`;
+}
+
+// 枠（w×h）に写真（iw×ih）を置く位置と大きさ（枠の左上からの距離）。
+// 拡大率1で枠いっぱい（はみ出す所は切る）。ずれは、枠に空きができないところまでに収める
+export function refFormPhotoPlacement(
+  box: { w: number; h: number },
+  img: { w: number; h: number },
+  crop: RefFormPhotoCrop,
+): { x: number; y: number; w: number; h: number; crop: RefFormPhotoCrop } {
+  const s = Math.max(box.w / img.w, box.h / img.h) * crop.zoom;
+  const w = img.w * s;
+  const h = img.h * s;
+  const maxX = (w - box.w) / 2 / box.w;
+  const maxY = (h - box.h) / 2 / box.h;
+  const ox = Math.min(maxX, Math.max(-maxX, crop.ox));
+  const oy = Math.min(maxY, Math.max(-maxY, crop.oy));
+  return { x: (box.w - w) / 2 + ox * box.w, y: (box.h - h) / 2 + oy * box.h, w, h, crop: { zoom: crop.zoom, ox, oy } };
+}
+
+// 写真のファイルを PDF に入れる（JPEG・PNG。読めなければ null）
+async function embedPhoto(doc: PDFDocument, bytes: Uint8Array | null | undefined): Promise<PDFImage | null> {
+  if (!bytes || bytes.length < 4) return null;
+  try {
+    return bytes[0] === 0x89 && bytes[1] === 0x50 ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
+  } catch {
+    return null;
+  }
+}
+
+function drawPhoto(page: PDFPage, item: RefFormItem, image: PDFImage | null | undefined) {
+  if (!image) return;
+  const { height } = page.getSize();
+  const box = refFormPhotoBox(item);
+  const pl = refFormPhotoPlacement(box, { w: image.width, h: image.height }, parseRefFormPhotoCrop(item.text));
+  const left = item.x;
+  const bottom = height - item.y - box.h;
+  // 枠の外にはみ出す所は切る（クリップ）
+  page.pushOperators(pushGraphicsState(), rectangle(left, bottom, box.w, box.h), clip(), endPath());
+  page.drawImage(image, { x: left + pl.x, y: height - item.y - pl.y - pl.h, width: pl.w, height: pl.h });
+  page.pushOperators(popGraphicsState());
+}
+
+function drawItem(page: PDFPage, font: PDFFont, item: RefFormItem, data: RefFormData, photo?: PDFImage | null) {
+  if (item.kind === "photo") {
+    drawPhoto(page, item, photo);
+    return;
+  }
   const black = rgb(0, 0, 0);
   const { height } = page.getSize();
   // ✓（いつも書く／1-17号の住居は選んだ欄だけ）
@@ -1185,10 +1266,11 @@ export async function fillRefForm(
   doc.registerFontkit(fontkit);
   const font = await doc.embedFont(fontBytes, { subset: false });
   const pages = doc.getPages();
+  const photo = layout.some((i) => i.kind === "photo") ? await embedPhoto(doc, data.photo) : null;
   for (const item of layout) {
     if (offIds?.has(item.id)) continue;
     const page = pages[item.page];
-    if (page) drawItem(page, font, item, data);
+    if (page) drawItem(page, font, item, data, photo);
   }
   after?.(doc, font);
   return doc;
@@ -1211,6 +1293,8 @@ export async function fillRefFormsMerged(
   const out = await PDFDocument.create();
   out.registerFontkit(fontkit);
   const font = await out.embedFont(fontBytes, { subset: false });
+  // 顔写真は同じ写真なら1回だけ入れる
+  const photos = new Map<Uint8Array, PDFImage | null>();
   for (const part of parts) {
     const src = await PDFDocument.load(part.pdfBytes, { ignoreEncryption: true });
     const count = src.getPageCount();
@@ -1223,10 +1307,16 @@ export async function fillRefFormsMerged(
       out.addPage(p);
       pageOf.set(idx[n], p);
     });
+    let photo: PDFImage | null = null;
+    const pb = part.data.photo;
+    if (pb && part.layout.some((i) => i.kind === "photo")) {
+      if (!photos.has(pb)) photos.set(pb, await embedPhoto(out, pb));
+      photo = photos.get(pb) ?? null;
+    }
     for (const item of part.layout) {
       if (part.offIds?.has(item.id)) continue;
       const page = pageOf.get(item.page);
-      if (page) drawItem(page, font, item, part.data);
+      if (page) drawItem(page, font, item, part.data, photo);
     }
     part.after?.(out, font);
   }

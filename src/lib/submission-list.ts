@@ -268,7 +268,7 @@ export const RENEWAL_SAME_AS_SSW1: Record<string, string> = {
 export const SSW2_RENEWAL_SAME: Record<string, string> = {
   "v2-1": "t1-1",
   "v2-2": "t1-2",
-  "v2-3": "t1-3",
+  // 3（在留期間更新許可申請書・特定技能2号用）は、ひな形を1号の申請書と分けるため自分のキーのまま（下の SUBMISSION_LINKS・見当）
   "v2-4": "t1-5",
   "v2-5-1": "t1-6-1",
   "v2-5-2": "t1-6-2",
@@ -323,6 +323,8 @@ export function suggestSubmissionMark(key: string, c: SubmissionContext): Submit
   switch (key) {
     case "s2-8": // 2号の業務内容に関する誓約書（○）
     case "s2a-1": // 2号農業技能測定試験の合格証明書
+      return "有";
+    case "v2-3": // 在留期間更新許可申請書（特定技能2号用。○）
       return "有";
     case "s2-19": // 技能移転に係る申告書（技能実習をしていたか）は選んでもらう
       return null;
@@ -504,6 +506,8 @@ export const SUBMISSION_LINKS: Record<string, SubmissionLink> = {
   // 2号だけの書類（1号と同じ書類は SSW2_SAME_AS_SSW1 で1号の揃え方を使う）
   "s2a-1": { docs: ["cert_ssw2"] },
   "s2-20": { docs: ["suisenjo"], extraAttach: true },
+  // 2号の更新の申請書（ひな形で作れる。この行に添付する）
+  "v2-3": { section: { anchor: "prep-copy", label: "申請書に貼る情報" } },
 };
 
 // 書類の揃え方（2号の書類は1号の同じ書類の揃え方。2号だけの書類はその書類の分）
