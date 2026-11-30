@@ -555,6 +555,33 @@ export function addMonthsDate(dateStr: string, months: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+// 保険料（加入タイプA・100％補償期間なし）。加入月数 → 円（申込サイトの表示）。
+// 料金表をもらうまでは、申込サイトの画面で分かった月数だけ（2026-11-30）
+export const SSW_PREMIUM_A: Record<number, number> = {
+  8: 6140,
+  9: 6840,
+  10: 7500,
+  11: 8180,
+};
+export function sswPremium(months: number | null | undefined): number | null {
+  return months ? (SSW_PREMIUM_A[months] ?? null) : null;
+}
+// 保険料の合計。金額が分からない月数の人は数に入れず、その人数を返す
+export function sswPremiumTotal(monthsList: (number | null)[]): { total: number; counted: number; unknown: number } {
+  let total = 0;
+  let counted = 0;
+  let unknown = 0;
+  for (const m of monthsList) {
+    const yen = sswPremium(m);
+    if (yen == null) unknown += 1;
+    else {
+      total += yen;
+      counted += 1;
+    }
+  }
+  return { total, counted, unknown };
+}
+
 // 保険始期希望日（着金日以降）から在留期限までをカバーするのに必要な加入月数。
 // 「始期＋n ヶ月」が在留期限以上になる最小の n（1〜36）を返す。
 // 在留期限が未登録のとき、または始期が在留期限を過ぎているときは null
