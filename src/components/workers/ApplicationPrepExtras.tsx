@@ -56,6 +56,7 @@ import {
   listPlanDates,
   updatePlanDates,
   upsertPlanDates,
+  planDatesIsForTodo,
   type SavedPlanDates,
 } from "@/lib/supabase/queries/plan-dates";
 import {
@@ -1564,47 +1565,104 @@ export function SavedPlanDatesSection({
     };
   }, [workerId, todoNo]);
 
+  // 入力したら自動で保存する（少し待ってから。続けて入れたら最後の内容で1回）。
+  // 保存ボタンを押さずにページを移ると消えていたため（2026-11-30）
+  const AUTOSAVE_MS = 700;
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pending = useRef<Record<string, string> | null>(null);
+  const savedRef = useRef<SavedPlanDates | null>(null);
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  useEffect(() => {
+    savedRef.current = saved;
+  }, [saved]);
+
+  const persist = async (all: Record<string, string>) => {
+    // 空にした項目は消して保存する
+    const next = Object.fromEntries(Object.entries(all).filter(([, v]) => v));
+    const cur = savedRef.current;
+    if (cur && planDatesIsForTodo(cur, todoNo)) {
+      await updatePlanDates(createClient(), cur.id, next);
+    } else {
+      // この申請（外国人×TODO番号）の保存記録がまだ無いとき（特定活動で直接入力したとき・
+      // 前の申請の日付を初期値として出しているとき）は、このTODO番号で新しく作る
+      await upsertPlanDates(createClient(), {
+        worker_id: workerId,
+        todo_no: todoNo,
+        name: cur?.name || workerName,
+        org: cur?.org ?? "",
+        is_legal: cur?.is_legal ?? false,
+        inputs: cur?.inputs ?? {},
+        dates: next,
+      });
+      const rows = await listPlanDates(createClient(), workerId);
+      const hit = rows.find((r) => planDatesIsForTodo(r, todoNo)) ?? null;
+      savedRef.current = hit;
+      setSaved(hit);
+    }
+  };
+
+  // 保存を順番に行う（前の保存が終わってから次）
+  const save = (all?: Record<string, string>) => {
+    if (timer.current) {
+      clearTimeout(timer.current);
+      timer.current = null;
+    }
+    const target = all ?? pending.current;
+    pending.current = null;
+    if (!target) return queue.current;
+    setBusy(true);
+    setError(null);
+    queue.current = queue.current
+      .then(() => persist(target))
+      .then(() => {
+        if (!pending.current) setDirty(false);
+        onSaved?.();
+      })
+      .catch((err) => {
+        setError(dbErrorMessage(err, "0107_support_plan_dates.sql", "日付の保存に失敗しました"));
+      })
+      .finally(() => {
+        if (!pending.current) setBusy(false);
+      });
+    return queue.current;
+  };
+
+  const change = (next: Record<string, string>) => {
+    setDates(next);
+    setDirty(true);
+    if (!canEdit) return;
+    pending.current = next;
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => void save(), AUTOSAVE_MS);
+  };
+
+  // まだ保存していない入力があるうちにページを閉じる・移るときは確かめる。
+  // 画面の中の移動（このコンポーネントが消えるとき）は、待たずにすぐ保存する
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty]);
+  const saveRef = useRef(save);
+  useEffect(() => {
+    saveRef.current = save;
+  });
+  useEffect(
+    () => () => {
+      if (pending.current) void saveRef.current();
+    },
+    [],
+  );
+
   // 雇用契約の年数（既定2年）。3年を選ぶと雇用終了日を雇用開始日の3年後の前日にする
   const eeYears = contractYearsOf(dates);
   const chooseContractYears = (years: number) => {
-    setDates((prev) => {
-      const next: Record<string, string> = { ...prev, [CONTRACT_YEARS_KEY]: years === 2 ? "" : String(years) };
-      if (prev.es) next.eeEnd = contractPeriodEnd(prev.es, years);
-      return next;
-    });
-    setDirty(true);
-  };
-
-  const save = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      // 空にした項目は消して保存する
-      const next = Object.fromEntries(Object.entries(dates).filter(([, v]) => v));
-      if (saved) {
-        await updatePlanDates(createClient(), saved.id, next);
-      } else {
-        // 保存記録がまだ無いとき（特定活動で直接入力したとき）は、この外国人×TODO番号で新しく作る
-        await upsertPlanDates(createClient(), {
-          worker_id: workerId,
-          todo_no: todoNo,
-          name: workerName,
-          org: "",
-          is_legal: false,
-          inputs: {},
-          dates: next,
-        });
-        const rows = await listPlanDates(createClient(), workerId);
-        setSaved(findPlanDatesForTodo(rows, todoNo));
-      }
-      setDates(next);
-      setDirty(false);
-      onSaved?.();
-    } catch (err) {
-      setError(dbErrorMessage(err, "0107_support_plan_dates.sql", "日付の保存に失敗しました"));
-    } finally {
-      setBusy(false);
-    }
+    const next: Record<string, string> = { ...dates, [CONTRACT_YEARS_KEY]: years === 2 ? "" : String(years) };
+    if (dates.es) next.eeEnd = contractPeriodEnd(dates.es, years);
+    change(next);
   };
 
   if (!loaded) return null;
@@ -1649,12 +1707,12 @@ export function SavedPlanDatesSection({
         <div className="space-y-1">
           {!saved && !tokuteiKatsudo && (
             <p className="text-[11px] text-muted">
-              保存された日付はまだありません。ここに直接入力して「日付の変更を保存」を押すか、日付計算で算出して「この結果を保存」してください。
+              保存された日付はまだありません。ここに直接入力すると自動で保存されます（日付計算で算出して「この結果を保存」することもできます）。
             </p>
           )}
           {tokuteiKatsudo && (
             <p className="text-[11px] text-muted">
-              特定活動の申請は支援計画書の日付計算を使わないため、ここに直接入力して「日付の変更を保存」を押してください。
+              特定活動の申請は支援計画書の日付計算を使わないため、ここに直接入力してください（自動で保存されます）。
             </p>
           )}
           {/* 参考様式ごとの枠に分けた一覧表。同じ日付が2つの枠に出ることがある（雇用契約日＝支援委託契約日） */}
@@ -1717,9 +1775,9 @@ export function SavedPlanDatesSection({
                             type="date"
                             value={value}
                             disabled={!canEdit}
-                            onChange={(e) => {
-                              setDates((prev) => ({ ...prev, [r.key]: e.target.value }));
-                              setDirty(true);
+                            onChange={(e) => change({ ...dates, [r.key]: e.target.value })}
+                            onBlur={() => {
+                              if (pending.current) void save();
                             }}
                             className="min-h-[32px] rounded-lg border border-border bg-surface px-2 text-xs tabular-nums disabled:opacity-60"
                           />
@@ -1735,15 +1793,9 @@ export function SavedPlanDatesSection({
               ))}
             </tbody>
           </table>
-          {canEdit && dirty && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void save()}
-              className="mt-1 rounded-lg bg-brand px-3 py-1.5 text-xs font-bold text-brand-foreground disabled:opacity-50"
-            >
-              {busy ? "保存中…" : "日付の変更を保存"}
-            </button>
+          {/* 入力すると自動で保存する。保存の状態だけ出す */}
+          {canEdit && (busy || dirty) && (
+            <p className="mt-1 text-[11px] font-bold text-muted">{busy ? "保存中…" : "まもなく保存します…"}</p>
           )}
         </div>
       )}
