@@ -10,6 +10,8 @@ import {
   REF_FORM_DATE_FMTS,
   isRefFormPlanDate,
   refFormSampleOf,
+  REF_FORM_PHOTO_DEFAULT_WIDTH,
+  refFormPhotoBox,
   refFormCellWidth,
   refFormFitLines,
   refFormLineSkip,
@@ -250,7 +252,7 @@ export function RefFormLayoutEditor({
       y: Math.round(Math.max(0, y) * 10) / 10,
       size,
       text: kind === "text" ? "" : undefined,
-      maxWidth: kind === "strike" ? REF_FORM_STRIKE_DEFAULT_LENGTH : undefined,
+      maxWidth: kind === "strike" ? REF_FORM_STRIKE_DEFAULT_LENGTH : kind === "photo" ? REF_FORM_PHOTO_DEFAULT_WIDTH : undefined,
     };
     remember();
     setItems((list) => [...list, item]);
@@ -441,7 +443,7 @@ export function RefFormLayoutEditor({
               )}
               {selected.kind !== "check" && selected.kind !== "my_number" && !isShape(selected.kind) && (
                 <label className="flex items-center gap-1">
-                  <span className="w-16">{selected.kind === "strike" ? "長さ" : "最大の幅"}</span>
+                  <span className="w-16">{selected.kind === "strike" ? "長さ" : selected.kind === "photo" ? "枠の横幅" : "最大の幅"}</span>
                   <input
                     inputMode="numeric"
                     value={selected.maxWidth ?? ""}
@@ -455,7 +457,7 @@ export function RefFormLayoutEditor({
                   <span className="text-muted">pt（PDF の上の右端の■をドラッグしても変えられます）</span>
                 </label>
               )}
-              {selected.maxWidth && selected.kind !== "my_number" && selected.kind !== "strike" && !isShape(selected.kind) && (
+              {selected.maxWidth && selected.kind !== "my_number" && selected.kind !== "strike" && selected.kind !== "photo" && !isShape(selected.kind) && (
                 <label className="flex items-center gap-1">
                   <span className="w-16">行数</span>
                   <select
@@ -475,7 +477,7 @@ export function RefFormLayoutEditor({
                   </select>
                 </label>
               )}
-              {selected.maxWidth && selected.kind !== "my_number" && selected.kind !== "strike" && !isShape(selected.kind) && (
+              {selected.maxWidth && selected.kind !== "my_number" && selected.kind !== "strike" && selected.kind !== "photo" && !isShape(selected.kind) && (
                 <label className="flex items-center gap-1">
                   <span className="w-16 leading-tight">入らないとき</span>
                   <select
@@ -491,7 +493,7 @@ export function RefFormLayoutEditor({
                   </select>
                 </label>
               )}
-              {selected.maxWidth && (selected.maxLines ?? 1) > 1 && selected.kind !== "my_number" && selected.kind !== "strike" && !isShape(selected.kind) && (
+              {selected.maxWidth && (selected.maxLines ?? 1) > 1 && selected.kind !== "my_number" && selected.kind !== "strike" && selected.kind !== "photo" && !isShape(selected.kind) && (
                 <label className="flex items-center gap-1">
                   <span className="w-16 leading-tight">短いとき</span>
                   <select
@@ -659,6 +661,18 @@ export function RefFormLayoutEditor({
                         ...(it.maxWidth && !isShape(it.kind) && !strike ? { minWidth: it.maxWidth * scale, outlineStyle: "dashed" as const } : {}),
                         // 訂正線は長さ×大きさの枠の真ん中に線を引いて見せる
                         ...(strike ? { width: refFormStrikeLength(it) * scale, height: it.size * scale } : {}),
+                        // 顔写真は縦4cm×横3cm（横幅の 4/3 の高さ）の枠で見せる
+                        ...(it.kind === "photo"
+                          ? {
+                              width: refFormPhotoBox(it).w * scale,
+                              minWidth: undefined,
+                              height: refFormPhotoBox(it).h * scale,
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              fontSize: 11,
+                            }
+                          : {}),
                       }}
                       onClick={(e) => {
                         e.stopPropagation();
