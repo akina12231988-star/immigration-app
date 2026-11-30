@@ -154,6 +154,40 @@ export const SUBMISSION_PDF_TEMPLATES: Partial<Record<SubmissionTable, Submissio
       [0, 420.7, 436.1, 684.4],
     ],
   },
+  // 「特定技能2号」に係る提出書類一覧表（在留期間更新許可申請用。令和8年8月20日改定）表紙＋第1表（3ページ）。
+  // 利用者が入管のエクセルを PDF にしたもの（2026-11-30）
+  "2r1": {
+    file: "/forms/submission-ssw2-renewal.pdf",
+    markSize: 7,
+    past: [[1, 445.9, 444.3, 420.5], [1, 445.9, 354.7, 330.9], [1, 445.9, 287.5, 263.7], [2, 445.9, 747.4, 723.6], [2, 445.9, 634, 610.2], [2, 445.9, 470.2, 446.4], [2, 445.9, 319, 295.2]],
+    cover: { page: 0, x: 292, nameY: 99.2, orgY: 64.2, maxWidth: 262 },
+    rows: [
+      [1, 418.6, 433.3, 720.8],
+      [1, 418.6, 433.3, 683],
+      [1, 418.6, 433.3, 641],
+      [1, 418.6, 433.3, 606],
+      [1, 418.6, 433.3, 582.2],
+      [1, 418.6, 433.3, 557],
+      [1, 418.6, 433.3, 526.9],
+      [1, 418.6, 433.3, 492.6],
+      [1, 418.6, 433.3, 463.2],
+      [1, 418.6, 433.3, 405.8],
+      [1, 418.6, 433.3, 327.4],
+      [1, 418.6, 433.3, 167.8],
+      [2, 418.6, 433.3, 697],
+      [2, 418.6, 433.3, 558.4],
+      [2, 418.6, 433.3, 400.9],
+      [2, 418.6, 433.3, 256],
+      [2, 418.6, 433.3, 142.6],
+      [2, 418.6, 433.3, 85.2],
+    ],
+  },
+  // 農業分野に関する必要な書類（特定技能2号・在留期間更新許可申請・直接雇用）第3表の2の1（1ページ）
+  "2r3agri": {
+    file: "/forms/submission-ssw2-renewal-agri.pdf",
+    markSize: 7,
+    rows: [[0, 420.7, 436.1, 741.8]],
+  },
 };
 
 // この一覧表を入管の様式の PDF で作れるか（出す表が全部そろっているか）
@@ -164,7 +198,7 @@ export function canFillSubmissionPdf(rows: Pick<SubmissionRow, "table">[]): bool
 
 // 書き込む表の順（表紙＋第1表 → 第3表）
 export function submissionPdfTables(rows: Pick<SubmissionRow, "table">[]): SubmissionTable[] {
-  const order: SubmissionTable[] = ["1", "3agri", "2-1", "2-3agri", "r1", "r3agri"];
+  const order: SubmissionTable[] = ["1", "3agri", "2-1", "2-3agri", "r1", "r3agri", "2r1", "2r3agri"];
   return order.filter((t) => rows.some((r) => r.table === t));
 }
 
