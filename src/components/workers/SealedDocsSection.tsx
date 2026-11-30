@@ -8,13 +8,18 @@ import { createClient } from "@/lib/supabase/client";
 import { listWorkerSealedDocs, upsertWorkerSealedDoc } from "@/lib/supabase/queries/sealed-docs";
 import { mergePdfParts, rasterizePdfInBrowser, type PdfPart } from "@/lib/pdf-merge";
 
-// 会社に印鑑をもらう書類のキー（参考様式のキーと同じ）
-const SEALED_DOC_KEYS = ["shien-itaku", "t1-5", "t1-6-1"] as const;
+// 見出しの説明に出す書類の名前
+const SEALED_DOC_LABELS: Record<string, string> = {
+  "shien-itaku": "支援委託契約書",
+  "t1-5": "特定技能雇用契約書（1-5号）",
+  "t1-6-1": "雇用条件書（1-6号）",
+};
 
 // 会社に必ず印鑑をもらう書類（支援委託契約書・特定技能雇用契約書・雇用条件書）。
 // どれも2部印刷して（1部は会社の控え）、押印してもらったらスキャンをドライブに置き、
 // そのリンクをここに貼って残す。ひな形・記入位置は参考様式と同じ仕組み
 export function SealedDocsSection({
+  docKeys,
   workerId,
   nationality,
   orgId,
@@ -22,6 +27,8 @@ export function SealedDocsSection({
   todoNo,
   canEdit,
 }: {
+  // 出す書類（参考様式のキー。sealedDocKeysFor で一覧表から決める）
+  docKeys: string[];
   workerId: string;
   nationality: string;
   orgId: string | null;
@@ -119,16 +126,16 @@ export function SealedDocsSection({
     <div className="flex flex-col gap-1.5 rounded-xl border border-brand/40 bg-brand/5 p-2 text-[11px]">
       <p className="font-bold text-brand">
         🖨 会社に印鑑をもらう書類（2部印刷・1部は会社の控え）
-        <span className={`ml-1 rounded-full px-2 py-0.5 ${SEALED_DOC_KEYS.every((k) => sealed[k]) ? "bg-status-approved-bg text-status-approved-fg" : "bg-seal/10 text-seal"}`}>
-          印鑑 {SEALED_DOC_KEYS.filter((k) => sealed[k]).length}/{SEALED_DOC_KEYS.length}件
+        <span className={`ml-1 rounded-full px-2 py-0.5 ${docKeys.every((k) => sealed[k]) ? "bg-status-approved-bg text-status-approved-fg" : "bg-seal/10 text-seal"}`}>
+          印鑑 {docKeys.filter((k) => sealed[k]).length}/{docKeys.length}件
         </span>
         <span className="ml-1 font-normal text-muted">
-          支援委託契約書・特定技能雇用契約書（1-5号）・雇用条件書（1-6号）は会社の印鑑が必要です。「2部まとめて印刷」で同じ書類が2部つながった
+          {docKeys.map((k) => SEALED_DOC_LABELS[k] ?? refFormName(k)).join("・")}は会社の印鑑が必要です。「2部まとめて印刷」で同じ書類が2部つながった
           PDF が出ます。押印してもらったらスキャンをドライブに置き、リンクを貼って保存してください。
         </span>
       </p>
       {loadNote && <p className="font-bold text-seal">{loadNote}</p>}
-      {SEALED_DOC_KEYS.map((key) => {
+      {docKeys.map((key) => {
         const template = pickRefFormTemplate(refForms.templates, key, nationality, orgId);
         const link = links[key] ?? "";
         const draft = drafts[key] ?? link;

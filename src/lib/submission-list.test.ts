@@ -212,3 +212,14 @@ describe("特定技能1号の在留期間更新の一覧表", () => {
     expect(buildSubmissionRows({}, ctx, { agri: false, renewal: true }).every((r) => r.table === "r1")).toBe(true);
   });
 });
+
+describe("会社に印鑑をもらう書類", () => {
+  it("支援委託契約書は1号の変更だけ。1号の更新・2号の変更は雇用契約書と雇用条件書だけ", async () => {
+    const { buildSubmissionRows, sealedDocKeysFor } = await import("./submission-list");
+    const ctx = { jointKind: "単独", hasKokuho: true, hasNenkin: false, flexYear: false, assen: "", nationality: "ベトナム", certPattern: "専門級" };
+    expect(sealedDocKeysFor(buildSubmissionRows({}, ctx, { agri: true }))).toEqual(["shien-itaku", "t1-5", "t1-6-1"]);
+    expect(sealedDocKeysFor(buildSubmissionRows({}, ctx, { agri: true, renewal: true }))).toEqual(["t1-5", "t1-6-1"]);
+    expect(sealedDocKeysFor(buildSubmissionRows({}, ctx, { agri: false, ssw2: true }))).toEqual(["t1-5", "t1-6-1"]);
+    expect(sealedDocKeysFor([])).toEqual([]);
+  });
+});

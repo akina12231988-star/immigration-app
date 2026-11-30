@@ -239,6 +239,15 @@ export function canonicalSubmissionKey(key: string): string {
   return SSW2_SAME_AS_SSW1[key] ?? RENEWAL_SAME_AS_SSW1[key] ?? key;
 }
 
+// 会社に印鑑をもらう書類（参考様式のキー）。一覧表の行から決める。
+// 支援委託契約書は1号の在留資格変更のときだけ（1号の更新・2号の変更では会社の印鑑をもらわない）。
+// 特定技能雇用契約書（1-5号）・雇用条件書（1-6号）は、1号の変更・1号の更新・2号の変更のどれでも印鑑が要る
+export function sealedDocKeysFor(rows: { key: string }[]): string[] {
+  if (rows.some((r) => r.key.startsWith("t1-"))) return ["shien-itaku", "t1-5", "t1-6-1"];
+  if (rows.some((r) => r.key.startsWith("u1-") || r.key.startsWith("s2-"))) return ["t1-5", "t1-6-1"];
+  return [];
+}
+
 // 二国間取決めの手続が必要な国籍（第1表 20）。2号の一覧表（令和8年8月現在）ではカンボジア・ベトナム
 export const BILATERAL_NATIONALITIES = ["カンボジア", "タイ", "ベトナム"];
 export const BILATERAL_NATIONALITIES_SSW2 = ["カンボジア", "ベトナム"];
