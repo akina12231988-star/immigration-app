@@ -208,6 +208,7 @@ import {
   prepPageKey,
   prepStatusOption,
   SSW2_APP_CONTENT,
+  SSW2_RENEWAL_APP_CONTENT,
   effectiveCertPattern,
   prepYearDocKey,
   type PrepChecklistMeta,
@@ -1654,10 +1655,12 @@ export function ApplicationPrepChecklist({
   const docLabelOf = (item: (typeof items)[number]) => prepDocLabel(item.def, docYearOf(item.def), currentReiwa);
 
   // 提出書類一覧表（在留資格変更。特定技能2号の準備なら2号の一覧表。在留期間更新なら更新の一覧表）。
-  // 更新で、いまの在留資格が特定技能2号（か、2号の申請準備・合格証の組み合わせが2号）なら2号の更新の一覧表。
+  // 準備の内容が「特定技能2号更新の準備中」か、更新でいまの在留資格が特定技能2号
+  // （か、2号の申請準備・合格証の組み合わせが2号）なら2号の更新の一覧表。
   // 保存した有／無と、申請準備の情報からの見当
   const submissionSsw2 =
     isSsw2Prep ||
+    meta.app_content === SSW2_RENEWAL_APP_CONTENT ||
     meta.cert_pattern === "特定技能2号" ||
     (meta.app_type === "更新" && isSsw2Holder(workerRow?.residence_status));
   const submissionRenewal = meta.app_type === "更新";
