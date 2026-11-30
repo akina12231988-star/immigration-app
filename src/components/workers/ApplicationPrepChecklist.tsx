@@ -263,6 +263,7 @@ import {
   type SubmissionRow,
 } from "@/lib/submission-list";
 import { PrepSubmissionList, SubmissionRowAction } from "@/components/workers/PrepSubmissionList";
+import { isSsw2Holder } from "@/lib/ssw2-instructees";
 import { ReasonLetterControl, useReasonLetters } from "@/components/workers/ReasonLetterControl";
 import { reasonLetterDocKey } from "@/lib/reason-letter";
 import { desiredResidenceStatus } from "@/lib/application-copy";
@@ -1652,10 +1653,14 @@ export function ApplicationPrepChecklist({
     : missingItems;
   const docLabelOf = (item: (typeof items)[number]) => prepDocLabel(item.def, docYearOf(item.def), currentReiwa);
 
-  // 提出書類一覧表（在留資格変更。特定技能2号の準備なら2号の一覧表。特定技能1号の在留期間更新なら更新の一覧表）。
-  // 保存した有／無と、申請準備の情報からの見当。2号の更新の一覧表はまだ入れていない
-  const submissionSsw2 = isSsw2Prep || meta.cert_pattern === "特定技能2号";
-  const submissionRenewal = meta.app_type === "更新" && !submissionSsw2;
+  // 提出書類一覧表（在留資格変更。特定技能2号の準備なら2号の一覧表。在留期間更新なら更新の一覧表）。
+  // 更新で、いまの在留資格が特定技能2号（か、2号の申請準備・合格証の組み合わせが2号）なら2号の更新の一覧表。
+  // 保存した有／無と、申請準備の情報からの見当
+  const submissionSsw2 =
+    isSsw2Prep ||
+    meta.cert_pattern === "特定技能2号" ||
+    (meta.app_type === "更新" && isSsw2Holder(workerRow?.residence_status));
+  const submissionRenewal = meta.app_type === "更新";
   const submissionRows =
     unified && current && (meta.app_type === "変更" || submissionRenewal)
       ? buildSubmissionRows(
@@ -3116,12 +3121,12 @@ export function ApplicationPrepChecklist({
       {/* 支援計画書の日付（一本化の試験中は、提出書類一覧表の上） */}
       {submissionRows && planDatesSection}
 
-      {/* 提出書類一覧表（特定技能1号・2号の在留資格変更。一本化の試験中だけ）。入管の一覧表の番号順に有／無を選び、
+      {/* 提出書類一覧表（特定技能1号・2号の在留資格変更・在留期間更新。一本化の試験中だけ）。入管の一覧表の番号順に有／無を選び、
           ○を付けて印刷する。「必要な書類の準備」のすぐ下に置く */}
       {submissionRows && (
         <PrepSection
           id="prep-list"
-          title={`提出書類一覧表（特定技能${submissionSsw2 ? "2" : "1"}号・在留資格変更）`}
+          title={`提出書類一覧表（特定技能${submissionSsw2 ? "2" : "1"}号・${submissionRenewal ? "在留期間更新" : "在留資格変更"}）`}
           tone={submissionRows.some((r) => r.mark == null) ? "alert" : "normal"}
         >
           {/* 理由書の表（0233）が無いなどで読めないとき */}

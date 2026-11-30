@@ -212,3 +212,37 @@ describe("特定技能1号の在留期間更新の一覧表", () => {
     expect(buildSubmissionRows({}, ctx, { agri: false, renewal: true }).every((r) => r.table === "r1")).toBe(true);
   });
 });
+
+describe("会社に印鑑をもらう書類", () => {
+  it("支援委託契約書は1号の変更だけ。1号の更新・2号の変更は雇用契約書と雇用条件書だけ", async () => {
+    const { buildSubmissionRows, sealedDocKeysFor } = await import("./submission-list");
+    const ctx = { jointKind: "単独", hasKokuho: true, hasNenkin: false, flexYear: false, assen: "", nationality: "ベトナム", certPattern: "専門級" };
+    expect(sealedDocKeysFor(buildSubmissionRows({}, ctx, { agri: true }))).toEqual(["shien-itaku", "t1-5", "t1-6-1"]);
+    expect(sealedDocKeysFor(buildSubmissionRows({}, ctx, { agri: true, renewal: true }))).toEqual(["t1-5", "t1-6-1"]);
+    expect(sealedDocKeysFor(buildSubmissionRows({}, ctx, { agri: false, ssw2: true }))).toEqual(["t1-5", "t1-6-1"]);
+    expect(sealedDocKeysFor([])).toEqual([]);
+  });
+});
+
+describe("特定技能2号の在留期間更新の一覧表", () => {
+  it("第1表（1〜15）と農業の第3表の2の1（1）。ほかの一覧表の同じ書類に見当・揃え方をそろえる", async () => {
+    const { buildSubmissionRows, canonicalSubmissionKey, submissionListTitle, isChangeAppSubmissionRow, sealedDocKeysFor } = await import("./submission-list");
+    const ctx = { jointKind: "単独", hasKokuho: true, hasNenkin: false, flexYear: false, assen: "", nationality: "ベトナム", certPattern: "" };
+    const rows = buildSubmissionRows({}, ctx, { agri: true, ssw2: true, renewal: true });
+    expect(rows.filter((r) => r.table === "2r1").map((r) => `${r.no}${r.sub ?? ""}`)).toEqual([
+      "1", "2", "3", "4", "5(1)", "5(2)", "5(3)", "5(4)", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15",
+    ]);
+    expect(rows.filter((r) => r.table === "2r3agri").map((r) => r.key)).toEqual(["v2a-1"]);
+    const mark = (k: string) => rows.find((r) => r.key === k)?.mark;
+    expect(mark("v2-6")).toBe("有"); // 2号の業務内容に関する誓約書
+    expect(mark("v2-10")).toBe("有"); // 国保
+    expect(mark("v2-12")).toBe("無"); // 年金なし
+    expect(mark("v2-5-3")).toBe("無"); // 変形労働時間制でない
+    expect(mark("v2a-1")).toBe("有");
+    expect(canonicalSubmissionKey("v2-6")).toBe("s2-8");
+    expect(canonicalSubmissionKey("v2-4")).toBe("t1-5");
+    expect(isChangeAppSubmissionRow("v2-3")).toBe(false);
+    expect(submissionListTitle(rows)).toEqual({ kind: "2号", title: "「特定技能２号」に係る提出書類一覧表", app: "在留期間更新許可申請" });
+    expect(sealedDocKeysFor(rows)).toEqual(["t1-5", "t1-6-1"]);
+  });
+});

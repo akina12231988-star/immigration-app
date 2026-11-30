@@ -27,6 +27,7 @@ import {
   isChangeAppSubmissionRow,
   isFieldSubmissionTable,
   canAttachToSubmissionRow,
+  sealedDocKeysFor,
   type SubmissionPast,
   type SubmissionRow,
   type SubmitMark,
@@ -128,6 +129,8 @@ export function PrepSubmissionList({
     : [];
   // 参考様式のひな形は、1号と同じ書類なら1号のキーで引く（2号でも 1-5号・1-6号 などは同じひな形）
   const refKey = (r: SubmissionRow) => canonicalSubmissionKey(r.key);
+  // 会社に印鑑をもらう書類（支援委託契約書は1号の変更だけ）
+  const sealedDocKeys = sealedDocKeysFor(rows);
   // まとめてダウンロードの言語。空なら国籍の言語（その言語の版が無い様式は日本語の版）
   const [bulkLang, setBulkLang] = useState("");
   // 紹介手数料（1-16号に書く金額・数字だけ）。この人・この申請の分をブラウザに覚えておく
@@ -484,10 +487,11 @@ export function PrepSubmissionList({
         </div>
       )}
 
-      {/* 会社に必ず印鑑をもらう書類（支援委託契約書・特定技能雇用契約書・雇用条件書）。
+      {/* 会社に必ず印鑑をもらう書類（特定技能雇用契約書・雇用条件書。支援委託契約書は1号の変更だけ）。
           2部印刷・印鑑をもらったかのチェック・押印後のドライブのリンク */}
-      {workerId && rows.some((r) => /^(t1-|u1-)/.test(r.key)) && (
+      {workerId && sealedDocKeys.length > 0 && (
         <SealedDocsSection
+          docKeys={sealedDocKeys}
           workerId={workerId}
           nationality={nationality}
           orgId={orgId}

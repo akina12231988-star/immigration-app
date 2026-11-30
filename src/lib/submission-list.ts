@@ -10,14 +10,18 @@
 // 在留期間更新許可申請用（特定技能1号。令和8年10月9日改定）も入れている（2026-11-24）
 //   第1表（更新）      … 申請人に関する必要書類（1〜14）
 //   第3表の2の1（更新） … 農業分野に関する必要な書類（直接雇用。1〜2）
+//
+// 「特定技能2号」の在留期間更新許可申請用（令和8年8月20日改定）も入れている（2026-11-30）
+//   第1表（2号・更新）      … 申請人に関する必要書類（1〜15）
+//   第3表の2の1（2号・更新） … 農業分野に関する必要な書類（直接雇用。1）
 
 export type SubmitMark = "有" | "無";
 // 1号: 第1表・第3表の13の1（農業・直接雇用）／2号: 第1表・第3表の8の1（農業・直接雇用）／
-// 1号の更新: 第1表（更新）・第3表の2の1（農業・直接雇用・更新）
-export type SubmissionTable = "1" | "3agri" | "2-1" | "2-3agri" | "r1" | "r3agri";
+// 1号の更新: 第1表（更新）・第3表の2の1（農業・直接雇用・更新）／2号の更新: 第1表（2号・更新）・第3表の2の1（2号・農業・更新）
+export type SubmissionTable = "1" | "3agri" | "2-1" | "2-3agri" | "r1" | "r3agri" | "2r1" | "2r3agri";
 
 // 画面・印刷に並べる表の順
-export const SUBMISSION_TABLE_ORDER: readonly SubmissionTable[] = ["1", "3agri", "2-1", "2-3agri", "r1", "r3agri"];
+export const SUBMISSION_TABLE_ORDER: readonly SubmissionTable[] = ["1", "3agri", "2-1", "2-3agri", "r1", "r3agri", "2r1", "2r3agri"];
 
 export interface SubmissionItem {
   key: string; // 保存のキー（例: t1-4-1 / t3a-1-1）
@@ -39,6 +43,8 @@ export const SUBMISSION_TABLE_TITLES: Record<SubmissionTable, string> = {
   "2-3agri": "第3表の8の1 農業分野に関する必要な書類（特定技能2号・直接雇用）",
   r1: "第1表 申請人に関する必要書類（特定技能1号・在留期間更新許可申請）",
   r3agri: "第3表の2の1 農業分野に関する必要な書類（特定技能1号・在留期間更新許可申請・直接雇用）",
+  "2r1": "第1表 申請人に関する必要書類（特定技能2号・在留期間更新許可申請）",
+  "2r3agri": "第3表の2の1 農業分野に関する必要な書類（特定技能2号・在留期間更新許可申請・直接雇用）",
 };
 
 const SAME_YEAR = "同一年度内に特定技能外国人を既に受け入れている機関、又は一定の実績があり適正な受入れが見込まれる機関は省略可";
@@ -179,6 +185,29 @@ export const SUBMISSION_ITEMS: SubmissionItem[] = [
     note: "登録支援機関に、1号特定技能外国人支援計画の実施の全部を委託する場合は必要。申請人に係る過去の在留諸申請で提出済み（いまも内容に変更がないもの）なら省略可",
     pastInfo: true,
   },
+
+  // ---- 特定技能2号 在留期間更新許可申請用（令和8年8月20日改定）第1表 ----
+  { key: "v2-1", table: "2r1", no: "1", label: "申請人名簿", formNo: "―", required: "△", note: "複数の外国人を同一の機関で受け入れ、同時に申請する場合は必要" },
+  { key: "v2-2", table: "2r1", no: "2", label: "「特定技能2号」に係る提出書類一覧表（在留期間更新許可申請用）", formNo: "―", required: "○", note: "第1表（表紙を含む）・第3表の1〜3のいずれか（更新は第2表不要）" },
+  { key: "v2-3", table: "2r1", no: "3", label: "在留期間更新許可申請書", formNo: "別記第30号の2様式", required: "○", note: "申請前6か月以内に撮影した写真（縦4cm×横3cm・裏面に氏名）の貼付が必要" },
+  { key: "v2-4", table: "2r1", no: "4", label: "特定技能雇用契約書の写し", formNo: "参考様式第1-5号", required: "○", note: "申請人の署名と、申請人が十分に理解できる言語での記載が必要" },
+  { key: "v2-5-1", table: "2r1", no: "5", sub: "(1)", label: "雇用条件書の写し", formNo: "参考様式第1-6号", required: "○", note: "申請人の署名と、申請人が十分に理解できる言語での記載が必要" },
+  { key: "v2-5-2", table: "2r1", no: "5", sub: "(2)", label: "賃金の支払の写し", formNo: "参考様式第1-6号別紙", required: "○", note: "申請人が十分に理解できる言語での記載が必要" },
+  { key: "v2-5-3", table: "2r1", no: "5", sub: "(3)", label: "申請人が十分に理解できる言語が併記された年間カレンダーの写し", formNo: "―", required: "△", note: "1年単位の変形労働時間制を採用している場合は必要" },
+  { key: "v2-5-4", table: "2r1", no: "5", sub: "(4)", label: "1年単位の変形労働時間制に関する協定書の写し", formNo: "―", required: "△", note: "1年単位の変形労働時間制を採用している場合は必要" },
+  { key: "v2-6", table: "2r1", no: "6", label: "2号特定技能外国人の業務内容に関する誓約書", formNo: "参考様式第1-32号", required: "○", note: "申請人の署名と、申請人が十分に理解できる言語での記載が必要" },
+  { key: "v2-7", table: "2r1", no: "7", label: "直近1年度分の申請人の個人住民税の納税証明書", formNo: "市区町村", required: "△", note: PAST_1Y, pastInfo: true },
+  { key: "v2-8", table: "2r1", no: "8", label: "納税証明書の賦課年度と同一年度の申請人の個人住民税の課税証明書", formNo: "市区町村", required: "△", note: PAST_1Y, pastInfo: true },
+  { key: "v2-9", table: "2r1", no: "9", label: "課税証明書と同一年の申請人の給与所得の源泉徴収票の写し", formNo: "―", required: "△", note: `${PAST_1Y}。源泉徴収票が複数で年末調整をしていない場合は、確定申告の上、納税証明書（その3）も必要`, pastInfo: true },
+  { key: "v2-10", table: "2r1", no: "10", label: "医療保険の資格情報（マイナポータル）の写し又は資格確認書の写し", formNo: "―", required: "△", note: `申請時点で国民健康保険の被保険者である場合は必要。${PAST_1Y}。保険者番号・記号・番号はマスキング`, pastInfo: true },
+  { key: "v2-11", table: "2r1", no: "11", label: "直近1年度分の申請人の国民健康保険料（税）納付証明書", formNo: "市区町村", required: "△", note: `申請時点で国民健康保険の被保険者である場合は必要。${PAST_1Y}`, pastInfo: true },
+  { key: "v2-12", table: "2r1", no: "12", label: "申請人の被保険者記録照会回答票", formNo: "日本年金機構又は年金事務所", required: "△", note: `申請時点で国民年金の被保険者である場合は必要。24か月分の領収証書を出す場合は省略可。${PAST_1Y}。基礎年金番号はマスキング`, pastInfo: true },
+  { key: "v2-13", table: "2r1", no: "13", label: "被保険者記録照会（納付Ⅱ）又は申請日の属する月の前々月までの24か月分の国民年金保険料領収証書の写し", formNo: "日本年金機構又は年金事務所", required: "△", note: `申請時点で国民年金の被保険者である場合は必要。${PAST_1Y}。基礎年金番号はマスキング`, pastInfo: true },
+  { key: "v2-14", table: "2r1", no: "14", label: "前回申請時に履行すべきであった公的義務に係る書類", formNo: "―", required: "△", note: "前回申請時に公的義務を履行できないとして、項番15の書類を出して履行を誓約した場合は必要" },
+  { key: "v2-15", table: "2r1", no: "15", label: "公的義務履行に関する誓約書", formNo: "参考様式第1-26号", required: "△", note: "項番7・9・11・13のいずれかに滞納がある場合は必要" },
+
+  // ---- 特定技能2号 在留期間更新許可申請用 第3表の2の1（農業・直接雇用） ----
+  { key: "v2a-1", table: "2r3agri", no: "1", label: "協議会の構成員であることの証明書（特定技能所属機関）", formNo: "協議会", required: "○", note: "" },
 ];
 
 // 2号の書類のうち、1号と同じ書類（見当の付け方・揃え方・参考様式のひな形を1号と同じにする）
@@ -234,9 +263,42 @@ export const RENEWAL_SAME_AS_SSW1: Record<string, string> = {
   "u3a-2": "t3a-4",
 };
 
+// 2号の更新申請の一覧表の書類のうち、ほかの一覧表と同じ書類
+// （1号の変更申請と同じ書類は1号のキー。2号の業務内容に関する誓約書は2号の変更申請のキー）
+export const SSW2_RENEWAL_SAME: Record<string, string> = {
+  "v2-1": "t1-1",
+  "v2-2": "t1-2",
+  "v2-3": "t1-3",
+  "v2-4": "t1-5",
+  "v2-5-1": "t1-6-1",
+  "v2-5-2": "t1-6-2",
+  "v2-5-3": "t1-6-3",
+  "v2-5-4": "t1-6-4",
+  "v2-6": "s2-8",
+  "v2-7": "t1-9",
+  "v2-8": "t1-10",
+  "v2-9": "t1-11",
+  "v2-10": "t1-12",
+  "v2-11": "t1-13",
+  "v2-12": "t1-14",
+  "v2-13": "t1-15",
+  "v2-14": "t1-16",
+  "v2-15": "t1-17",
+  "v2a-1": "t3a-3",
+};
+
 // 1号（変更申請）と同じ書類なら1号のキー（参考様式のひな形・揃え方はこのキーで引く）
 export function canonicalSubmissionKey(key: string): string {
-  return SSW2_SAME_AS_SSW1[key] ?? RENEWAL_SAME_AS_SSW1[key] ?? key;
+  return SSW2_SAME_AS_SSW1[key] ?? RENEWAL_SAME_AS_SSW1[key] ?? SSW2_RENEWAL_SAME[key] ?? key;
+}
+
+// 会社に印鑑をもらう書類（参考様式のキー）。一覧表の行から決める。
+// 支援委託契約書は1号の在留資格変更のときだけ（1号の更新・2号の変更・2号の更新では会社の印鑑をもらわない）。
+// 特定技能雇用契約書（1-5号）・雇用条件書（1-6号）は、どの一覧表でも印鑑が要る
+export function sealedDocKeysFor(rows: { key: string }[]): string[] {
+  if (rows.some((r) => r.key.startsWith("t1-"))) return ["shien-itaku", "t1-5", "t1-6-1"];
+  if (rows.some((r) => /^(u1-|s2-|v2-)/.test(r.key))) return ["t1-5", "t1-6-1"];
+  return [];
 }
 
 // 二国間取決めの手続が必要な国籍（第1表 20）。2号の一覧表（令和8年8月現在）ではカンボジア・ベトナム
@@ -269,6 +331,7 @@ export function suggestSubmissionMark(key: string, c: SubmissionContext): Submit
   }
   if (SSW2_SAME_AS_SSW1[key]) return suggestSubmissionMark(SSW2_SAME_AS_SSW1[key], c);
   if (RENEWAL_SAME_AS_SSW1[key]) return suggestSubmissionMark(RENEWAL_SAME_AS_SSW1[key], c);
+  if (SSW2_RENEWAL_SAME[key]) return suggestSubmissionMark(SSW2_RENEWAL_SAME[key], c);
   switch (key) {
     case "t1-1":
       return yesNo(c.jointKind === "連名");
@@ -335,9 +398,11 @@ export interface SubmissionRow extends SubmissionItem {
   auto: boolean; // 見当のまま（まだ選んでいない）
 }
 
-// ssw2 = 特定技能2号の一覧表（第1表・第3表の8の1）。renewal = 1号の在留期間更新の一覧表（第1表・第3表の2の1）。
+// ssw2 = 特定技能2号の一覧表（第1表・第3表の8の1）。renewal = 在留期間更新の一覧表（第1表・第3表の2の1）。
+// ssw2 と renewal の両方なら2号の在留期間更新の一覧表。
 // agri = 農業の第3表も出す
 export function submissionTablesFor(opts: { agri: boolean; ssw2?: boolean; renewal?: boolean }): SubmissionTable[] {
+  if (opts.ssw2 && opts.renewal) return ["2r1", ...(opts.agri ? (["2r3agri"] as const) : [])];
   if (opts.ssw2) return ["2-1", ...(opts.agri ? (["2-3agri"] as const) : [])];
   if (opts.renewal) return ["r1", ...(opts.agri ? (["r3agri"] as const) : [])];
   return ["1", ...(opts.agri ? (["3agri"] as const) : [])];
@@ -483,16 +548,16 @@ export function submissionBundleOrder(
   return out;
 }
 
-const SUBMISSION_TABLE_SHORT: Record<SubmissionTable, string> = { "1": "", "3agri": "第3表 ", "2-1": "", "2-3agri": "第3表 ", r1: "", r3agri: "第3表 " };
+const SUBMISSION_TABLE_SHORT: Record<SubmissionTable, string> = { "1": "", "3agri": "第3表 ", "2-1": "", "2-3agri": "第3表 ", r1: "", r3agri: "第3表 ", "2r1": "", "2r3agri": "第3表 " };
 
 // 在留資格変更許可申請書の行か（所属機関の「申請書の別紙」を付ける。更新申請書の行は除く）
 export function isChangeAppSubmissionRow(key: string): boolean {
-  return canonicalSubmissionKey(key) === "t1-3" && !RENEWAL_SAME_AS_SSW1[key];
+  return canonicalSubmissionKey(key) === "t1-3" && !RENEWAL_SAME_AS_SSW1[key] && !SSW2_RENEWAL_SAME[key];
 }
 
 // 第3表（分野の書類）の表か
 export function isFieldSubmissionTable(t: SubmissionTable): boolean {
-  return t === "3agri" || t === "2-3agri" || t === "r3agri";
+  return t === "3agri" || t === "2-3agri" || t === "r3agri" || t === "2r3agri";
 }
 
 // 一覧表の名前（1号／2号）と、どの申請用か（在留資格変更／在留期間更新）
@@ -501,8 +566,10 @@ export function submissionListTitle(rows: Pick<SubmissionRow, "table">[]): {
   title: string;
   app: "在留資格変更許可申請" | "在留期間更新許可申請";
 } {
-  const ssw2 = rows.some((r) => r.table === "2-1" || r.table === "2-3agri");
-  const app = rows.some((r) => r.table === "r1" || r.table === "r3agri") ? "在留期間更新許可申請" : "在留資格変更許可申請";
+  const ssw2 = rows.some((r) => r.table === "2-1" || r.table === "2-3agri" || r.table === "2r1" || r.table === "2r3agri");
+  const app = rows.some((r) => r.table === "r1" || r.table === "r3agri" || r.table === "2r1" || r.table === "2r3agri")
+    ? "在留期間更新許可申請"
+    : "在留資格変更許可申請";
   return ssw2
     ? { kind: "2号", title: "「特定技能２号」に係る提出書類一覧表", app }
     : { kind: "1号", title: "「特定技能１号」に係る提出書類一覧表", app };
