@@ -134,6 +134,9 @@ const NO_TANTOU = "（担当者未定）";
 // 試験の申込の区分ボタンに足す「試験結果の確認」（試験日を過ぎたのに合否が未確認の申込）
 const EXAM_RESULT_STAGE = "試験結果の確認";
 
+// 試験の申込のTODOで「未着手」の区分に出す経過（「活→技　OKか確認する」は出さない）
+const EXAM_NOT_STARTED_SHOWN = new Set(["未着手", "本人からの試験受験希望あり"]);
+
 export function TodosClient({
   canEdit,
   fixedKind,
@@ -1990,9 +1993,9 @@ function TodoItem({
         )}
         {selectFor(
           todo.status,
-          // 試験の申込のステータスは「未着手」の区分には「未着手」だけを出す
+          // 試験の申込のステータスは「未着手」の区分には「未着手」と「本人からの試験受験希望あり」（0238）だけを出す
           todo.kind === "試験の申込"
-            ? statusOptions.filter((o) => o.stage !== "未着手" || o.name === "未着手")
+            ? statusOptions.filter((o) => o.stage !== "未着手" || EXAM_NOT_STARTED_SHOWN.has(o.name))
             : statusOptions,
           (v) => onChange({ status: v }),
         )}
