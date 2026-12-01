@@ -10,6 +10,7 @@ import {
   REF_FORM_DATE_FMTS,
   isRefFormPlanDate,
   refFormSampleOf,
+  APPLICATION_FORM_REF_KEYS,
   REF_FORM_PHOTO_DEFAULT_WIDTH,
   refFormPhotoBox,
   refFormCellWidth,
@@ -171,7 +172,11 @@ export function RefFormLayoutEditor({
 
   const selected = items.find((i) => i.id === selectedId) ?? null;
   // 「証明書類の請求」の項目（個人番号・税務署名・代理人）は、納税証明書交付請求書（証明書類の請求のページだけで使う）のときだけ出す
-  const groups = formKey === NOZEI3_REF_FORM_KEY ? FIELD_GROUPS : FIELD_GROUPS.filter((g) => g.name !== "証明書類の請求");
+  // 申請書に貼る情報（紙の申請書の順）の項目は、ひな形で作る申請書（在留期間更新許可申請書など）のときだけ出す
+  const appForm = APPLICATION_FORM_REF_KEYS.has(formKey);
+  const groups = FIELD_GROUPS.filter(
+    (g) => (formKey === NOZEI3_REF_FORM_KEY || g.name !== "証明書類の請求") && (appForm || !g.name.startsWith("申請書 ")),
+  ).sort((a, b) => (appForm ? Number(b.name.startsWith("申請書 ")) - Number(a.name.startsWith("申請書 ")) : 0));
   // 元に戻す（置く・消す・項目を変える・動かす前の状態を積む）
   const [history, setHistory] = useState<RefFormItem[][]>([]);
   const remember = () => setHistory((h) => [...h.slice(-49), items]);

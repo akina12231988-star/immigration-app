@@ -17,6 +17,11 @@ import type { OrganizationIntake } from "@/types/db";
 import { listEmployees } from "@/lib/supabase/queries/employees";
 import { listWorkersForSupport } from "@/lib/supabase/queries/workers";
 import { mergeSupportOrgLists } from "@/lib/custody";
+import { buildApplicationCopyGroups, desiredResidenceStatus } from "@/lib/application-copy";
+import { loadApplicationCopyData } from "@/lib/supabase/queries/application-copy";
+import { toCalcHistory } from "@/lib/supabase/queries/histories";
+import { copyFieldsOf, isCopyKind } from "@/lib/ref-form-copy";
+import { normalizeOrganizationIntake } from "@/lib/organization-intake";
 import type { Organization, WorkerWage } from "@/types/db";
 import {
   isRefFormKey,
@@ -165,9 +170,13 @@ async function makePdf(sp: URLSearchParams, posted: Record<string, RefFormEdits>
         planDates: withDerivedPlanDates(await planDates(supabase, workerId, sp.get("todoNo") ?? "")),
       };
       data.docDate = data.planDates?.doc ?? "";
+      // 申請書に貼る情報（紙の申請書の順）の項目。その項目を置いた様式のときだけ組み立てる
+      if (targetsHaveKind(templates, keys, (k) => isCopyKind(k))) {
+        data.copy = await loadCopyValues(supabase, workerId, orgId || null, sp.get("todoNo") ?? "");
+      }
       // 顔写真（申請書の写真欄）。顔写真の枠がある様式のときだけ読む
       const photoPath = s("photo_path");
-      if (photoPath && targetsHavePhoto(templates, keys)) {
+      if (photoPath && targetsHaveKind(templates, keys, (k) => k === "photo")) {
         const { data: pb } = await admin.storage.from("app-files").download(photoPath);
         data.photo = pb ? new Uint8Array(await pb.arrayBuffer()) : null;
       }
@@ -375,7 +384,40 @@ async function load117(
   }
 }
 
-// 作る様式のどれかに顔写真の枠があるか（無ければ写真を読まない）
-function targetsHavePhoto(templates: { form_key: string; layout: unknown }[], keys: string[]): boolean {
-  return templates.some((t) => keys.includes(t.form_key) && normalizeRefFormLayout(t.layout).some((i) => i.kind === "photo"));
+// 作る様式のどれかに、その種類の項目があるか（無ければ読まない）
+function targetsHaveKind(templates: { form_key: string; layout: unknown }[], keys: string[], test: (kind: string) => boolean): boolean {
+  return templates.some((t) => keys.includes(t.form_key) && normalizeRefFormLayout(t.layout).some((i) => test(i.kind)));
+}
+
+// 申請書に貼る情報（紙の申請書の順）を、申請準備の画面と同じデータ・同じ組み立てで作り、項目 → 値にする
+async function loadCopyValues(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  workerId: string,
+  orgId: string | null,
+  todoNo: string,
+): Promise<Record<string, string>> {
+  const loaded = await loadApplicationCopyData(supabase, { workerId, orgId, todoNo });
+  if (!loaded.worker) return {};
+  const { data: prep } = await supabase
+    .from("application_prep_checklists")
+    .select("app_content, app_type")
+    .eq("worker_id", workerId)
+    .eq("todo_no", todoNo)
+    .maybeSingle();
+  const meta = (prep as { app_content: string | null; app_type: string | null } | null) ?? null;
+  const groups = buildApplicationCopyGroups({
+    worker: loaded.worker,
+    org: loaded.org,
+    orgId,
+    intake: loaded.org ? normalizeOrganizationIntake(loaded.org.intake) : null,
+    wages: loaded.wages,
+    histories: loaded.histories.map(toCalcHistory),
+    planDates: loaded.planDates,
+    desiredStatus: desiredResidenceStatus(meta?.app_content ?? "", meta?.app_type ?? "", loaded.worker.residence_status ?? ""),
+    appType: meta?.app_type ?? "",
+    custodian: mergeCustodianInfo(loaded.custodian),
+    interpreters: mergeSupportOrgLists(loaded.custodian).interpreters,
+    orgWorkerCounts: loaded.orgWorkerCounts,
+  });
+  return copyFieldsOf(groups).values;
 }
