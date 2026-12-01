@@ -555,13 +555,21 @@ export function addMonthsDate(dateStr: string, months: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-// 保険料（加入タイプA・100％補償期間なし）。加入月数 → 円（申込サイトの表示）。
-// 料金表をもらうまでは、申込サイトの画面で分かった月数だけ（2026-11-30）
+// 保険料（加入タイプA・100％補償期間なし）。加入月数 → 円（利用者からもらった料金表。2026-12-01）。
+// 12ヶ月を超える月数は料金表に無いので金額を出さない
 export const SSW_PREMIUM_A: Record<number, number> = {
+  1: 1480,
+  2: 2040,
+  3: 2790,
+  4: 3500,
+  5: 4140,
+  6: 4830,
+  7: 5470,
   8: 6140,
   9: 6840,
   10: 7500,
   11: 8180,
+  12: 8820,
 };
 export function sswPremium(months: number | null | undefined): number | null {
   return months ? (SSW_PREMIUM_A[months] ?? null) : null;
