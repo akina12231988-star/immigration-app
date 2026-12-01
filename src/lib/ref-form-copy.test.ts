@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { copyFieldsOf, refFormCopyFieldDefs, refFormCopySampleValues } from "./ref-form-copy";
+import { copyFieldsOf, isCopyCellKind, refFormCopyFieldDefs, refFormCopySampleValues, stripMunicipalSuffix } from "./ref-form-copy";
 
 describe("申請書のひな形に置ける項目（申請書に貼る情報・紙の申請書の順）", () => {
   it("見本で組み立てた一覧から、項目と年・月・日の部品を作る", () => {
@@ -21,5 +21,36 @@ describe("申請書のひな形に置ける項目（申請書に貼る情報・�
     ]);
     expect(values["copy:所属機関等作成用 3|提出先"]).toBe("八代市");
     expect(values["copy:所属機関等作成用 3|提出先（2件目）"]).toBe("熊本市");
+  });
+});
+
+describe("マスに書く番号・協力確認書の提出先", () => {
+  it("労働保険番号・雇用保険適用事業所番号・法人番号は数字だけにして、区切りごとにも分ける", () => {
+    const { values } = copyFieldsOf([
+      {
+        title: "所属機関等作成用 2（特定技能所属機関）",
+        items: [
+          { label: "3 (10)労働保険番号", value: "43-1-01-123456-000" },
+          { label: "3 (3)雇用保険適用事業所番号（11桁）", value: "４３０１－１２３４５６－７" },
+          { label: "3 (2)法人番号（13桁）", value: "1234567890123" },
+        ],
+      },
+    ]);
+    const r = "copy:所属機関等作成用 2|3 (10)労働保険番号";
+    expect(values[`${r}|digits`]).toBe("43101123456000");
+    expect([0, 1, 2, 3, 4].map((i) => values[`${r}|seg${i}`])).toEqual(["43", "1", "01", "123456", "000"]);
+    const k = "copy:所属機関等作成用 2|3 (3)雇用保険適用事業所番号（11桁）";
+    expect([0, 1, 2].map((i) => values[`${k}|seg${i}`])).toEqual(["4301", "123456", "7"]);
+    expect(values["copy:所属機関等作成用 2|3 (2)法人番号（13桁）|digits"]).toBe("1234567890123");
+    expect(isCopyCellKind(`${r}|seg3`)).toBe(true);
+    expect(isCopyCellKind(r)).toBe(false);
+  });
+
+  it("提出先は「市・区・町・村」を外した名前も置ける", () => {
+    expect(stripMunicipalSuffix("八代市")).toBe("八代");
+    expect(stripMunicipalSuffix("芦北町")).toBe("芦北");
+    const v = refFormCopySampleValues();
+    expect(v["copy:所属機関等作成用 3|協力確認書（外国人に活動させる事業所） 提出先の市町村名|city"]).toBe("八代");
+    expect(v["copy:所属機関等作成用 3|協力確認書（外国人に活動させる事業所） 提出年月日|p0"]).toBe("2026");
   });
 });

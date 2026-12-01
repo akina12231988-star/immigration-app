@@ -6,7 +6,10 @@ import { SUBMISSION_ITEMS, canonicalSubmissionKey, submissionLink, type Submissi
 import { PLAN_DATE_FIELDS, SUPPORT_CONTRACT_YEARS, contractPeriodEnd, type PlanDateKey } from "@/lib/support-plan-dates";
 import { calcWageDetail, fixedOtOverHours, formatYen, normalizeWageDetail } from "@/lib/wage-calc";
 import { P117_FIELDS, type P117Key } from "@/lib/ref-form-117";
-import { isCopyKind, refFormCopyFieldDefs, refFormCopySampleValues } from "@/lib/ref-form-copy";
+import { isCopyCellKind, isCopyKind, refFormCopyFieldDefs, refFormCopySampleValues } from "@/lib/ref-form-copy";
+
+// 1マスに1文字ずつ書く項目（個人番号・申請書の法人番号・雇用保険適用事業所番号・労働保険番号のマス）
+export const isRefFormCellKind = (k: string): boolean => k === "my_number" || isCopyCellKind(k);
 
 // ---- 参考様式の作成（申請書類作成をアプリ一本化計画・試験中） ----
 // 参考様式（1-4号・1-5号・1-6号・1-17号・11-1号など）のひな形PDFを、様式・言語ごとに1回だけ登録し（ref_form_templates。0227）、
@@ -1191,7 +1194,7 @@ function drawItem(page: PDFPage, font: PDFFont, item: RefFormItem, data: RefForm
     return;
   }
   // 個人番号: 置いた位置から右へ、1マスに1文字ずつ（マスの真ん中に）書く
-  if (item.kind === "my_number") {
+  if (isRefFormCellKind(item.kind)) {
     const digits = refFormValue(item, data);
     if (!digits) return;
     const cell = refFormCellWidth(item);
