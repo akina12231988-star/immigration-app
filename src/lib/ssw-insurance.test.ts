@@ -360,6 +360,14 @@ describe("加入月数の計算", () => {
     expect(sswInsuranceMonths("2026-09-08", "2026-10-09")).toBe(2);
   });
 
+  it("12ヶ月を超える在留期限でも、申込は12ヶ月まで", async () => {
+    const { isSswMonthsCapped } = await import("./ssw-insurance");
+    expect(sswInsuranceMonths("2026-12-02", "2028-02-01")).toBe(12);
+    expect(isSswMonthsCapped("2026-12-02", "2028-02-01")).toBe(true);
+    expect(sswInsuranceMonths("2026-12-02", "2027-12-02")).toBe(12);
+    expect(isSswMonthsCapped("2026-12-02", "2027-12-02")).toBe(false);
+  });
+
   it("在留期限が未登録・始期が期限より後のときは計算しない", () => {
     expect(sswInsuranceMonths("2026-09-08", null)).toBeNull();
     expect(sswInsuranceMonths("2027-05-01", "2027-04-07")).toBeNull();

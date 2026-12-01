@@ -24,6 +24,7 @@ import {
   sswRowTodo,
   sswStartOnFromPaidOn,
   sswInsuranceMonths,
+  isSswMonthsCapped,
   sswUploadCells,
   sswPremium,
   sswPremiumTotal,
@@ -443,7 +444,7 @@ export function SswJoinTable({
         </p>
       )}
       <p className="text-[11px] leading-relaxed text-muted">
-        振込日を入れると、保険始期希望日（振込日の翌日。土日なら翌週の月曜日）と保険期間（在留期限まで）が自動で入ります。加入タイプは全員A、100％補償期間は「なし」で出力します。
+        振込日を入れると、保険始期希望日（振込日の翌日。土日なら翌週の月曜日）と保険期間（在留期限まで。12ヶ月を超えるときは12ヶ月）が自動で入ります。加入タイプは全員A、100％補償期間は「なし」で出力します。
       </p>
       <div className="overflow-x-auto rounded-xl border border-[#9fd3e0] bg-surface">
         <table className="w-full min-w-[68rem] border-collapse text-xs">
@@ -519,6 +520,9 @@ export function SswJoinTable({
                     </td>
                     <td className={`${TD} text-center font-bold text-brand`}>
                       {months ? `${months}ヶ月` : <span className="font-normal text-muted">{startOn && !w.residence_expiry_date ? "在留期限なし" : "―"}</span>}
+                      {months && isSswMonthsCapped(startOn, w.residence_expiry_date) && (
+                        <span className="block text-[10px] font-normal text-muted">上限（在留期限まで届かない）</span>
+                      )}
                     </td>
                     <td className={`${TD} text-right tabular-nums`}>
                       {months ? (

@@ -541,9 +541,6 @@ export function sswDeclineNote(reason: string, other: string): string {
 
 // ---- 加入の申込フォームに入れる内容 ----
 
-// 申込用のファイル（リストの保険期間）で選べる加入月数の上限（1〜60ヶ月）
-export const SSW_MAX_MONTHS = 60;
-
 // YYYY-MM-DD に月を足す（月末は日を丸める。例: 1/31 + 1ヶ月 = 2/28）
 export function addMonthsDate(dateStr: string, months: number): string {
   const d = new Date(`${dateStr}T00:00:00Z`);
@@ -556,7 +553,7 @@ export function addMonthsDate(dateStr: string, months: number): string {
 }
 
 // 保険料（加入タイプA・100％補償期間なし）。加入月数 → 円（利用者からもらった料金表。2026-12-01）。
-// 12ヶ月を超える月数は料金表に無いので金額を出さない
+// 申込は12ヶ月まで（SSW_APPLY_MAX_MONTHS）
 export const SSW_PREMIUM_A: Record<number, number> = {
   1: 1480,
   2: 2040,
@@ -590,16 +587,25 @@ export function sswPremiumTotal(monthsList: (number | null)[]): { total: number;
   return { total, counted, unknown };
 }
 
+// 申し込む保険期間の上限（12ヶ月。12ヶ月を超える申込はしない。2026-12-01 利用者の指示）
+export const SSW_APPLY_MAX_MONTHS = 12;
+
 // 保険始期希望日（着金日以降）から在留期限までをカバーするのに必要な加入月数。
-// 「始期＋n ヶ月」が在留期限以上になる最小の n（1〜36）を返す。
+// 「始期＋n ヶ月」が在留期限以上になる最小の n を返す。ただし12ヶ月を超えるときは12ヶ月（申込の上限）。
 // 在留期限が未登録のとき、または始期が在留期限を過ぎているときは null
 export function sswInsuranceMonths(startOn: string, residenceExpiry: string | null): number | null {
   if (!startOn || !residenceExpiry) return null;
   if (startOn >= residenceExpiry) return null;
-  for (let m = 1; m <= SSW_MAX_MONTHS; m += 1) {
+  for (let m = 1; m <= SSW_APPLY_MAX_MONTHS; m += 1) {
     if (addMonthsDate(startOn, m) >= residenceExpiry) return m;
   }
-  return null;
+  return SSW_APPLY_MAX_MONTHS;
+}
+
+// 在留期限まで12ヶ月では届かない（上限の12ヶ月で申し込む）か
+export function isSswMonthsCapped(startOn: string, residenceExpiry: string | null): boolean {
+  if (!startOn || !residenceExpiry || startOn >= residenceExpiry) return false;
+  return addMonthsDate(startOn, SSW_APPLY_MAX_MONTHS) < residenceExpiry;
 }
 
 // 申込フォームの日付の書き方（西暦 YYYY/MM/DD）
