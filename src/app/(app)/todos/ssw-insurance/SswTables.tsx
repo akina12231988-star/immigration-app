@@ -25,6 +25,8 @@ import {
   sswStartOnFromPaidOn,
   sswInsuranceMonths,
   sswUploadCells,
+  sswPremium,
+  sswPremiumTotal,
   sswUploadRow,
   formatYenInput,
   formatYenLabel,
@@ -352,6 +354,15 @@ export function SswJoinTable({
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [exporting, setExporting] = useState(false);
   const allPicked = rows.length > 0 && rows.every((r) => picked.has(r.worker.id));
+  // チェックした人の保険料の合計（加入タイプA・100％補償期間なし）
+  const pickedPremium = sswPremiumTotal(
+    rows
+      .filter((r) => picked.has(r.worker.id))
+      .map((r) => {
+        const st = sswStartOnFromPaidOn(r.worker.ssw_insurance_paid_on);
+        return st ? sswInsuranceMonths(st, r.worker.residence_expiry_date) : null;
+      }),
+  );
 
   const toggle = (id: string) =>
     setPicked((prev) => {
@@ -419,6 +430,18 @@ export function SswJoinTable({
           チェックした人（{picked.size}人）を申込用のファイルに出力
         </button>
       </div>
+      {picked.size > 0 && (
+        <p className="rounded-lg bg-brand/5 px-3 py-2 text-sm">
+          チェックした人の保険料の合計（A・なし）:{" "}
+          <b className="text-base tabular-nums text-brand">{pickedPremium.total.toLocaleString("ja-JP")}円</b>
+          <span className="ml-1 text-xs text-muted">（{pickedPremium.counted}人分）</span>
+          {pickedPremium.unknown > 0 && (
+            <span className="ml-2 text-xs font-bold text-seal">
+              金額が出せない人 {pickedPremium.unknown}人（振込日・在留期限が未入力か、料金表に無い月数）は入っていません
+            </span>
+          )}
+        </p>
+      )}
       <p className="text-[11px] leading-relaxed text-muted">
         振込日を入れると、保険始期希望日（振込日の翌日。土日なら翌週の月曜日）と保険期間（在留期限まで）が自動で入ります。加入タイプは全員A、100％補償期間は「なし」で出力します。
       </p>
@@ -442,6 +465,7 @@ export function SswJoinTable({
               <th className={TH}>振込日</th>
               <th className={TH}>保険始期希望日</th>
               <th className={TH}>保険期間</th>
+              <th className={TH}>保険料（A・なし）</th>
               <th className={`${TH} text-left`}>特定技能所属機関名</th>
               <th className={TH}>いまの状態</th>
               <th className={TH}>保険売上No.</th>
@@ -486,9 +510,26 @@ export function SswJoinTable({
                         className={CELL_INPUT}
                       />
                     </td>
-                    <td className={`${TD} text-center`}>{startOn ? slashDate(startOn) : <span className="text-muted">振込日から</span>}</td>
+                    <td className={`${TD} text-center`}>
+                      {startOn ? slashDate(startOn) : <span className="text-muted">振込日から</span>}
+                      {/* 在留期限（保険期間はここまで。申込サイトで確かめる用） */}
+                      <span className="mt-0.5 block text-[10px] text-muted">
+                        在留期限 {w.residence_expiry_date ? slashDate(w.residence_expiry_date) : <span className="text-seal">未登録</span>}
+                      </span>
+                    </td>
                     <td className={`${TD} text-center font-bold text-brand`}>
                       {months ? `${months}ヶ月` : <span className="font-normal text-muted">{startOn && !w.residence_expiry_date ? "在留期限なし" : "―"}</span>}
+                    </td>
+                    <td className={`${TD} text-right tabular-nums`}>
+                      {months ? (
+                        sswPremium(months) != null ? (
+                          `${sswPremium(months)!.toLocaleString("ja-JP")}円`
+                        ) : (
+                          <span className="text-[10px] text-seal">料金表に未登録</span>
+                        )
+                      ) : (
+                        <span className="text-muted">―</span>
+                      )}
                     </td>
                     <td className={TD}>{row.orgName || <span className="text-seal">未設定</span>}</td>
                     <td className={TD}>
@@ -521,7 +562,7 @@ export function SswJoinTable({
                   </tr>
                   {open && (
                     <tr>
-                      <td colSpan={13} className="border border-border bg-background p-2">
+                      <td colSpan={14} className="border border-border bg-background p-2">
                         {renderDetail(row)}
                       </td>
                     </tr>
