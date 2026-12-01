@@ -11,6 +11,7 @@ import {
   isRefFormPlanDate,
   refFormSampleOf,
   APPLICATION_FORM_REF_KEYS,
+  isRefFormCellKind,
   REF_FORM_PHOTO_DEFAULT_WIDTH,
   refFormPhotoBox,
   refFormCellWidth,
@@ -68,7 +69,8 @@ const isCircle = isRefFormCircle;
 // ○と■は文字ではなく形（大きさ＝一辺）で見せる
 const isShape = (k: RefFormFieldKind) => isRefFormCircle(k) || isRefFormMark(k);
 // 右端のつまみをドラッグして幅（最大の幅・訂正線の長さ）を変えられる項目
-const isWidthResizable = (k: RefFormFieldKind) => k === "strike" || (!isShape(k) && k !== "check" && k !== "my_number");
+// マスに書く項目は、つまみで全部のマスの幅（＝1マスの幅×文字数）を合わせる
+const isWidthResizable = (k: RefFormFieldKind) => k === "strike" || (!isShape(k) && k !== "check");
 // 読み込むページの上限（1-17号の支援計画書のように20ページを超える様式があるので多めに）
 const MAX_PAGES = 100;
 // 置く項目の一覧で、まとまりの始めに出す説明
@@ -272,6 +274,12 @@ export function RefFormLayoutEditor({
       const cur = items.find((i) => i.id === d.id);
       if (!cur) return;
       const w = (e.clientX - rect.left) / scale - cur.x;
+      if (isRefFormCellKind(cur.kind)) {
+        // 見本の文字数で割って1マスの幅にする
+        const n = Math.max(1, [...refFormSampleOf(cur)].length);
+        update(d.id, { cell: Math.round(Math.max(2, w / n) * 10) / 10 });
+        return;
+      }
       update(d.id, { maxWidth: Math.round(Math.max(5, w)) });
       return;
     }
@@ -431,7 +439,7 @@ export function RefFormLayoutEditor({
                   ＋
                 </button>
               </div>
-              {selected.kind === "my_number" && (
+              {isRefFormCellKind(selected.kind) && (
                 <label className="flex items-center gap-1">
                   <span className="w-16">マスの幅</span>
                   <input
@@ -446,7 +454,7 @@ export function RefFormLayoutEditor({
                   <span className="text-muted">pt（様式の1マスの幅に合わせる。最初のマスの左端に置く）</span>
                 </label>
               )}
-              {selected.kind !== "check" && selected.kind !== "my_number" && !isShape(selected.kind) && (
+              {selected.kind !== "check" && !isRefFormCellKind(selected.kind) && !isShape(selected.kind) && (
                 <label className="flex items-center gap-1">
                   <span className="w-16">{selected.kind === "strike" ? "長さ" : selected.kind === "photo" ? "枠の横幅" : "最大の幅"}</span>
                   <input
@@ -462,7 +470,7 @@ export function RefFormLayoutEditor({
                   <span className="text-muted">pt（PDF の上の右端の■をドラッグしても変えられます）</span>
                 </label>
               )}
-              {selected.maxWidth && selected.kind !== "my_number" && selected.kind !== "strike" && selected.kind !== "photo" && !isShape(selected.kind) && (
+              {selected.maxWidth && !isRefFormCellKind(selected.kind) && selected.kind !== "strike" && selected.kind !== "photo" && !isShape(selected.kind) && (
                 <label className="flex items-center gap-1">
                   <span className="w-16">行数</span>
                   <select
@@ -482,7 +490,7 @@ export function RefFormLayoutEditor({
                   </select>
                 </label>
               )}
-              {selected.maxWidth && selected.kind !== "my_number" && selected.kind !== "strike" && selected.kind !== "photo" && !isShape(selected.kind) && (
+              {selected.maxWidth && !isRefFormCellKind(selected.kind) && selected.kind !== "strike" && selected.kind !== "photo" && !isShape(selected.kind) && (
                 <label className="flex items-center gap-1">
                   <span className="w-16 leading-tight">入らないとき</span>
                   <select
@@ -498,7 +506,7 @@ export function RefFormLayoutEditor({
                   </select>
                 </label>
               )}
-              {selected.maxWidth && (selected.maxLines ?? 1) > 1 && selected.kind !== "my_number" && selected.kind !== "strike" && selected.kind !== "photo" && !isShape(selected.kind) && (
+              {selected.maxWidth && (selected.maxLines ?? 1) > 1 && !isRefFormCellKind(selected.kind) && selected.kind !== "strike" && selected.kind !== "photo" && !isShape(selected.kind) && (
                 <label className="flex items-center gap-1">
                   <span className="w-16 leading-tight">短いとき</span>
                   <select
@@ -645,7 +653,7 @@ export function RefFormLayoutEditor({
                   const label = it.kind === "text" ? it.text || REF_FORM_TEXT_PLACEHOLDER : it.kind === "strike" ? "" : refFormSampleOf(it);
                   const strike = it.kind === "strike";
                   // 最大の幅・行数があれば、PDF と同じように折り返して（入らなければ小さくして）見せる
-                  const fit = !isShape(it.kind) && !strike && it.kind !== "my_number" && it.maxWidth && (it.maxLines ?? 1) > 1
+                  const fit = !isShape(it.kind) && !strike && !isRefFormCellKind(it.kind) && it.maxWidth && (it.maxLines ?? 1) > 1
                     ? refFormFitLines(label, it, (t, sz) => approxWidthEm(t) * sz)
                     : null;
                   return (
@@ -704,7 +712,7 @@ export function RefFormLayoutEditor({
                         />
                       ) : isShape(it.kind) ? (
                         ""
-                      ) : it.kind === "my_number" ? (
+                      ) : isRefFormCellKind(it.kind) ? (
                         // 個人番号は1マスに1文字。マスの幅で並べて、様式のマスと合っているかを見られるようにする
                         <span className="flex">
                           {[...label].map((ch, n) => (

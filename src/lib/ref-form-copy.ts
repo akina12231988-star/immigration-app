@@ -23,6 +23,36 @@ function partNames(label: string, value: string, n: number): string[] {
   return Array.from({ length: n }, (_, i) => `部品${i + 1}`);
 }
 
+// マス（1マスに1文字）で書く番号。数字だけにして、様式の区切りごと（労働保険番号なら 府県・所掌・管轄・基幹番号・枝番号）にも分ける
+const BOXED_NUMBERS: { test: RegExp; segs: { name: string; len: number }[] }[] = [
+  { test: /法人番号/, segs: [{ name: "13桁", len: 13 }] },
+  {
+    test: /雇用保険適用事業所番号/,
+    segs: [
+      { name: "前4桁", len: 4 },
+      { name: "中6桁", len: 6 },
+      { name: "末尾1桁", len: 1 },
+    ],
+  },
+  {
+    test: /労働保険番号/,
+    segs: [
+      { name: "府県2桁", len: 2 },
+      { name: "所掌1桁", len: 1 },
+      { name: "管轄2桁", len: 2 },
+      { name: "基幹番号6桁", len: 6 },
+      { name: "枝番号3桁", len: 3 },
+    ],
+  },
+];
+// マスに書く項目（数字だけ・区切りごと）の kind か
+export const isCopyCellKind = (k: string): boolean => isCopyKind(k) && /\|(digits|seg\d+)$/.test(k);
+
+// 市町村名から末尾の「市・区・町・村」を外す（様式に「市(区・町・村長)」と印刷されている欄用。八代市 → 八代）
+export function stripMunicipalSuffix(name: string): string {
+  return name.trim().replace(/(市|区|町|村)$/, "");
+}
+
 export interface CopyFieldDef {
   kind: string;
   label: string;
@@ -53,6 +83,25 @@ export function copyFieldsOf(groups: CopyGroup[]): { defs: CopyFieldDef[]; value
         defs.push({ kind: pk, label: `${shown}（${names[i]}）`, sample: p, group: `申請書 ${st}` });
         values[pk] = p;
       });
+      const add = (suffix: string, label: string, value: string) => {
+        defs.push({ kind: `${kind}|${suffix}`, label: `${shown}（${label}）`, sample: value, group: `申請書 ${st}` });
+        values[`${kind}|${suffix}`] = value;
+      };
+      // 番号をマスに書く（数字だけ。区切りごとにも）
+      const boxed = BOXED_NUMBERS.find((b) => b.test.test(base));
+      if (boxed) {
+        const digits = item.value.normalize("NFKC").replace(/\D/g, "");
+        add("digits", "マスに1文字ずつ・数字だけ", digits);
+        if (boxed.segs.length > 1) {
+          let at = 0;
+          boxed.segs.forEach((seg, i) => {
+            add(`seg${i}`, `マス・${seg.name}`, digits.slice(at, at + seg.len));
+            at += seg.len;
+          });
+        }
+      }
+      // 協力確認書の提出先: 「市・区・町・村」を外した名前（様式に「市(区・町・村長)」と印刷されている）
+      if (/提出先の市町村名/.test(base)) add("city", "市・区・町・村を除く", stripMunicipalSuffix(item.value));
     }
   }
   return { defs, values };
@@ -95,6 +144,8 @@ const SAMPLE_WORKER: CopyWorker = {
 function sampleGroups(): CopyGroup[] {
   const intake = {
     ...emptyOrganizationIntake(),
+    koyo_no: "4301-123456-7",
+    rosai_no: "43-1-01-123456-000",
     council_office_submissions: [
       { to: "八代市", on: "2026-04-01" },
       { to: "熊本市", on: "2026-04-02" },
