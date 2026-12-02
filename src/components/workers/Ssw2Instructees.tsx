@@ -14,6 +14,8 @@ import {
 import {
   candidateNote,
   instructeeCandidates,
+  instructeeConflicts,
+  normalizeInstructeeName,
   instructeeMissingFields,
   instructeeNationalityOptions,
   instructeeShortage,
@@ -38,7 +40,8 @@ const INPUT =
 
 // 「２号特定技能外国人の業務内容に関する誓約書」（参考様式第１－３２号）の
 // 「２ 当該２号特定技能外国人に指導を受ける対象者一覧」。
-// 準備の内容が「特定技能2号申請準備中」のときだけ出す。
+// 準備の内容が「特定技能2号申請準備中」「特定技能2号更新の準備中」のときに出す。
+// ほかの2号の人の対象者は選べず、同じ人を2行に選ぶこともできない（被らないように）。
 export function Ssw2Instructees({
   workerId,
   workerName,
@@ -54,6 +57,8 @@ export function Ssw2Instructees({
 }) {
   const [rows, setRows] = useState<Ssw2Instructee[]>([]);
   const [candidates, setCandidates] = useState<InstructeeCandidate[]>([]);
+  // 全員の「だれがだれを指導するか」（被りの確認用）
+  const [allLinks, setAllLinks] = useState<Awaited<ReturnType<typeof listSsw2InstructionLinks>>>([]);
   // 対象者の行ごとに選んでいる国籍（空 = すべて）。人数が多いとき、名前の前に国籍でしぼる
   const [nationalityBy, setNationalityBy] = useState<Record<string, string>>({});
   // 所属機関に入れた「対象者の共通の内容」（事業所・役職・職務内容）。空の欄はこれを使う
@@ -90,6 +95,7 @@ export function Ssw2Instructees({
       .then(([list, links, ssw2PrepIds, res, org]) => {
         if (cancelled) return;
         setRows(list);
+        setAllLinks(links);
         setOrgDuties(org);
         // すでにほかの2号申請者の対象者になっている人（様式の留意事項4）
         const taken = new Map<string, string>();
@@ -116,6 +122,9 @@ export function Ssw2Instructees({
       cancelled = true;
     };
   }, [workerId, organizationId, reloadKey]);
+
+  // ほかの2号の人の対象者と被っている行（氏名を直接入れた人も氏名で比べる）
+  const conflicts = useMemo(() => instructeeConflicts(rows, allLinks, workerId), [rows, allLinks, workerId]);
 
   const handle = async (run: () => Promise<unknown>) => {
     setBusy(true);
@@ -247,8 +256,21 @@ export function Ssw2Instructees({
       <ul className="flex flex-col gap-2">
         {rows.map((row, i) => {
           const missing = instructeeMissingFields(withInstructeeDefaults(row, orgDuties));
+          const conflict = conflicts.get(row.id);
+          const dupInList = rows.some(
+            (r2, j) =>
+              j < i &&
+              ((row.target_worker_id && r2.target_worker_id === row.target_worker_id) ||
+                (!!normalizeInstructeeName(row.name) && normalizeInstructeeName(r2.name) === normalizeInstructeeName(row.name))),
+          );
           return (
-            <li key={row.id} className="rounded-lg border border-border p-2">
+            <li key={row.id} className={`rounded-lg border p-2 ${conflict || dupInList ? "border-seal bg-seal/5" : "border-border"}`}>
+              {conflict && (
+                <p className="mb-1 text-[11px] font-bold text-seal">
+                  ⚠ この人は {conflict} さんの指導を受ける対象者に登録されています。ほかの2号の人の対象者は書けません（様式の留意事項4）。どちらかから外してください。
+                </p>
+              )}
+              {dupInList && <p className="mb-1 text-[11px] font-bold text-seal">⚠ この一覧に同じ人が2回入っています。</p>}
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <span className="text-[11px] font-bold text-muted">{i + 1}人目</span>
                 {canEdit && (
@@ -309,10 +331,17 @@ export function Ssw2Instructees({
                           <option
                             key={c.id}
                             value={c.id}
-                            // 他の2号申請者に押さえられている人は選べないようにする
-                            disabled={c.takenBy !== null && c.id !== row.target_worker_id}
+                            // 他の2号申請者に押さえられている人・この一覧のほかの行で選んだ人は選べないようにする
+                            disabled={
+                              c.id !== row.target_worker_id &&
+                              (c.takenBy !== null || rows.some((r2) => r2.id !== row.id && r2.target_worker_id === c.id))
+                            }
                           >
-                            {c.name}（{candidateNote(c)}）
+                            {c.name}（{candidateNote(c)}
+                            {c.id !== row.target_worker_id && rows.some((r2) => r2.id !== row.id && r2.target_worker_id === c.id)
+                              ? "・この一覧で選び済み"
+                              : ""}
+                            ）
                           </option>
                         ))}
                     </select>

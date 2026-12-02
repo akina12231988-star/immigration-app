@@ -359,3 +359,25 @@ describe("ssw2ApplicantOrgId", () => {
     expect(ssw2ApplicantOrgId({})).toBeNull();
   });
 });
+
+describe("指導を受ける対象者の被り", () => {
+  it("ほかの2号の人の対象者と、選んだ外国人または氏名（全角・半角・空白を無視）で被ったら知らせる", async () => {
+    const { instructeeConflicts } = await import("./ssw2-instructees");
+    const links = [
+      { applicantId: "other", applicantName: "TRAN VAN X", targetWorkerId: "w1", targetName: "NGUYEN VAN B" },
+      { applicantId: "other", applicantName: "TRAN VAN X", targetWorkerId: null, targetName: "山田 花子" },
+      { applicantId: "me", applicantName: "VI THI THIN", targetWorkerId: "w9", targetName: "LE VAN C" },
+    ];
+    const rows = [
+      { id: "a", name: "NGUYEN VAN B", target_worker_id: "w1" },
+      { id: "b", name: "山田花子", target_worker_id: null },
+      { id: "c", name: "ＬＥ ＶＡＮ Ｃ", target_worker_id: null },
+      { id: "d", name: "PHAM VAN D", target_worker_id: "w5" },
+    ];
+    const c = instructeeConflicts(rows, links, "me");
+    expect(c.get("a")).toBe("TRAN VAN X");
+    expect(c.get("b")).toBe("TRAN VAN X");
+    expect(c.has("c")).toBe(false); // 自分の登録とは被りにしない
+    expect(c.has("d")).toBe(false);
+  });
+});
