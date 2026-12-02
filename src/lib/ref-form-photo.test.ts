@@ -57,3 +57,19 @@ describe("顔写真（申請書の写真欄）", () => {
     expect(doc.getPageCount()).toBe(1);
   }, 30000);
 });
+
+describe("作成画面で自動で入る項目の中身を直す", () => {
+  it("直した中身（空なら書かない）を書き、直していない項目はもとのまま", async () => {
+    const { refFormValue } = await import("./ref-form");
+    const layout: RefFormItem[] = [
+      { id: "a", kind: "address", page: 0, x: 0, y: 0, size: 10 },
+      { id: "n", kind: "name", page: 0, x: 0, y: 20, size: 10 },
+      { id: "c", kind: "copy:申請人等作成用 1|9 住居地", page: 0, x: 0, y: 40, size: 10 },
+    ];
+    const applied = applyRefFormEdits(layout, { texts: { a: "熊本県八代市", c: "" }, moves: {}, off: [] });
+    const data = { ...REF_FORM_SAMPLE_DATA, copy: { "copy:申請人等作成用 1|9 住居地": "長い住所" } };
+    expect(refFormValue(applied[0], data)).toBe("熊本県八代市");
+    expect(refFormValue(applied[1], data)).toBe(REF_FORM_SAMPLE_DATA.person.name);
+    expect(refFormValue(applied[2], data)).toBe("");
+  });
+});
