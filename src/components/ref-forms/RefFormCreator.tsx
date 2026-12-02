@@ -65,6 +65,7 @@ export function RefFormCreator({
   sidePanel,
   nationality,
   gender,
+  hasSpouse = "",
   orgId,
   orgName,
 }: {
@@ -80,6 +81,7 @@ export function RefFormCreator({
   sidePanel?: React.ReactNode; // embedded のとき、右の欄の下に出すもの（まとめて確認する画面の「在留カードで確かめる」）
   nationality: string;
   gender: string;
+  hasSpouse?: string; // 配偶者の有無（有 / 無。配偶者の有無で出し分ける○に使う）
   orgId: string | null;
   orgName: string;
 }) {
@@ -94,8 +96,8 @@ export function RefFormCreator({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const textItems = useMemo(() => textItemsNow, [textItemsKey]);
   const circleItems = useMemo(
-    () => layout.filter((i) => (isRefFormCircle(i.kind) && refFormCircleShown(i.kind, gender)) || i.kind === "check"),
-    [layout, gender],
+    () => layout.filter((i) => (isRefFormCircle(i.kind) && refFormCircleShown(i.kind, { gender, hasSpouse })) || i.kind === "check"),
+    [layout, gender, hasSpouse],
   );
   // 顔写真の枠（申請書の写真欄）。写真は画面の上に重ねて出し、動かす・拡大してトリミングする
   const photoItems = useMemo(() => layout.filter((i) => i.kind === "photo"), [layout]);

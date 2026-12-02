@@ -45,6 +45,8 @@ const DEFAULT_SIZE: Partial<Record<RefFormFieldKind, number>> = {
   circle: 16,
   circle_male: 16,
   circle_female: 16,
+  circle_spouse_yes: 16,
+  circle_spouse_no: 16,
   mark_monthly: 9,
   mark_daily: 9,
   mark_hourly: 9,
