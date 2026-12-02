@@ -229,6 +229,16 @@ export function JobsExplorer({
   const isEmployed = (a: ApplicationWithRefs) =>
     hasEmploymentStarted(workerById.get(a.worker_id), a.organization_id);
 
+  // この応募の求職受付（0239。応募に受付が入っていて外国人のいまの受付と番号が違えば、その応募の受付）。
+  // key は日付を直すときの直し先（外国人ID、または「rec:外国人ID|番号」＝その番号の応募）
+  const receptionOf = (a: ApplicationWithRefs): { key: string; acceptedOn: string | null } => {
+    const w = workerById.get(a.worker_id);
+    const own = !!(a.jobseeker_no || a.jobseeker_accepted_on);
+    if (own && (a.jobseeker_no ?? "") !== (w?.jobseeker_no ?? "")) {
+      return { key: `rec:${a.worker_id}|${a.jobseeker_no ?? ""}`, acceptedOn: a.jobseeker_accepted_on ?? null };
+    }
+    return { key: a.worker_id, acceptedOn: w?.jobseeker_accepted_on ?? null };
+  };
   // 帳簿の日付の並びの確認（求人受付年月日 → 紹介年月日 → 採用年月日、求職受付日 → 紹介年月日）
   const postingById = useMemo(() => new Map(postings.map((p) => [p.id, p])), [postings]);
   const dateIssuesOf = (a: ApplicationWithRefs) =>
@@ -236,7 +246,7 @@ export function JobsExplorer({
       postingReceivedOn: a.job_posting_id
         ? (postingById.get(a.job_posting_id)?.received_on ?? null)
         : null,
-      jobseekerAcceptedOn: workerById.get(a.worker_id)?.jobseeker_accepted_on ?? null,
+      jobseekerAcceptedOn: receptionOf(a).acceptedOn,
       appliedOn: a.applied_on,
       resultOn: a.result_on,
       result: a.result,
@@ -250,7 +260,7 @@ export function JobsExplorer({
     return [
       {
         label: "求職受付",
-        value: workerById.get(a.worker_id)?.jobseeker_accepted_on ?? "",
+        value: receptionOf(a).acceptedOn ?? "",
       },
       {
         label: "求人受付",
@@ -282,19 +292,22 @@ export function JobsExplorer({
     return planLedgerDateFixes(
       dateIssueRows.map(({ a }) => ({
         id: a.id,
-        workerId: a.worker_id,
+        // 求職受付の日付を直す先（外国人のいまの受付か、その応募の受付）
+        workerId: receptionOf(a).key,
         workerName: a.workers?.name ?? "（削除済み）",
         company: a.job_postings?.display_company || a.organizations?.name || "応募先",
         postingId: a.job_posting_id,
         postingReceivedOn: a.job_posting_id
           ? (postingById.get(a.job_posting_id)?.received_on ?? null)
           : null,
-        jobseekerAcceptedOn: workerById.get(a.worker_id)?.jobseeker_accepted_on ?? null,
+        jobseekerAcceptedOn: receptionOf(a).acceptedOn,
         appliedOn: a.applied_on,
         resultOn: a.result_on,
         result: a.result,
       })),
     );
+    // receptionOf は workerById だけで決まる
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fixOpen, dateIssueRows, postingById, workerById]);
 
   // 訂正案を当てはめても残る指摘（契約書類などに合わせて手で直してもらうもの）
@@ -309,10 +322,7 @@ export function JobsExplorer({
             postingById.get(a.job_posting_id)?.received_on ??
             null)
           : null,
-        jobseekerAcceptedOn:
-          fixPlan.workerPatches.get(a.worker_id) ??
-          workerById.get(a.worker_id)?.jobseeker_accepted_on ??
-          null,
+        jobseekerAcceptedOn: fixPlan.workerPatches.get(receptionOf(a).key) ?? receptionOf(a).acceptedOn,
         appliedOn: patch?.applied_on ?? a.applied_on,
         resultOn: patch?.result_on ?? a.result_on,
         result: a.result,
@@ -338,20 +348,36 @@ export function JobsExplorer({
       for (const [id, receivedOn] of fixPlan.postingPatches) {
         await updatePosting(supabase, id, { received_on: receivedOn });
       }
-      for (const [id, acceptedOn] of fixPlan.workerPatches) {
+      for (const [key, acceptedOn] of fixPlan.workerPatches) {
+        if (key.startsWith("rec:")) {
+          // その応募の求職受付（前の求職の受付）。同じ番号の応募をまとめて直す
+          const [wid, no] = key.slice(4).split("|");
+          const { error: err } = await supabase
+            .from("job_applications")
+            .update({ jobseeker_accepted_on: acceptedOn })
+            .eq("worker_id", wid)
+            .eq("jobseeker_no", no);
+          if (err) throw err;
+          continue;
+        }
         const { error: err } = await supabase
           .from("workers")
           .update({ jobseeker_accepted_on: acceptedOn })
-          .eq("id", id);
+          .eq("id", key);
         if (err) throw err;
+        // 外国人のいまの受付と同じ番号の応募もそろえる（0239。未適用なら何もしない）
+        const no = workerById.get(key)?.jobseeker_no ?? "";
+        if (no) {
+          await supabase.from("job_applications").update({ jobseeker_accepted_on: acceptedOn }).eq("worker_id", key).eq("jobseeker_no", no);
+        }
       }
       // 画面にもすぐ反映する（求人受付日は再読み込みで反映される）
       setRows((prev) =>
-        prev.map((r) =>
-          fixPlan.applicationPatches.has(r.id)
-            ? { ...r, ...fixPlan.applicationPatches.get(r.id) }
-            : r,
-        ),
+        prev.map((r) => {
+          const next = fixPlan.applicationPatches.has(r.id) ? { ...r, ...fixPlan.applicationPatches.get(r.id) } : r;
+          const rec = fixPlan.workerPatches.get(`rec:${r.worker_id}|${r.jobseeker_no ?? ""}`);
+          return rec ? { ...next, jobseeker_accepted_on: rec } : next;
+        }),
       );
       setWorkerList((prev) =>
         prev.map((w) =>
@@ -1129,6 +1155,9 @@ function LedgerInfoDialog({
   const [jobseekerNo, setJobseekerNo] = useState("");
   const [acceptedOn, setAcceptedOn] = useState("");
   const [validUntil, setValidUntil] = useState("");
+  // 開いたときの番号（同じ求職受付の応募をまとめて直すのに使う）と、外国人のいまの番号
+  const [origNo, setOrigNo] = useState("");
+  const [workerNo, setWorkerNo] = useState("");
   const [term, setTerm] = useState(application.employment_term ?? "");
   const [sepStatus, setSepStatus] = useState(application.separation_status ?? "");
   const [sepOn, setSepOn] = useState(application.separation_checked_on ?? "");
@@ -1156,9 +1185,14 @@ function LedgerInfoDialog({
               jobseeker_accepted_on: string | null;
               jobseeker_valid_until: string | null;
             };
-            setJobseekerNo(w.jobseeker_no ?? "");
-            setAcceptedOn(w.jobseeker_accepted_on ?? "");
-            setValidUntil(w.jobseeker_valid_until ?? "");
+            // この応募に求職受付が入っていればそれ（0239。求職ごと）、無ければ外国人の求職受付
+            const own = !!(application.jobseeker_no || application.jobseeker_accepted_on);
+            const no = own ? (application.jobseeker_no ?? "") : (w.jobseeker_no ?? "");
+            setJobseekerNo(no);
+            setOrigNo(no);
+            setAcceptedOn(own ? (application.jobseeker_accepted_on ?? "") : (w.jobseeker_accepted_on ?? ""));
+            setValidUntil(own ? (application.jobseeker_valid_until ?? "") : (w.jobseeker_valid_until ?? ""));
+            setWorkerNo(w.jobseeker_no ?? "");
           }
           setLoading(false);
         }),
@@ -1166,7 +1200,7 @@ function LedgerInfoDialog({
     return () => {
       cancelled = true;
     };
-  }, [application.worker_id]);
+  }, [application.worker_id, application.jobseeker_no, application.jobseeker_accepted_on, application.jobseeker_valid_until]);
 
   // 番号が空のとき、登録済みの番号から次の番号（R{令和の年}KS-{連番}）を入れる
   const autoNumber = async () => {
@@ -1193,16 +1227,27 @@ function LedgerInfoDialog({
     setError(null);
     const supabase = createClient();
     try {
-      const { error: wErr } = await supabase
-        .from("workers")
-        .update({
-          jobseeker_no: jobseekerNo.trim(),
-          jobseeker_accepted_on: acceptedOn || null,
-          jobseeker_valid_until: validUntil || null,
-        })
-        .eq("id", application.worker_id);
-      if (wErr) throw wErr;
+      const reception = {
+        jobseeker_no: jobseekerNo.trim(),
+        jobseeker_accepted_on: acceptedOn || null,
+        jobseeker_valid_until: validUntil || null,
+      };
+      // 外国人の求職受付は「いちばん新しい求職受付」。この応募の受付がそれと同じ（または応募に受付が無い）ときだけ直す
+      if (!origNo || origNo === workerNo) {
+        const { error: wErr } = await supabase.from("workers").update(reception).eq("id", application.worker_id);
+        if (wErr) throw wErr;
+      }
+      // 同じ求職受付の応募（この人の同じ番号の応募）をまとめて直す（0239。未適用なら何もしない）
+      if (origNo) {
+        await supabase
+          .from("job_applications")
+          .update(reception)
+          .eq("worker_id", application.worker_id)
+          .eq("jobseeker_no", origNo);
+      }
+      const { error: rErr } = await supabase.from("job_applications").update(reception).eq("id", application.id);
       const patch = {
+        ...(rErr ? {} : reception),
         employment_term: term,
         separation_status: sepStatus,
         separation_checked_on: sepOn || null,
@@ -1232,7 +1277,7 @@ function LedgerInfoDialog({
           </p>
         )}
 
-        <p className="text-xs font-bold text-muted">求職受付（求職管理簿・この外国人に共通）</p>
+        <p className="text-xs font-bold text-muted">求職受付（求職管理簿・この求職の受付。同じ番号の応募もまとめて直ります）</p>
         <div className="grid grid-cols-3 gap-2.5">
           <label className="flex flex-col gap-1">
             <span className="text-xs font-bold text-muted">求職受付番号</span>

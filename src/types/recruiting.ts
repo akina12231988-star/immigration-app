@@ -177,6 +177,10 @@ export interface JobApplicationRow {
   separation_status?: string; // 6か月以内の離職状況（'' / 離職 / 離職せず / 不明）
   separation_checked_on?: string | null; // 離職状況の調査日
   separation_check_method?: string; // 調査方法（例: 電話確認）
+  // この応募の求職受付（0239。空なら外国人の求職受付を使う）
+  jobseeker_no?: string;
+  jobseeker_accepted_on?: string | null;
+  jobseeker_valid_until?: string | null;
   created_at: string;
   updated_at: string;
 }
