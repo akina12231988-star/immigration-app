@@ -33,6 +33,8 @@ import {
   slashDate,
   sswInsuranceExpiryState,
   sswLeaverCancelState,
+  sswInsuranceMonths,
+  sswPremium,
   type SswLeaverCancelState,
 } from "@/lib/ssw-insurance";
 import {
@@ -1999,6 +2001,8 @@ export function MonthlyBillingSection({
                             onSave={(v, entryId) =>
                               saveEntryNo(row.worker.id, "insurance", entryId, v, row, org.organizationId)
                             }
+                            // 許可の期間に応じた特定技能総合保険の保険料（加入タイプA・100％補償期間なし。12ヶ月まで）
+                            footer={<PermitPremiumNote permitOn={row.worker.residence_permit_date} expiryOn={row.worker.residence_expiry_date} />}
                           />
                           <td className="py-1.5">
                             <PermittedInsuranceCell
@@ -3660,6 +3664,21 @@ function visaLabelOf(status: string | null | undefined): string {
     .normalize("NFKC")
     .trim()
     .replace(/\s*(更新|変更|認定)(許可)?$/, "");
+}
+
+// 許可の期間（許可日〜在留期限）に応じた特定技能総合保険の保険料。申込は12ヶ月まで
+function PermitPremiumNote({ permitOn, expiryOn }: { permitOn: string | null; expiryOn: string | null }) {
+  const months = permitOn ? sswInsuranceMonths(permitOn, expiryOn) : null;
+  const yen = sswPremium(months);
+  if (!months || yen == null) return null;
+  return (
+    <span
+      className="mt-0.5 block whitespace-nowrap text-[11px] font-bold text-brand"
+      title="許可日から在留期限まで（12ヶ月を超えるときは12ヶ月）の保険料。加入タイプA・100％補償期間なし"
+    >
+      保険料 {yen.toLocaleString("ja-JP")}円（{months}ヶ月）
+    </span>
+  );
 }
 
 // 許可売上No.・保険No.の1マス。売上明細の行があればその場で直せる。
