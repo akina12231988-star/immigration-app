@@ -9,6 +9,8 @@ import type { Ssw2Instructee } from "@/lib/ssw2-instructees";
 export const P132_KIND_PREFIX = "p132:";
 export const isP132Kind = (k: string): boolean => k.startsWith(P132_KIND_PREFIX);
 export const P132_GROUP = "1-32号 業務内容の誓約書";
+// マス（1マスに1文字）で書く項目（対象者の在留カード番号）
+export const isP132CellKind = (k: string): boolean => isP132Kind(k) && k.endsWith("|在留カード番号");
 // 1-32号のひな形のキー（2号の変更申請の行。2号の更新の行も同じひな形）
 export const P132_FORM_KEY = "s2-8";
 
@@ -39,7 +41,8 @@ export function p132FieldsOf(sections: PledgeCopySection[]): { defs: P132FieldDe
     const st = shortTitle(sec.title);
     for (const item of sec.items) {
       // 本人が自分で書く署名欄は置かない
-      if (/署名$/.test(item.where.replace(/[「」]/g, ""))) continue;
+      // （「事業所及び所属部署名」も「署名」で終わるので、欄の名前そのもので見分ける）
+      if (/外国人の署名$/.test(item.where.replace(/[「」]/g, ""))) continue;
       const w = shortWhere(item.where);
       const kind = `${P132_KIND_PREFIX}${st}|${w}`;
       defs.push({ kind, label: `${st} ${w}`, sample: item.value, group: P132_GROUP });

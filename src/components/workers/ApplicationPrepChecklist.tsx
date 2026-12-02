@@ -2715,7 +2715,8 @@ export function ApplicationPrepChecklist({
         )}
         {/* 特定技能２号のときだけ、誓約書に書く指導対象者をここで選ぶ。
             申請種別のすぐ下に置いて、探さなくても目に入るようにする */}
-        {isSsw2Prep && workerRow && (
+        {(isSsw2Prep || meta.app_content === SSW2_RENEWAL_APP_CONTENT) && workerRow && (
+          <div id="prep-ssw2-instructees" className="scroll-mt-24">
           <Ssw2Instructees
             workerId={workerId}
             workerName={workerRow.name}
@@ -2723,6 +2724,7 @@ export function ApplicationPrepChecklist({
             field={workerRow.field}
             canEdit={canEdit}
           />
+          </div>
         )}
         {/* 特定技能２号のときだけ、誓約書（参考様式第１－３２号）に貼る文章のページへの導線を出す */}
         {isSsw2Prep && (
