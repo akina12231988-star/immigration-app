@@ -68,3 +68,34 @@ export function shouldRetireWorker(
   if (start && resignation.leaving_on && start > resignation.leaving_on) return false;
   return true;
 }
+
+// 転職のあと、前の所属機関の退職日を過ぎて自動で「退職」になったままの人を「在籍中」に戻してよいか。
+// 前の機関の退職日を過ぎた時点ではまだ今の所属機関に切り替えていなかった、という流れで起きる。
+// 次のすべてに当てはまるときだけ戻す:
+//   ・いま「退職」
+//   ・今の所属機関での雇用開始日（所属機関別 → 無ければ雇用開始年月日）があり、今日まで に始まっている
+//   ・その雇用開始日が外国人情報の退職日より後（前の機関を辞めたあとに始まった雇用）
+//   ・今の所属機関の退職の記録（雇用開始日以降の退職日）が無い
+export interface ReinstateCheckWorker {
+  status: string;
+  leaving_on: string | null;
+  current_organization_id: string | null;
+  employment_start_on: string | null;
+  org_employment_starts?: { organization_id: string; start_on: string }[] | null;
+}
+export function shouldReinstateWorker(
+  worker: ReinstateCheckWorker,
+  resignations: { organization_id: string | null; leaving_on: string | null }[],
+  today: string,
+): boolean {
+  if (worker.status !== "退職" || !worker.current_organization_id || !worker.leaving_on) return false;
+  const orgStart = (worker.org_employment_starts ?? []).find(
+    (s) => s.organization_id === worker.current_organization_id && s.start_on,
+  )?.start_on;
+  const start = orgStart || worker.employment_start_on || "";
+  if (!start || start > today || start <= worker.leaving_on) return false;
+  const leftCurrent = resignations.some(
+    (r) => r.organization_id === worker.current_organization_id && !!r.leaving_on && r.leaving_on >= start,
+  );
+  return !leftCurrent;
+}

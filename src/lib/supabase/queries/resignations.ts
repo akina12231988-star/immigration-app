@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Organization, ResignationInput, ResignationRow, Worker } from "@/types/db";
-import { shouldRetireWorker } from "@/lib/resignation-report";
+import { shouldReinstateWorker, shouldRetireWorker, type ReinstateCheckWorker } from "@/lib/resignation-report";
 
 // 一覧用: 外国人の氏名・リンク類と機関名を同時取得
 export interface ResignationWithRefs extends ResignationRow {
@@ -124,4 +124,35 @@ export async function retireWorkersPastLeavingDate(
     .in("id", [...ids]);
   if (updErr) throw updErr;
   return ids.size;
+}
+
+// 転職のあと、前の所属機関の退職日を過ぎて自動で「退職」になったままの人を「在籍中」に戻す（shouldReinstateWorker）。
+// 戻した人数を返す
+export async function reinstateTransferredWorkers(supabase: SupabaseClient, today: string): Promise<number> {
+  const { data, error } = await supabase
+    .from("workers")
+    .select("id, status, leaving_on, current_organization_id, employment_start_on, org_employment_starts")
+    .eq("status", "退職")
+    .not("current_organization_id", "is", null)
+    .not("leaving_on", "is", null);
+  if (error) throw error;
+  const workers = (data as (ReinstateCheckWorker & { id: string })[] | null) ?? [];
+  if (workers.length === 0) return 0;
+  const { data: rs, error: rErr } = await supabase
+    .from("resignations")
+    .select("worker_id, organization_id, leaving_on")
+    .in(
+      "worker_id",
+      workers.map((w) => w.id),
+    );
+  if (rErr) throw rErr;
+  const byWorker = new Map<string, { organization_id: string | null; leaving_on: string | null }[]>();
+  for (const r of (rs as { worker_id: string; organization_id: string | null; leaving_on: string | null }[] | null) ?? []) {
+    (byWorker.get(r.worker_id) ?? byWorker.set(r.worker_id, []).get(r.worker_id)!).push(r);
+  }
+  const ids = workers.filter((w) => shouldReinstateWorker(w, byWorker.get(w.id) ?? [], today)).map((w) => w.id);
+  if (ids.length === 0) return 0;
+  const { error: updErr } = await supabase.from("workers").update({ status: "在籍中" }).in("id", ids);
+  if (updErr) throw updErr;
+  return ids.length;
 }
