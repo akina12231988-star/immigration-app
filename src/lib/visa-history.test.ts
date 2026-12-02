@@ -320,3 +320,44 @@ describe("削除（非表示）した自動の行", () => {
     expect(hiddenVisaHistory([{ id: "h1", permit_date: "2024-05-01", status: "特定技能1号", kind: "", expiry_date: null, card_no: "", note: "", hidden: true }, { id: "m1", permit_date: "2023-01-01", status: "特定活動", kind: "ビザ許可", expiry_date: null, card_no: "", note: "" }]).map((m) => m.id)).toEqual(["h1"]);
   });
 });
+
+describe("在留資格が空の許可（申請一覧の許可欄）", () => {
+  it("同じ許可日の在留カードの行とまとめ、2行にしない", async () => {
+    const { buildVisaHistory } = await import("./visa-history");
+    const rows = buildVisaHistory({
+      apps: [
+        {
+          content: "在留資格変更許可",
+          approved: true,
+          approval_date: "2026-12-01",
+          granted_permit_date: "2026-12-01",
+          granted_expiry_date: "2027-12-01",
+          granted_card_no: "LJ46874893RG",
+          visa_at_grant: "",
+        },
+      ],
+      cards: [],
+      current: {
+        residence_card_no: "LJ46874893RG",
+        residence_status: "特定技能2号",
+        residence_permit_date: "2026-12-01",
+        residence_expiry_date: "2027-12-01",
+        residence_period: "",
+      },
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ status: "特定技能2号", label: "特定技能2号 ビザ許可", isCurrent: true });
+  });
+
+  it("在留カード番号が違えば別の許可として残す", async () => {
+    const { buildVisaHistory } = await import("./visa-history");
+    const rows = buildVisaHistory({
+      apps: [
+        { content: "", approved: true, approval_date: "2026-12-01", granted_permit_date: "2026-12-01", granted_expiry_date: null, granted_card_no: "AA00000000AA", visa_at_grant: "" },
+      ],
+      cards: [],
+      current: { residence_card_no: "LJ46874893RG", residence_status: "特定技能2号", residence_permit_date: "2026-12-01", residence_expiry_date: null, residence_period: "" },
+    });
+    expect(rows).toHaveLength(2);
+  });
+});

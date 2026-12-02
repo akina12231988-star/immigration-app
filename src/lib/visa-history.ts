@@ -165,6 +165,29 @@ export function buildVisaHistory(input: {
     });
   }
 
+  // 在留資格が空の行（申請一覧の許可欄に「許可時の在留資格」が入っていない など）は、
+  // 同じ許可日で在留資格の分かる行があれば、同じ許可としてまとめる（在留カード番号が両方あって違うときは別の許可）
+  for (const [key, row] of [...merged.entries()]) {
+    if (visaStatusKey(row.status)) continue;
+    const same = [...merged.entries()].find(
+      ([k, r]) =>
+        k !== key &&
+        r.permitDate === row.permitDate &&
+        !!visaStatusKey(r.status) &&
+        (!row.cardNo || !r.cardNo || row.cardNo === r.cardNo),
+    );
+    if (!same) continue;
+    const [k, r] = same;
+    merged.set(k, {
+      ...r,
+      label: row.label.includes("更新") && !r.label.includes("更新") ? `${r.status} 更新許可` : r.label,
+      expiryDate: r.expiryDate || row.expiryDate,
+      cardNo: r.cardNo || row.cardNo,
+      isCurrent: r.isCurrent || row.isCurrent,
+    });
+    merged.delete(key);
+  }
+
   // 手で入れた分は、同じ許可（許可日＋在留資格）があっても入れ替える（直した内容を出す）。
   // 「削除」した自動の行（hidden）は履歴から外す
   for (const m of input.manual ?? []) {
