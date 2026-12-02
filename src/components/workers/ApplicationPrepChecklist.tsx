@@ -2811,30 +2811,30 @@ export function ApplicationPrepChecklist({
         )}
         {/* 在留資格認定・特定活動は国保・国民年金の加入を問わないため、チェック欄を出さない */}
         {meta.app_type !== "認定" && meta.app_type !== "特定活動" && (
-          <div className="flex flex-wrap items-center gap-4">
-            <label className="flex items-center gap-1.5 text-xs font-bold">
-              <input
-                type="checkbox"
-                checked={meta.has_kokuho}
-                disabled={!canEdit}
-                onChange={(e) => patchMeta({ has_kokuho: e.target.checked })}
-                className="h-4 w-4"
-              />
-              国民健康保険に加入
-            </label>
-            <label className="flex items-center gap-1.5 text-xs font-bold">
-              <input
-                type="checkbox"
-                checked={meta.has_nenkin}
-                disabled={!canEdit}
-                onChange={(e) => patchMeta({ has_nenkin: e.target.checked })}
-                className="h-4 w-4"
-              />
-              国民年金に加入
-            </label>
+          // 健康保険・年金の種類（申請時点）。小さなチェックでは見逃すので、2つのうち1つを押す大きなボタンにする
+          <div className="flex flex-col gap-2">
+            <p className="text-xs font-black">いまの健康保険・年金（申請時点）</p>
+            <InsuranceChoice
+              title="健康保険（保険証）"
+              value={meta.has_kokuho}
+              disabled={!canEdit}
+              onChange={(v) => patchMeta({ has_kokuho: v })}
+              off={{ label: "会社の健康保険（社会保険）", hint: "協会けんぽ・健康保険組合など。会社で加入" }}
+              on={{ label: "国民健康保険", hint: "市区町村で加入" }}
+              docs="必要な書類: 医療保険の資格情報（または資格確認書）の写し・国民健康保険料（税）の納付証明書"
+            />
+            <InsuranceChoice
+              title="年金"
+              value={meta.has_nenkin}
+              disabled={!canEdit}
+              onChange={(v) => patchMeta({ has_nenkin: v })}
+              off={{ label: "厚生年金", hint: "会社で加入" }}
+              on={{ label: "国民年金", hint: "自分で加入" }}
+              docs="必要な書類: 被保険者記録照会回答票・被保険者記録照会（納付Ⅱ）または24か月分の領収証書の写し"
+            />
             {isNenkinAlwaysRequired(meta.app_content) && (
               <span className="text-[11px] font-bold text-seal">
-                この準備の内容（特定技能の更新・変更・2号）では、加入のチェックにかかわらず年金記録が必ず必要です
+                この準備の内容（特定技能の更新・変更・2号）では、年金の種類にかかわらず年金記録が必ず必要です
               </span>
             )}
           </div>
@@ -4793,6 +4793,59 @@ function WorkerInfoFillLine({
         </button>
       )}
       {error && <span className="text-seal">{error}</span>}
+    </div>
+  );
+}
+
+// 健康保険・年金の種類を、2つのうち1つを押す大きなボタンで選ぶ（申請準備の詳細）。
+// value が true なら on（国民健康保険・国民年金）、false なら off（会社の健康保険・厚生年金）
+function InsuranceChoice({
+  title,
+  value,
+  disabled,
+  onChange,
+  off,
+  on,
+  docs,
+}: {
+  title: string;
+  value: boolean;
+  disabled: boolean;
+  onChange: (v: boolean) => void;
+  off: { label: string; hint: string };
+  on: { label: string; hint: string };
+  docs: string; // on のときに要る書類
+}) {
+  const btn = (selected: boolean) =>
+    `flex min-h-[52px] min-w-[200px] flex-1 flex-col justify-center rounded-xl border-2 px-3 py-1.5 text-left disabled:cursor-not-allowed disabled:opacity-70 ${
+      selected ? "border-brand bg-brand text-brand-foreground" : "border-border bg-surface hover:border-brand/60"
+    }`;
+  return (
+    <div role="radiogroup" aria-label={title} className="rounded-xl border border-border p-2">
+      <p className="mb-1.5 text-xs font-bold">{title}</p>
+      <div className="flex flex-wrap gap-2">
+        {[
+          { v: false, o: off },
+          { v: true, o: on },
+        ].map(({ v, o }) => (
+          <button
+            key={String(v)}
+            type="button"
+            role="radio"
+            aria-checked={value === v}
+            disabled={disabled}
+            onClick={() => value !== v && onChange(v)}
+            className={btn(value === v)}
+          >
+            <span className="text-sm font-black">
+              {value === v ? "✓ " : ""}
+              {o.label}
+            </span>
+            <span className={`text-[11px] ${value === v ? "text-brand-foreground/85" : "text-muted"}`}>{o.hint}</span>
+          </button>
+        ))}
+      </div>
+      {value && <p className="mt-1.5 rounded-md bg-background px-2 py-1 text-[11px]">{docs}</p>}
     </div>
   );
 }
