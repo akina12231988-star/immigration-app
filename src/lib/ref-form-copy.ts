@@ -48,9 +48,14 @@ const BOXED_NUMBERS: { test: RegExp; segs: { name: string; len: number }[] }[] =
 // マスに書く項目（数字だけ・区切りごと）の kind か
 export const isCopyCellKind = (k: string): boolean => isCopyKind(k) && /\|(digits|seg\d+)$/.test(k);
 
-// 市町村名から末尾の「市・区・町・村」を外す（様式に「市(区・町・村長)」と印刷されている欄用。八代市 → 八代）
+// 市町村名から都道府県名と末尾の「市・区・町・村」を外す（様式に「市(区・町・村長)」と印刷されている欄用。
+// 八代市 → 八代、熊本県八代市 → 八代、葦北郡芦北町 → 芦北）
 export function stripMunicipalSuffix(name: string): string {
-  return name.trim().replace(/(市|区|町|村)$/, "");
+  return name
+    .trim()
+    .replace(/^(東京都|北海道|京都府|大阪府|.{2,3}県)/, "")
+    .replace(/^.+?郡/, "")
+    .replace(/(市|区|町|村)$/, "");
 }
 
 export interface CopyFieldDef {

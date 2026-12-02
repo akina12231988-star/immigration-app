@@ -49,6 +49,9 @@ describe("マスに書く番号・協力確認書の提出先", () => {
   it("提出先は「市・区・町・村」を外した名前も置ける", () => {
     expect(stripMunicipalSuffix("八代市")).toBe("八代");
     expect(stripMunicipalSuffix("芦北町")).toBe("芦北");
+    expect(stripMunicipalSuffix("熊本県八代市")).toBe("八代");
+    expect(stripMunicipalSuffix("熊本県葦北郡芦北町")).toBe("芦北");
+    expect(stripMunicipalSuffix("鹿児島県出水市")).toBe("出水");
     const v = refFormCopySampleValues();
     expect(v["copy:所属機関等作成用 3|協力確認書（外国人に活動させる事業所） 提出先の市町村名|city"]).toBe("八代");
     expect(v["copy:所属機関等作成用 3|協力確認書（外国人に活動させる事業所） 提出年月日|p0"]).toBe("2026");

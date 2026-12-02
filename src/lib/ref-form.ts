@@ -552,6 +552,21 @@ export interface RefFormItem {
   valign?: "bottom";
   // 「最大の幅」に入らないときも文字を小さくしない（幅は記入位置・作成画面の入力欄の目安にだけ使う）
   noShrink?: boolean;
+  // 作成画面で直した中身（自動で入る項目を、その人の分だけ書き換える。空なら書かない）。ひな形には保存しない
+  value?: string;
+}
+
+// 自動で入る文字の項目か（氏名・日付・所属機関・申請書に貼る情報など）。作成画面で中身と大きさを直せる
+export function isRefFormAutoText(kind: RefFormFieldKind): boolean {
+  return (
+    kind !== "text" &&
+    kind !== "photo" &&
+    kind !== "check" &&
+    kind !== "strike" &&
+    !isRefFormCircle(kind) &&
+    !isRefFormMark(kind) &&
+    !kind.startsWith("p117_check_")
+  );
 }
 
 // 支援計画書の日付に、計算で出す日付を足す（1-25号の契約期間: 支援委託契約日 → 5年後の前日）
@@ -697,7 +712,9 @@ const ymd = (v: string | null) => {
   return m ? { y: m[1], m: String(Number(m[2])), d: String(Number(m[3])) } : null;
 };
 
-export function refFormValue(item: Pick<RefFormItem, "kind" | "text" | "fmt">, data: RefFormData): string {
+export function refFormValue(item: Pick<RefFormItem, "kind" | "text" | "fmt" | "value">, data: RefFormData): string {
+  // 作成画面で中身を直した項目は、その文字を書く
+  if (item.value !== undefined) return item.value;
   const p = data.person;
   const b = ymd(p.birth);
   // 「書類作成日（支援計画書）」のまとまりの日付。保存した書類作成日、無ければ作った日（今日）
@@ -1052,6 +1069,8 @@ export function applyRefFormEdits(
       const moved = { ...i, ...(m ? { x: m.x, y: m.y } : {}), ...(sz ? { size: sz } : {}) };
       // 顔写真のトリミングは、その人の一時保存の文字（拡大率,横のずれ,縦のずれ）
       if (i.kind === "photo") return i.id in edits.texts ? { ...moved, text: edits.texts[i.id] } : moved;
+      // 自動で入る項目を作成画面で直したときは、その中身を書く
+      if (isRefFormAutoText(i.kind) && i.id in edits.texts) return { ...moved, value: edits.texts[i.id] };
       return isRefFormEditableText(i.kind) ? { ...moved, text: refFormInitialText(i, edits.texts, orgTexts) } : moved;
     });
 }

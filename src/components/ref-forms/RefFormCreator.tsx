@@ -11,7 +11,6 @@ import {
   REF_FORM_FIELD_LABEL,
   clampRefFormSize,
   isRefFormCircle,
-  isRefFormMark,
   refFormMovesForSave,
   isRefFormEditableText,
   normalizeRefFormEdits,
@@ -21,6 +20,7 @@ import {
   refFormCircles,
   refFormInitialText,
   refFormName,
+  isRefFormAutoText,
   REF_FORM_PHOTO_MAX_ZOOM,
   formatRefFormPhotoCrop,
   parseRefFormPhotoCrop,
@@ -98,20 +98,7 @@ export function RefFormCreator({
   // 顔写真の枠（申請書の写真欄）。写真は画面の上に重ねて出し、動かす・拡大してトリミングする
   const photoItems = useMemo(() => layout.filter((i) => i.kind === "photo"), [layout]);
   // 自動で入る文字（氏名・生年月日・所属機関など）。文字の大きさだけこの画面で変えられる
-  const autoTextItems = useMemo(
-    () =>
-      layout.filter(
-        (i) =>
-          !isRefFormEditableText(i.kind) &&
-          !isRefFormCircle(i.kind) &&
-          !isRefFormMark(i.kind) &&
-          i.kind !== "check" &&
-          i.kind !== "strike" &&
-          i.kind !== "photo" &&
-          !i.kind.startsWith("p117_check_"),
-      ),
-    [layout],
-  );
+  const autoTextItems = useMemo(() => layout.filter((i) => isRefFormAutoText(i.kind)), [layout]);
   const circleLabels = useMemo(() => {
     const m = new Map(refFormCircles(circleItems).map((c) => [c.id, c.label]));
     // ✓ は「1ページ目の✓（2個目）」（名前を付けていればその名前）
@@ -133,7 +120,7 @@ export function RefFormCreator({
   const [sizes, setSizes] = useState<Record<string, number>>({});
   const [bgSizes, setBgSizes] = useState<Record<string, number>>({});
   // 文字の大きさの一覧（長いので、最初はたたんでおく）
-  const [showSizes, setShowSizes] = useState(false);
+  const [showSizes, setShowSizes] = useState(true);
   const [off, setOff] = useState<string[]>([]);
   const [shared, setShared] = useState<string[]>([]);
   const [orgTexts, setOrgTexts] = useState<Record<string, string>>({});
@@ -186,9 +173,11 @@ export function RefFormCreator({
       setOrgTexts(org);
       setTexts({
         ...Object.fromEntries(textItems.map((i) => [i.id, refFormInitialText(i, draft?.texts ?? {}, org)])),
-        // 顔写真のトリミング（拡大率,横のずれ,縦のずれ）。一時保存が無ければ枠いっぱい・真ん中
+        // 顔写真のトリミング（拡大率,横のずれ,縦のずれ）と、自動で入る項目を直した中身（一時保存したもの）
         ...Object.fromEntries(
-          photoItems.filter((i) => draft?.texts && i.id in draft.texts).map((i) => [i.id, draft!.texts[i.id]]),
+          [...photoItems, ...autoTextItems]
+            .filter((i) => draft?.texts && i.id in draft.texts)
+            .map((i) => [i.id, draft!.texts[i.id]]),
         ),
       });
       setMoves(draft?.moves ?? {});
@@ -201,7 +190,7 @@ export function RefFormCreator({
     return () => {
       cancelled = true;
     };
-  }, [templateId, workerId, todoNo, formKey, orgId, textItems, photoItems]);
+  }, [templateId, workerId, todoNo, formKey, orgId, textItems, photoItems, autoTextItems]);
 
   // いまの入力内容（印刷・PDF・一時保存に使う）
   const edits = (): RefFormEdits => ({ texts, moves, off, sizes });
@@ -256,6 +245,37 @@ export function RefFormCreator({
     const t = setTimeout(() => setBgSizes(JSON.parse(autoSizesKey) as Record<string, number>), 500);
     return () => clearTimeout(t);
   }, [autoSizesKey]);
+  // 自動で入る項目を直した中身も、少し待ってから下に敷く PDF に入れる
+  const autoTextsKey = JSON.stringify(Object.fromEntries(Object.entries(texts).filter(([k]) => autoIds.has(k))));
+  const [bgTexts, setBgTexts] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const t = setTimeout(() => setBgTexts(JSON.parse(autoTextsKey) as Record<string, string>), 600);
+    return () => clearTimeout(t);
+  }, [autoTextsKey]);
+  // 自動で入る項目のもとの中身（直す欄の最初の値・「元に戻す」に使う）
+  const [autoValues, setAutoValues] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!templateId || autoTextItems.length === 0) return;
+    let cancelled = false;
+    void fetch("/api/ref-form", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ query: `${query}&values=1` }),
+    })
+      .then((r) => (r.ok ? r.json() : {}))
+      .then((v: Record<string, string>) => !cancelled && setAutoValues(v))
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [templateId, query, autoTextItems.length, reloadKey, reloadSignal]);
+  const setAutoText = (id: string, v: string | null) =>
+    setTexts((t) => {
+      const next = { ...t };
+      if (v == null) delete next[id];
+      else next[id] = v;
+      return next;
+    });
 
   // 下に敷く PDF: 自動で入る項目だけを書き込んだもの（自由な文字と○は画面の上に重ねて出す）
   const baseOff = useMemo(
@@ -322,7 +342,7 @@ export function RefFormCreator({
         const res = await fetch("/api/ref-form", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ query, edits: { [formKey]: { texts: {}, moves: {}, off: baseOff, sizes: bgSizes } } }),
+          body: JSON.stringify({ query, edits: { [formKey]: { texts: bgTexts, moves: {}, off: baseOff, sizes: bgSizes } } }),
         });
         if (!res.ok) {
           const b = (await res.json().catch(() => null)) as { error?: string } | null;
@@ -358,7 +378,7 @@ export function RefFormCreator({
     return () => {
       cancelled = true;
     };
-  }, [templateId, query, formKey, baseOff, reloadKey, reloadSignal, bgSizes]);
+  }, [templateId, query, formKey, baseOff, reloadKey, reloadSignal, bgSizes, bgTexts]);
 
   // いまの入力内容で PDF を作る
   async function makePdf(): Promise<Blob> {
@@ -909,8 +929,11 @@ export function RefFormCreator({
                   aria-expanded={showSizes}
                   className="text-sm font-bold"
                 >
-                  {showSizes ? "▾" : "▸"} 文字の大きさ
-                  {Object.keys(sizes).length > 0 && <span className="ml-1 text-xs text-brand">（{Object.keys(sizes).length}か所 変更中）</span>}
+                  {showSizes ? "▾" : "▸"} 文字の大きさ・中身
+                  {Object.keys(sizes).length > 0 && <span className="ml-1 text-xs text-brand">（大きさ {Object.keys(sizes).length}か所 変更中）</span>}
+                  {autoTextItems.some((i) => i.id in texts) && (
+                    <span className="ml-1 text-xs text-brand">（中身 {autoTextItems.filter((i) => i.id in texts).length}か所 直し中）</span>
+                  )}
                 </button>
                 <button
                   type="button"
@@ -947,15 +970,37 @@ export function RefFormCreator({
                 )}
               </div>
               <p className="text-[11px] leading-relaxed text-muted">
-                変えた大きさは、まずこの人の分だけに効きます（一時保存・添付・印刷に入ります）。全員の分も同じにするときは「この大きさを全員の分（ひな形）にする」を押してください。自動で入る文字は、少し待つと左の様式に出ます。
+                変えた大きさは、まずこの人の分だけに効きます（一時保存・添付・印刷に入ります）。全員の分も同じにするときは「この大きさを全員の分（ひな形）にする」を押してください。
+                自動で入る文字は、下の欄で中身も直せます（この人の分だけ。外国人詳細・所属機関の登録は変わりません。空にすると書きません）。直した文字・大きさは、少し待つと左の様式に出ます。
               </p>
               {showSizes && [...autoTextItems.map((i) => ({ i, label: `${REF_FORM_FIELD_LABEL[i.kind] ?? i.kind}（${i.page + 1}ページ目）` })), ...textItems.map((i, n) => ({ i, label: textLabel(i, n + 1) }))]
                 .sort((a, b) => a.i.page - b.i.page || a.i.y - b.i.y || a.i.x - b.i.x)
                 .map(({ i, label }) => (
-                  <div key={i.id} className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <div key={i.id} className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-1.5 text-xs">
                     <span className={`min-w-0 flex-1 truncate ${sizes[i.id] ? "font-bold text-brand" : ""}`} title={label}>
                       {label}
                     </span>
+                    {autoIds.has(i.id) && (
+                      <span className="flex w-full items-center gap-1">
+                        <input
+                          value={texts[i.id] ?? autoValues[i.id] ?? ""}
+                          onChange={(e) => setAutoText(i.id, e.target.value)}
+                          aria-label={`${label}の中身`}
+                          placeholder="（空なら書きません）"
+                          className={`min-h-[30px] min-w-0 flex-1 rounded-md border px-2 ${i.id in texts ? "border-brand bg-brand/5 font-bold" : "border-border bg-background"}`}
+                        />
+                        {i.id in texts && (
+                          <button
+                            type="button"
+                            onClick={() => setAutoText(i.id, null)}
+                            className="shrink-0 text-[11px] font-bold text-muted underline"
+                            title={`もとの中身: ${autoValues[i.id] ?? ""}`}
+                          >
+                            元に戻す
+                          </button>
+                        )}
+                      </span>
+                    )}
                     <button
                       type="button"
                       aria-label={`${label}を小さく`}

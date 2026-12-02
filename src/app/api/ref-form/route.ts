@@ -35,6 +35,8 @@ import {
   refFormOffIds,
   refFormWage6Values,
   withDerivedPlanDates,
+  isRefFormAutoText,
+  refFormValue,
   applyRefFormEdits,
   normalizeRefFormEdits,
   EMPTY_REF_FORM_EDITS,
@@ -219,6 +221,17 @@ async function makePdf(sp: URLSearchParams, posted: Record<string, RefFormEdits>
       }
     }
 
+    // 作成画面で、自動で入る項目のいまの中身を見せる（values=1。PDF は作らない）
+    if (sp.get("values") === "1") {
+      const t = targets[0];
+      return NextResponse.json(
+        Object.fromEntries(
+          normalizeRefFormLayout(t.layout)
+            .filter((i) => isRefFormAutoText(i.kind))
+            .map((i) => [i.id, refFormValue(i, data)]),
+        ),
+      );
+    }
     const font = await readFile(path.join(process.cwd(), "public", "fonts", "NotoSansJP-Regular.ttf"));
     // 様式ごとに書き込む内容をそろえ、フォントを1回だけ入れて1つのPDFにする（様式ごとに入れると重くなる）
     const parts: Parameters<typeof fillRefFormsMerged>[1] = [];
