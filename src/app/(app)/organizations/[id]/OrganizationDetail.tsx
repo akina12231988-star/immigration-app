@@ -51,6 +51,11 @@ export function OrganizationDetail({
   const router = useRouter();
   // #council（申請書に貼る情報のフリー欄から）で開いたら「提出書類」タブに切り替えて、協力確認書の提出の欄へ移動する
   useEffect(() => {
+    // #ssw2（申請準備の1-32号の行から）で開いたら「２号の指導体制」タブにする
+    if (window.location.hash === "#ssw2") {
+      void Promise.resolve().then(() => setTab("ssw2"));
+      return;
+    }
     if (window.location.hash !== "#council") return;
     void Promise.resolve().then(() => {
       setTab("docs");

@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import { Fragment, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { CheckCircle2, ChevronDown, Download, Eye, Loader2, Paperclip, Printer, Trash2 } from "lucide-react";
 import { FileDropArea } from "@/components/ui/FileDropArea";
@@ -762,8 +764,34 @@ export function SubmissionRowAction({
   // 在留資格変更許可申請書の行には、所属機関に登録した「申請書の別紙」を出す（まとめた PDF で申請書のすぐ後に入る）
   const changeAppAnnex = isChangeAppSubmissionRow(row.key) && !!orgId;
   const usesShared = sharedListing || councilNotice;
+  // 参考様式第1-32号（２号の業務内容の誓約書）: 書く内容を登録する場所への案内
+  const pledge132 = canonicalSubmissionKey(row.key) === "s2-8";
   return (
     <div className="flex flex-col gap-1 rounded-lg border border-border bg-background/60 p-2 text-[11px]">
+      {pledge132 && (
+        <div className="flex flex-col gap-1 rounded-md border border-brand/30 bg-brand/5 p-2">
+          <p className="font-bold text-brand">この様式に書く内容を登録する場所</p>
+          <p>
+            <b>１ 業務内容（①所属部署名〜④職務内容の違い）</b>・指導を受ける対象者の共通の内容：
+            {orgId ? (
+              <Link href={`/organizations/${orgId}#ssw2`} className="ml-1 font-bold text-brand underline">
+                所属機関の「２号の指導体制」タブ →
+              </Link>
+            ) : (
+              <span className="ml-1 text-seal">所属機関が未設定です</span>
+            )}
+          </p>
+          <p>
+            <b>２ 指導を受ける対象者一覧（だれを指導するか）</b>：
+            <a href="#prep-ssw2-instructees" className="ml-1 font-bold text-brand underline">
+              この画面の「基本情報・所属機関」の「指導を受ける対象者」→
+            </a>
+          </p>
+          <p className="text-muted">
+            作成年月日は「支援計画書の日付」の書類作成日、作成責任者は所属機関の代表者が入ります。登録した内容は「内容を確認して作る」で様式に入ります。
+          </p>
+        </div>
+      )}
       {councilNotice && orgId && (
         <div className="rounded-md border border-brand/30 bg-brand/5 p-2">
           <p className="mb-1 font-bold text-brand">

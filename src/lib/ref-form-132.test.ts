@@ -11,8 +11,16 @@ describe("1-32号のひな形に置ける項目（今の画面の「２号の誓
     expect(v["p132:２|5行目 対象者の氏名（外国人は在留カード番号も）|在留カード番号"]).toBe("AB12345674CD");
     expect(v["p132:署名欄|作成年月日|年"]).toBe("2026");
     expect(v["p132:署名欄|作成責任者の氏名及び役職"]).toBe("代表取締役 山田太郎");
+    expect(v["p132:２|1行目 事業所及び所属部署名"]).toBe("本社農場 栽培部");
+    expect(v["p132:２|5行目 事業所及び所属部署名"]).toBe("本社農場 栽培部");
     // 本人が自分で書く署名欄は置かない
     expect(defs.some((d) => d.label.includes("２号特定技能外国人の署名"))).toBe(false);
+  });
+
+  it("対象者の在留カード番号はマスに1文字ずつ書く", async () => {
+    const { isRefFormCellKind } = await import("./ref-form");
+    expect(isRefFormCellKind("p132:２|1行目 対象者の氏名（外国人は在留カード番号も）|在留カード番号")).toBe(true);
+    expect(isRefFormCellKind("p132:２|1行目 対象者の氏名（外国人は在留カード番号も）|氏名")).toBe(false);
   });
 
   it("記入位置に置いた項目に、その人の文章が入る", () => {
