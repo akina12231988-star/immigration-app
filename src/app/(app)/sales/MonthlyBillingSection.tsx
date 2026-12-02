@@ -3677,6 +3677,8 @@ function PermitPremiumNote({ permitOn, expiryOn }: { permitOn: string | null; ex
       title="許可日から在留期限まで（12ヶ月を超えるときは12ヶ月）の保険料。加入タイプA・100％補償期間なし"
     >
       保険料 {yen.toLocaleString("ja-JP")}円（{months}ヶ月）
+      {/* 許可の期間が1年以上でも、申込は12ヶ月まで（1年分の料金） */}
+      {months === 12 && <span className="block font-normal text-seal">＊料金は１年以上になる</span>}
     </span>
   );
 }
