@@ -22,6 +22,7 @@ export function RefFormBatchCreator({
   fee,
   nationality,
   gender,
+  hasSpouse = "",
   orgId,
   orgName,
 }: {
@@ -31,6 +32,7 @@ export function RefFormBatchCreator({
   fee: string;
   nationality: string;
   gender: string;
+  hasSpouse?: string;
   orgId: string | null;
   orgName: string;
 }) {
@@ -87,6 +89,7 @@ export function RefFormBatchCreator({
               attachLabel={f.label}
               nationality={nationality}
               gender={gender}
+              hasSpouse={hasSpouse}
               orgId={orgId}
               orgName={orgName}
               embedded

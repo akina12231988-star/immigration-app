@@ -135,6 +135,7 @@ async function makePdf(sp: URLSearchParams, posted: Record<string, RefFormEdits>
           kana: s("kana"),
           birth: s("birth") || null,
           gender: s("gender"),
+          hasSpouse: s("has_spouse"),
           nationality: s("nationality"),
           postalCode: s("postal_code"),
           address: s("address"),

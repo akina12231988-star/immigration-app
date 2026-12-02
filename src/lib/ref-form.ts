@@ -424,6 +424,8 @@ export type RefFormFieldKind =
   | "strike"
   | "circle"
   | "circle_male"
+  | "circle_spouse_yes"
+  | "circle_spouse_no"
   | "circle_female"
   | "photo"
   // 申請書に貼る情報（紙の申請書の順）の項目。ひな形で作る申請書（APPLICATION_FORM_REF_KEYS）用
@@ -528,6 +530,8 @@ export const REF_FORM_FIELDS: { kind: RefFormFieldKind; label: string; sample: s
   { kind: "circle", label: "○ 丸", sample: "○", group: "そのほか" },
   // 性別で○の位置を変える。「男」と「女」の両方に置いておくと、本人の性別の方だけ書き込む
   { kind: "circle_male", label: "○ 丸（男のときだけ）", sample: "○", group: "そのほか" },
+  { kind: "circle_spouse_yes", label: "○ 丸（配偶者「有」のときだけ）", sample: "○", group: "そのほか" },
+  { kind: "circle_spouse_no", label: "○ 丸（配偶者「無」のときだけ）", sample: "○", group: "そのほか" },
   { kind: "circle_female", label: "○ 丸（女のときだけ）", sample: "○", group: "そのほか" },
   // 申請書に貼る情報（紙の申請書の順）。ひな形で作る申請書（在留期間更新許可申請書など）のときだけ選べる
   ...refFormCopyFieldDefs().map((d) => ({ kind: d.kind as RefFormFieldKind, label: d.label, sample: d.sample, group: d.group })),
@@ -654,6 +658,7 @@ export interface RefFormData {
     kana: string;
     birth: string | null; // YYYY-MM-DD
     gender: string;
+    hasSpouse?: string; // 配偶者の有無（有 / 無）。条件つきの○に使う
     nationality: string;
     postalCode: string; // 数字7桁
     address: string;
@@ -898,6 +903,7 @@ export const REF_FORM_SAMPLE_DATA: RefFormData = {
     kana: "グエン ヴァン ア",
     birth: "1995-03-08",
     gender: "男",
+    hasSpouse: "無",
     nationality: "ベトナム",
     postalCode: "8660021",
     address: "熊本県八代市郡築四番町102-7 サンプルハイツ101",
@@ -951,7 +957,7 @@ export const REF_FORM_MARK_KIND: Partial<Record<RefFormFieldKind, string>> = {
 export const isRefFormMark = (k: RefFormFieldKind) => k in REF_FORM_MARK_KIND;
 
 export const isRefFormCircle = (k: RefFormFieldKind) =>
-  k === "circle" || k === "circle_male" || k === "circle_female";
+  k === "circle" || k === "circle_male" || k === "circle_female" || k === "circle_spouse_yes" || k === "circle_spouse_no";
 
 // 作るときに外せる○の一覧（見分け用の名前つき）。名前が無いときは「1ページ目の○（2個目）」
 export function refFormCircles(layout: RefFormItem[]): { id: string; label: string }[] {
@@ -964,7 +970,16 @@ export function refFormCircles(layout: RefFormItem[]): { id: string; label: stri
       const n = (perPage.get(c.page) ?? 0) + 1;
       perPage.set(c.page, n);
       const name = (c.text ?? "").trim();
-      const cond = c.kind === "circle_male" ? "（男のときだけ）" : c.kind === "circle_female" ? "（女のときだけ）" : "";
+      const cond =
+        c.kind === "circle_male"
+          ? "（男のときだけ）"
+          : c.kind === "circle_female"
+            ? "（女のときだけ）"
+            : c.kind === "circle_spouse_yes"
+              ? "（配偶者「有」のときだけ）"
+              : c.kind === "circle_spouse_no"
+                ? "（配偶者「無」のときだけ）"
+                : "";
       return { id: c.id, label: `${name || `${c.page + 1}ページ目の○（${n}個目）`}${cond}` };
     });
 }
@@ -1103,9 +1118,14 @@ export function refFormCellWidth(item: Pick<RefFormItem, "cell" | "size">): numb
 }
 
 // 性別で出し分ける○を書き込むか（性別が分からないときはどちらも書かない）
-export function refFormCircleShown(kind: RefFormFieldKind, gender: string): boolean {
+// 条件つきの○を書き込むか（性別・配偶者の有無が分からないときはどちらも書かない）
+export function refFormCircleShown(kind: RefFormFieldKind, person: { gender: string; hasSpouse?: string }): boolean {
+  if (kind === "circle_spouse_yes" || kind === "circle_spouse_no") {
+    const v = (person.hasSpouse ?? "").trim();
+    return kind === "circle_spouse_yes" ? v === "有" : v === "無";
+  }
   if (kind !== "circle_male" && kind !== "circle_female") return true;
-  const g = (gender ?? "").trim();
+  const g = (person.gender ?? "").trim();
   const sex = g.includes("女") || /^f/i.test(g) ? "female" : g.includes("男") || /^m/i.test(g) ? "male" : "";
   return kind === "circle_male" ? sex === "male" : sex === "female";
 }
@@ -1206,8 +1226,8 @@ function drawItem(page: PDFPage, font: PDFFont, item: RefFormItem, data: RefForm
     page.drawRectangle({ x: item.x, y: height - item.y - item.size, width: item.size, height: item.size, color: black });
     return;
   }
-  if (item.kind === "circle" || item.kind === "circle_male" || item.kind === "circle_female") {
-    if (!refFormCircleShown(item.kind, data.person.gender)) return;
+  if (isRefFormCircle(item.kind)) {
+    if (!refFormCircleShown(item.kind, data.person)) return;
     const r = item.size / 2;
     page.drawEllipse({ x: item.x + r, y: height - item.y - r, xScale: r, yScale: r, borderColor: black, borderWidth: Math.max(0.8, item.size / 18) });
     return;

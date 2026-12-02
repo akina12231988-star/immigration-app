@@ -123,15 +123,23 @@ describe("書き込む値", () => {
   });
 
   it("性別で出し分ける○は、本人の性別の方だけ書き込む", () => {
-    expect(refFormCircleShown("circle_male", "男")).toBe(true);
-    expect(refFormCircleShown("circle_female", "男")).toBe(false);
-    expect(refFormCircleShown("circle_male", "女")).toBe(false);
-    expect(refFormCircleShown("circle_female", "女性")).toBe(true);
-    expect(refFormCircleShown("circle_female", "F")).toBe(true);
+    expect(refFormCircleShown("circle_male", { gender: "男" })).toBe(true);
+    expect(refFormCircleShown("circle_female", { gender: "男" })).toBe(false);
+    expect(refFormCircleShown("circle_male", { gender: "女" })).toBe(false);
+    expect(refFormCircleShown("circle_female", { gender: "女性" })).toBe(true);
+    expect(refFormCircleShown("circle_female", { gender: "F" })).toBe(true);
     // 性別が分からないときはどちらも書かない。ふつうの○はいつも書く
-    expect(refFormCircleShown("circle_male", "")).toBe(false);
-    expect(refFormCircleShown("circle_female", "")).toBe(false);
-    expect(refFormCircleShown("circle", "")).toBe(true);
+    expect(refFormCircleShown("circle_male", { gender: "" })).toBe(false);
+    expect(refFormCircleShown("circle_female", { gender: "" })).toBe(false);
+    expect(refFormCircleShown("circle", { gender: "" })).toBe(true);
+  });
+
+  it("配偶者の有無で出し分ける○は、登録した方だけ書き込む（未登録ならどちらも書かない）", () => {
+    expect(refFormCircleShown("circle_spouse_yes", { gender: "男", hasSpouse: "有" })).toBe(true);
+    expect(refFormCircleShown("circle_spouse_no", { gender: "男", hasSpouse: "有" })).toBe(false);
+    expect(refFormCircleShown("circle_spouse_no", { gender: "男", hasSpouse: "無" })).toBe(true);
+    expect(refFormCircleShown("circle_spouse_yes", { gender: "男" })).toBe(false);
+    expect(refFormCircleShown("circle_spouse_no", { gender: "男", hasSpouse: "" })).toBe(false);
   });
 
   it("自由な文字は、入れていない（空・見本の「（文字）」のまま）なら何も書かない", () => {

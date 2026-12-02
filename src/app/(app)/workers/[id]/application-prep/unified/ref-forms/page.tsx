@@ -43,7 +43,7 @@ export default async function RefFormsBatchPage({
   const supabase = await createClient();
   const { data } = await supabase
     .from("workers")
-    .select("id, name, nationality, gender, application_prep_organization_id, current_organization_id")
+    .select("id, name, nationality, gender, has_spouse, application_prep_organization_id, current_organization_id")
     .eq("id", id)
     .maybeSingle();
   if (!data) notFound();
@@ -52,6 +52,7 @@ export default async function RefFormsBatchPage({
     name: string;
     nationality: string | null;
     gender: string | null;
+    has_spouse: string | null;
     application_prep_organization_id: string | null;
     current_organization_id: string | null;
   };
@@ -76,6 +77,7 @@ export default async function RefFormsBatchPage({
           fee={(fee ?? "").replace(/[^0-9]/g, "")}
           nationality={w.nationality ?? ""}
           gender={w.gender ?? ""}
+          hasSpouse={w.has_spouse ?? ""}
           orgId={orgId}
           orgName={orgName}
         />
