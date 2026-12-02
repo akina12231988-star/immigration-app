@@ -1,5 +1,6 @@
 "use client";
 
+import { effectiveResidencePeriod } from "@/lib/residence-card";
 import { listSupportEnds } from "@/lib/supabase/queries/support-end";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
@@ -1821,6 +1822,7 @@ export function MonthlyBillingSection({
                         <th className="py-1.5 pr-2 font-bold">定期売上No.</th>
                         <th className="py-1.5 pr-2 font-bold">在留資格</th>
                         <th className="py-1.5 pr-2 font-bold">在留期限</th>
+                        <th className="py-1.5 pr-2 font-bold" title="許可された在留期間（許可日と在留期限から計算）">許可の期間</th>
                         <th className="py-1.5 pr-2 font-bold">区分</th>
                         <th className="py-1.5 pr-2 text-right font-bold">支援費請求額</th>
                         <th className="py-1.5 pr-2 font-bold">案件</th>
@@ -1896,6 +1898,13 @@ export function MonthlyBillingSection({
                           </td>
                           <td className="py-1.5 pr-2 tabular-nums">
                             {row.worker.residence_expiry_date ?? "—"}
+                          </td>
+                          {/* 許可された在留期間（許可日と在留期限から。1年・3年・6月 など） */}
+                          <td className="whitespace-nowrap py-1.5 pr-2 font-bold">
+                            {effectiveResidencePeriod({
+                              residence_permit_date: row.worker.residence_permit_date,
+                              residence_expiry_date: row.worker.residence_expiry_date,
+                            }) || <span className="font-normal text-muted">—</span>}
                           </td>
                           <td className="py-1.5 pr-2">{row.kind}</td>
                           <td className="py-1.5 pr-2 text-right tabular-nums">
