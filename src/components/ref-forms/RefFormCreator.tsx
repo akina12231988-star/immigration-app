@@ -21,6 +21,8 @@ import {
   refFormInitialText,
   refFormName,
   isRefFormAutoText,
+  isRefFormCellKind,
+  refFormCellWidth,
   REF_FORM_PHOTO_MAX_ZOOM,
   formatRefFormPhotoCrop,
   parseRefFormPhotoCrop,
@@ -540,6 +542,24 @@ export function RefFormCreator({
 
   // ○をドラッグで動かす（pt に直して持つ）
   const posOf = (i: RefFormItem) => moves[i.id] ?? { x: i.x, y: i.y };
+  // 右の「文字の大きさ・中身」で選んでいる項目（左の様式のその場所を赤枠で囲み、そこまでスクロールする）
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const focusRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    // 右の欄が横に並んで固定されている広い画面だけ、様式をその場所までスクロールする（狭い画面では入力欄が見えなくなるため）
+    if (focusId && window.matchMedia("(min-width: 1024px)").matches) {
+      focusRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+  }, [focusId]);
+  // 赤枠の大きさ（pt）。マスに書く項目はマスの幅×文字数、最大の幅があればその幅、無ければ文字から見積もる
+  const focusBox = (i: RefFormItem, text: string) => {
+    const size = sizeOf(i);
+    const n = [...text].length;
+    const w = isRefFormCellKind(i.kind)
+      ? refFormCellWidth({ ...i, size }) * Math.max(1, n)
+      : i.maxWidth ?? Math.max(size * 3, [...text].reduce((a, ch) => a + (/[\u0020-\u007e\uff61-\uff9f]/.test(ch) ? 0.6 : 1), 0) * size + 4);
+    return { w, h: size * 1.2 * (i.maxLines ?? 1) + 2 };
+  };
   // ドラッグを始める（文字のつまみ・○）。位置はページの左上から測る
   const startDrag = (e: React.PointerEvent<HTMLElement>, i: RefFormItem) => {
     e.preventDefault();
@@ -678,6 +698,33 @@ export function RefFormCreator({
                         />
                       </div>
                     ))}
+                  {/* 右の欄で選んでいる項目の場所（赤枠）。入力中の文字は、下の様式に出るまでの間ここにすぐ出す */}
+                  {(() => {
+                    const fi = focusId ? [...autoTextItems, ...textItems].find((x) => x.id === focusId && x.page === pi) : undefined;
+                    if (!fi) return null;
+                    const auto = autoIds.has(fi.id);
+                    const text = auto ? (texts[fi.id] ?? autoValues[fi.id] ?? "") : (texts[fi.id] ?? "");
+                    const box = focusBox(fi, text);
+                    const p = posOf(fi);
+                    return (
+                      <div
+                        ref={focusRef}
+                        aria-hidden="true"
+                        className={`pointer-events-none absolute z-10 overflow-hidden whitespace-nowrap rounded-sm text-seal outline outline-2 outline-seal ring-4 ring-seal/25 ${auto ? "bg-white/90" : "bg-seal/10"}`}
+                        style={{
+                          left: p.x * scale - 2,
+                          top: p.y * scale - 2,
+                          width: box.w * scale + 4,
+                          minHeight: box.h * scale + 4,
+                          fontSize: sizeOf(fi) * scale,
+                          lineHeight: 1.15,
+                          padding: 2,
+                        }}
+                      >
+                        {auto ? text : ""}
+                      </div>
+                    );
+                  })()}
                   {photoItems
                     .filter((i) => i.page === pi && !off.includes(i.id))
                     .map((i) => {
@@ -971,12 +1018,18 @@ export function RefFormCreator({
               </div>
               <p className="text-[11px] leading-relaxed text-muted">
                 変えた大きさは、まずこの人の分だけに効きます（一時保存・添付・印刷に入ります）。全員の分も同じにするときは「この大きさを全員の分（ひな形）にする」を押してください。
-                自動で入る文字は、下の欄で中身も直せます（この人の分だけ。外国人詳細・所属機関の登録は変わりません。空にすると書きません）。直した文字・大きさは、少し待つと左の様式に出ます。
+                自動で入る文字は、下の欄で中身も直せます（この人の分だけ。外国人詳細・所属機関の登録は変わりません。空にすると書きません）。
+                欄を選ぶと、左の様式のその場所が赤い枠で囲まれ、入れている文字がすぐ枠の中に出ます（様式そのものには少し待つと出ます）。
               </p>
               {showSizes && [...autoTextItems.map((i) => ({ i, label: `${REF_FORM_FIELD_LABEL[i.kind] ?? i.kind}（${i.page + 1}ページ目）` })), ...textItems.map((i, n) => ({ i, label: textLabel(i, n + 1) }))]
                 .sort((a, b) => a.i.page - b.i.page || a.i.y - b.i.y || a.i.x - b.i.x)
                 .map(({ i, label }) => (
-                  <div key={i.id} className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-1.5 text-xs">
+                  <div
+                    key={i.id}
+                    onFocus={() => setFocusId(i.id)}
+                    onClick={() => setFocusId(i.id)}
+                    className={`flex flex-wrap items-center gap-1.5 rounded-md border-t border-border/60 px-1 pt-1.5 text-xs ${focusId === i.id ? "bg-seal/10 outline outline-2 outline-seal" : ""}`}
+                  >
                     <span className={`min-w-0 flex-1 truncate ${sizes[i.id] ? "font-bold text-brand" : ""}`} title={label}>
                       {label}
                     </span>
