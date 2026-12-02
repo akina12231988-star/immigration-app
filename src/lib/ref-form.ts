@@ -7,6 +7,7 @@ import { PLAN_DATE_FIELDS, SUPPORT_CONTRACT_YEARS, contractPeriodEnd, type PlanD
 import { calcWageDetail, fixedOtOverHours, formatYen, normalizeWageDetail } from "@/lib/wage-calc";
 import { P117_FIELDS, type P117Key } from "@/lib/ref-form-117";
 import { isCopyCellKind, isCopyKind, refFormCopyFieldDefs, refFormCopySampleValues } from "@/lib/ref-form-copy";
+import { isP132Kind, refForm132FieldDefs, refForm132SampleValues } from "@/lib/ref-form-132";
 
 // 1マスに1文字ずつ書く項目（個人番号・申請書の法人番号・雇用保険適用事業所番号・労働保険番号のマス）
 export const isRefFormCellKind = (k: string): boolean => k === "my_number" || isCopyCellKind(k);
@@ -429,7 +430,9 @@ export type RefFormFieldKind =
   | "circle_female"
   | "photo"
   // 申請書に貼る情報（紙の申請書の順）の項目。ひな形で作る申請書（APPLICATION_FORM_REF_KEYS）用
-  | `copy:${string}`;
+  | `copy:${string}`
+  // 参考様式第1-32号（２号の業務内容の誓約書）の欄の文章（今の画面の「２号の誓約書に貼る文章」と同じ）
+  | `p132:${string}`;
 
 export const REF_FORM_FIELDS: { kind: RefFormFieldKind; label: string; sample: string; group: string; hidden?: boolean }[] = [
   { kind: "name", label: "氏名", sample: "NGUYEN VAN A", group: "本人" },
@@ -535,6 +538,8 @@ export const REF_FORM_FIELDS: { kind: RefFormFieldKind; label: string; sample: s
   { kind: "circle_female", label: "○ 丸（女のときだけ）", sample: "○", group: "そのほか" },
   // 申請書に貼る情報（紙の申請書の順）。ひな形で作る申請書（在留期間更新許可申請書など）のときだけ選べる
   ...refFormCopyFieldDefs().map((d) => ({ kind: d.kind as RefFormFieldKind, label: d.label, sample: d.sample, group: d.group })),
+  // 参考様式第1-32号の欄の文章。1-32号のひな形のときだけ選べる
+  ...refForm132FieldDefs().map((d) => ({ kind: d.kind as RefFormFieldKind, label: d.label, sample: d.sample, group: d.group })),
 ];
 // 自由な文字を置いたときの見本。文字を入れないままなら PDF には何も書かない
 export const REF_FORM_TEXT_PLACEHOLDER = "（文字）";
@@ -630,7 +635,7 @@ export function normalizeRefFormLayout(v: unknown): RefFormItem[] {
   for (const r of v) {
     if (!r || typeof r !== "object") continue;
     const o = r as Record<string, unknown>;
-    if (typeof o.kind !== "string" || (!kinds.has(o.kind as RefFormFieldKind) && !isCopyKind(o.kind))) continue;
+    if (typeof o.kind !== "string" || (!kinds.has(o.kind as RefFormFieldKind) && !isCopyKind(o.kind) && !isP132Kind(o.kind))) continue;
     const num = (x: unknown, d: number) => (typeof x === "number" && Number.isFinite(x) ? x : d);
     out.push({
       id: typeof o.id === "string" && o.id ? o.id : `i${out.length}`,
@@ -700,6 +705,8 @@ export interface RefFormData {
   p117?: Record<string, string>;
   // 申請書に貼る情報（紙の申請書の順）の値（項目の kind → 値。ref-form-copy の copyFieldsOf）
   copy?: Record<string, string>;
+  // 参考様式第1-32号の欄の文章（項目の kind → 値。ref-form-132）
+  p132?: Record<string, string>;
   // 顔写真（外国人詳細の顔写真。JPEG か PNG のファイルの中身）。無ければ貼らない
   photo?: Uint8Array | null;
   // 証明書類の請求で使う値（個人番号・税務署名・代理人）
@@ -727,6 +734,7 @@ export function refFormValue(item: Pick<RefFormItem, "kind" | "text" | "fmt" | "
   const dd = ymd(data.docDate ?? null);
   const wageIs = (k: string) => (data.wage && data.wage.kind === k ? data.wage.amount.toLocaleString("ja-JP") : "");
   if (isCopyKind(item.kind)) return data.copy?.[item.kind] ?? "";
+  if (isP132Kind(item.kind)) return data.p132?.[item.kind] ?? "";
   switch (item.kind) {
     case "wage_amount":
       return data.wage ? data.wage.amount.toLocaleString("ja-JP") : "";
@@ -898,6 +906,7 @@ export function refFormValue(item: Pick<RefFormItem, "kind" | "text" | "fmt" | "
 // 見本（記入位置の確認用）
 export const REF_FORM_SAMPLE_DATA: RefFormData = {
   copy: refFormCopySampleValues(),
+  p132: refForm132SampleValues(),
   person: {
     name: "NGUYEN VAN A",
     kana: "グエン ヴァン ア",

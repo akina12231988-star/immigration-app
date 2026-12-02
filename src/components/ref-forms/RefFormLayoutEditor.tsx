@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { useLockPageScroll } from "@/hooks/useLockPageScroll";
+import { P132_FORM_KEY, P132_GROUP } from "@/lib/ref-form-132";
+import { canonicalSubmissionKey } from "@/lib/submission-list";
 import { getRefFormPdfUrl, saveRefFormLayout } from "@/app/(app)/ref-forms/actions";
 import {
   REF_FORM_FIELDS,
@@ -178,9 +180,15 @@ export function RefFormLayoutEditor({
   // 「証明書類の請求」の項目（個人番号・税務署名・代理人）は、納税証明書交付請求書（証明書類の請求のページだけで使う）のときだけ出す
   // 申請書に貼る情報（紙の申請書の順）の項目は、ひな形で作る申請書（在留期間更新許可申請書など）のときだけ出す
   const appForm = APPLICATION_FORM_REF_KEYS.has(formKey);
+  // 参考様式第1-32号の欄の文章は、1-32号のひな形のときだけ出す
+  const form132 = canonicalSubmissionKey(formKey) === P132_FORM_KEY;
+  const special = (name: string) => (appForm && name.startsWith("申請書 ")) || (form132 && name === P132_GROUP);
   const groups = FIELD_GROUPS.filter(
-    (g) => (formKey === NOZEI3_REF_FORM_KEY || g.name !== "証明書類の請求") && (appForm || !g.name.startsWith("申請書 ")),
-  ).sort((a, b) => (appForm ? Number(b.name.startsWith("申請書 ")) - Number(a.name.startsWith("申請書 ")) : 0));
+    (g) =>
+      (formKey === NOZEI3_REF_FORM_KEY || g.name !== "証明書類の請求") &&
+      (appForm || !g.name.startsWith("申請書 ")) &&
+      (form132 || g.name !== P132_GROUP),
+  ).sort((a, b) => Number(special(b.name)) - Number(special(a.name)));
   // 元に戻す（置く・消す・項目を変える・動かす前の状態を積む）
   const [history, setHistory] = useState<RefFormItem[][]>([]);
   const remember = () => setHistory((h) => [...h.slice(-49), items]);
