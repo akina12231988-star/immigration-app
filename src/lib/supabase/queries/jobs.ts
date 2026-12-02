@@ -98,6 +98,16 @@ export async function insertApplication(
     .insert(input)
     .select()
     .single();
+  // 0239（応募ごとの求職受付）が未適用なら、その列を外して入れ直す
+  if (error && /jobseeker_/.test(error.message ?? "")) {
+    const { jobseeker_no: _n, jobseeker_accepted_on: _a, jobseeker_valid_until: _v, ...rest } = input;
+    void _n;
+    void _a;
+    void _v;
+    const retry = await supabase.from("job_applications").insert(rest).select().single();
+    if (retry.error) throw retry.error;
+    return retry.data as JobApplicationRow;
+  }
   if (error) throw error;
   return data as JobApplicationRow;
 }

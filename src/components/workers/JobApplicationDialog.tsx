@@ -7,7 +7,7 @@ import { Combobox } from "@/components/ui/Combobox";
 import { createClient } from "@/lib/supabase/client";
 import { insertWorker } from "@/lib/supabase/queries/workers";
 import { blankWorkerInput } from "@/lib/worker-defaults";
-import { jobseekerNoPrefix, nextJobseekerNo } from "@/lib/jobseeker-no";
+import { defaultReceptionMode, jobseekerNoPrefix, nextJobseekerNo } from "@/lib/jobseeker-no";
 import { dbErrorMessage } from "@/lib/errors";
 import {
   APPLICATION_RESULTS,
@@ -26,6 +26,10 @@ export interface JobApplicationValues {
   result_on: string | null;
   result: ApplicationResult;
   note: string;
+  // この応募の求職受付（新規登録のときだけ入れる。0239）
+  jobseeker_no?: string;
+  jobseeker_accepted_on?: string | null;
+  jobseeker_valid_until?: string | null;
 }
 
 export interface NameOption {
@@ -76,71 +80,89 @@ export function JobApplicationDialog({
   const [form, setForm] = useState<JobApplicationValues>(() => toValues(initial));
   const [workerId, setWorkerId] = useState(initial?.worker_id ?? "");
 
-  // ---- 求職受付（求職管理簿。外国人ごとに1つ） ----
-  // 新規の応募登録のとき、受付年月日をここで入れ、番号が無い人には保存時に自動で振る。
+  // ---- 求職受付（求職管理簿。応募（求職）ごと。0239） ----
+  // 新規の応募登録のとき、前の求職受付のまま続けるか、新しい求職受付にするかを選ぶ。
+  // 退職して次の転職先を探すときなどは新しい受付（新しい番号・受付年月日）にして、求職管理簿に別に載せる。
   // 編集のときは求職一覧の「帳簿情報」で直す（この画面には出さない）
   const receptionWorkerId = workers ? workerId : (fixedWorkerId ?? "");
-  const [jsNo, setJsNo] = useState("");
+  const [prevReception, setPrevReception] = useState<{ no: string; acceptedOn: string | null; validUntil: string | null } | null>(null);
+  const [prevApps, setPrevApps] = useState<{ result: string; result_on: string | null; applied_on: string }[]>([]);
+  const [modeOverride, setModeOverride] = useState<"same" | "new" | null>(null);
   const [jsAcceptedOn, setJsAcceptedOn] = useState("");
+  // 保存に失敗してやり直したとき、二重に採番しないよう控える
+  const [issuedNo, setIssuedNo] = useState("");
   useEffect(() => {
     let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      setPrevReception(null);
+      setPrevApps([]);
+      setModeOverride(null);
+      setIssuedNo("");
+    });
     if (initial || !receptionWorkerId) {
-      // 人を選び直したときに前の人の番号が残らないようにする
-      void Promise.resolve().then(() => {
-        if (!cancelled) setJsNo("");
-      });
       return () => {
         cancelled = true;
       };
     }
-    void Promise.resolve().then(() =>
-      createClient()
+    const supabase = createClient();
+    void Promise.all([
+      supabase
         .from("workers")
-        .select("jobseeker_no, jobseeker_accepted_on")
+        .select("jobseeker_no, jobseeker_accepted_on, jobseeker_valid_until")
         .eq("id", receptionWorkerId)
-        .maybeSingle()
-        .then(({ data }) => {
-          if (cancelled) return;
-          const w = data as {
-            jobseeker_no: string | null;
-            jobseeker_accepted_on: string | null;
-          } | null;
-          setJsNo(w?.jobseeker_no ?? "");
-          if (w?.jobseeker_accepted_on) setJsAcceptedOn(w.jobseeker_accepted_on);
-        }, () => undefined),
-    );
+        .maybeSingle(),
+      supabase.from("job_applications").select("result, result_on, applied_on").eq("worker_id", receptionWorkerId),
+    ]).then(([w, a]) => {
+      if (cancelled) return;
+      const row = w.data as { jobseeker_no: string | null; jobseeker_accepted_on: string | null; jobseeker_valid_until: string | null } | null;
+      setPrevReception(
+        row && (row.jobseeker_no || row.jobseeker_accepted_on)
+          ? { no: row.jobseeker_no ?? "", acceptedOn: row.jobseeker_accepted_on, validUntil: row.jobseeker_valid_until }
+          : null,
+      );
+      setPrevApps((a.data as { result: string; result_on: string | null; applied_on: string }[] | null) ?? []);
+    }, () => undefined);
     return () => {
       cancelled = true;
     };
   }, [receptionWorkerId, initial]);
+  const receptionMode = modeOverride ?? defaultReceptionMode(prevReception, prevApps, form.applied_on);
 
-  // 応募の保存前に、求職受付を外国人へ保存する。
-  // 番号が無ければ「R{令和の年}KS-{連番}」で自動採番する（同じ年の最大+1）
-  const saveJobseekerReception = async () => {
-    if (initial || !receptionWorkerId) return;
+  // 登録済みの求職受付番号（外国人・応募の両方。0239 未適用なら外国人の分だけ）
+  const existingJobseekerNos = async (): Promise<string[]> => {
     const supabase = createClient();
-    const acceptedOn = jsAcceptedOn || form.applied_on;
-    const patch: { jobseeker_no?: string; jobseeker_accepted_on?: string } = {};
-    if (!jsNo.trim()) {
-      const { data, error: err } = await supabase
-        .from("workers")
-        .select("jobseeker_no")
-        .neq("jobseeker_no", "");
-      if (err) throw err;
-      const numbers = ((data as { jobseeker_no: string | null }[] | null) ?? []).map(
-        (r) => r.jobseeker_no,
-      );
-      patch.jobseeker_no = nextJobseekerNo(numbers, acceptedOn);
-    }
-    if (acceptedOn) patch.jobseeker_accepted_on = acceptedOn;
-    if (Object.keys(patch).length === 0) return;
-    const { error: err } = await supabase
+    const [w, a] = await Promise.all([
+      supabase.from("workers").select("jobseeker_no").neq("jobseeker_no", ""),
+      supabase.from("job_applications").select("jobseeker_no").neq("jobseeker_no", ""),
+    ]);
+    if (w.error) throw w.error;
+    return [
+      ...((w.data as { jobseeker_no: string | null }[] | null) ?? []),
+      ...((a.error ? [] : (a.data as { jobseeker_no: string | null }[] | null)) ?? []),
+    ].map((r) => r.jobseeker_no ?? "");
+  };
+
+  // 応募の保存前に、この応募の求職受付を決め、外国人の「いちばん新しい求職受付」にも保存する。
+  // 番号が要るときは「R{令和の年}KS-{連番}」で自動採番する（同じ年の最大+1）
+  const saveJobseekerReception = async (): Promise<{ no: string; acceptedOn: string | null; validUntil: string | null } | null> => {
+    if (initial || !receptionWorkerId) return null;
+    const same = receptionMode === "same" && prevReception;
+    const acceptedOn = same ? prevReception.acceptedOn || jsAcceptedOn || form.applied_on : jsAcceptedOn || form.applied_on;
+    let no = same ? prevReception.no : "";
+    if (!no) no = issuedNo || nextJobseekerNo(await existingJobseekerNos(), acceptedOn);
+    setIssuedNo(no);
+    const reception = { no, acceptedOn: acceptedOn || null, validUntil: same ? prevReception.validUntil : null };
+    const { error: err } = await createClient()
       .from("workers")
-      .update(patch)
+      .update({
+        jobseeker_no: reception.no,
+        jobseeker_accepted_on: reception.acceptedOn,
+        jobseeker_valid_until: reception.validUntil,
+      })
       .eq("id", receptionWorkerId);
     if (err) throw err;
-    // 保存に失敗してやり直したとき、二重に採番しないよう画面側にも控える
-    if (patch.jobseeker_no) setJsNo(patch.jobseeker_no);
+    return reception;
   };
   // その場で新規登録した外国人・企業も候補に出すための追加分
   const [extraWorkers, setExtraWorkers] = useState<NameOption[]>([]);
@@ -257,8 +279,18 @@ export function JobApplicationDialog({
     try {
       // 先に求職受付（番号の自動採番・受付年月日）を保存する。
       // ここで失敗したら応募は登録せず、エラーを見てやり直せるようにする
-      await saveJobseekerReception();
-      await onSubmit(form, workerId || undefined);
+      const reception = await saveJobseekerReception();
+      await onSubmit(
+        reception
+          ? {
+              ...form,
+              jobseeker_no: reception.no,
+              jobseeker_accepted_on: reception.acceptedOn,
+              jobseeker_valid_until: reception.validUntil,
+            }
+          : form,
+        workerId || undefined,
+      );
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存に失敗しました");
@@ -353,37 +385,78 @@ export function JobApplicationDialog({
           </span>
         </label>
 
-        {/* 求職受付（新規の応募登録のときだけ）。番号は保存時に自動採番する */}
-        {!initial && (
+        {/* 求職受付（新規の応募登録のときだけ）。前の受付のまま続けるか、新しい受付にするかを選ぶ */}
+        {!initial && receptionWorkerId && (
           <div className="rounded-lg border border-border bg-background px-3 py-2">
-            <p className="text-xs font-bold text-muted">求職受付（求職管理簿・外国人ごとに1つ）</p>
+            <p className="text-xs font-bold text-muted">求職受付（求職管理簿・求職ごと）</p>
+            {prevReception && (
+              <div role="radiogroup" aria-label="求職受付" className="mt-1.5 grid gap-1.5 sm:grid-cols-2">
+                {(
+                  [
+                    {
+                      v: "same",
+                      label: "前の求職受付のまま",
+                      hint: `${prevReception.no || "番号なし"}・受付 ${prevReception.acceptedOn ?? "未入力"}`,
+                    },
+                    {
+                      v: "new",
+                      label: "新しい求職受付にする",
+                      hint: "退職して次の転職先を探すときなど。新しい番号を振ります",
+                    },
+                  ] as const
+                ).map((o) => (
+                  <button
+                    key={o.v}
+                    type="button"
+                    role="radio"
+                    aria-checked={receptionMode === o.v}
+                    onClick={() => setModeOverride(o.v)}
+                    className={`flex min-h-[48px] flex-col justify-center rounded-xl border-2 px-3 py-1 text-left ${
+                      receptionMode === o.v ? "border-brand bg-brand text-brand-foreground" : "border-border bg-surface"
+                    }`}
+                  >
+                    <span className="text-sm font-bold">
+                      {receptionMode === o.v ? "✓ " : ""}
+                      {o.label}
+                    </span>
+                    <span className={`text-[11px] ${receptionMode === o.v ? "text-brand-foreground/85" : "text-muted"}`}>{o.hint}</span>
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="mt-1.5 grid grid-cols-2 gap-2.5">
               <div className="flex flex-col gap-1">
                 <span className="text-xs font-bold text-muted">求職受付番号</span>
-                {jsNo ? (
+                {receptionMode === "same" && prevReception?.no ? (
                   <p className="flex min-h-[44px] items-center text-sm font-bold tabular-nums">
-                    {jsNo}
-                    <span className="ml-1.5 text-[10px] font-normal text-muted">登録済み</span>
+                    {prevReception.no}
+                    <span className="ml-1.5 text-[10px] font-normal text-muted">前の受付のまま</span>
                   </p>
                 ) : (
                   <p className="flex min-h-[44px] items-center text-[11px] leading-relaxed text-muted">
-                    保存時に自動で採番します（例:{" "}
-                    {jobseekerNoPrefix(jsAcceptedOn || form.applied_on) || "R8KS"}-1）
+                    保存時に新しい番号を自動で振ります（例:{" "}
+                    {jobseekerNoPrefix(jsAcceptedOn || form.applied_on) || "R8KS"}-◯）
                   </p>
                 )}
               </div>
               <label className="flex flex-col gap-1">
                 <span className="text-xs font-bold text-muted">求職受付年月日</span>
-                <input
-                  type="date"
-                  value={jsAcceptedOn || form.applied_on}
-                  onChange={(e) => setJsAcceptedOn(e.target.value)}
-                  className={INPUT_CLASS}
-                />
+                {receptionMode === "same" && prevReception?.acceptedOn ? (
+                  <p className="flex min-h-[44px] items-center text-sm font-bold tabular-nums">{prevReception.acceptedOn}</p>
+                ) : (
+                  <input
+                    type="date"
+                    value={jsAcceptedOn || form.applied_on}
+                    onChange={(e) => setJsAcceptedOn(e.target.value)}
+                    className={INPUT_CLASS}
+                  />
+                )}
               </label>
             </div>
             <p className="mt-1 text-[11px] leading-relaxed text-muted">
-              番号・受付年月日は、あとから求職一覧の「帳簿情報」で直せます。
+              {receptionMode === "new" && prevReception
+                ? "前の求職（前の受付の応募）はそのまま残り、求職管理簿には新しい受付として別に載ります。"
+                : "番号・受付年月日は、あとから求職一覧の「帳簿情報」で直せます。"}
             </p>
           </div>
         )}

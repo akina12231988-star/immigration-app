@@ -27,3 +27,24 @@ export function nextJobseekerNo(
   }
   return `${prefix}-${max + 1}`;
 }
+
+// ---- 求職受付を応募（求職）ごとに持つ（0239） ----
+
+// 新しい応募の求職受付を、前の受付のまま続けるか、新しい受付にするかの最初の選び方。
+// 次のどちらかなら「新しい受付」にする（退職して次の転職先を探す、など）:
+//   ・前の受付の有効期間が、今回の応募日より前に終わっている
+//   ・前の受付のあと「採用」になった応募があり、その採用日が今回の応募日より前（前の求職は採用で終わっている）
+// 前の受付が無い人は「新しい受付」（番号を自動で振る）
+export function defaultReceptionMode(
+  prev: { no: string; acceptedOn: string | null; validUntil: string | null } | null,
+  apps: { result: string; result_on: string | null; applied_on: string }[],
+  appliedOn: string,
+): "same" | "new" {
+  if (!prev || (!prev.no && !prev.acceptedOn)) return "new";
+  if (prev.validUntil && prev.validUntil < appliedOn) return "new";
+  const since = prev.acceptedOn ?? "";
+  const hiredBefore = apps.some(
+    (a) => a.result === "採用" && !!a.result_on && a.result_on < appliedOn && a.applied_on >= since,
+  );
+  return hiredBefore ? "new" : "same";
+}
