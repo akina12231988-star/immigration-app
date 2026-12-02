@@ -33,7 +33,7 @@ export default async function WorkersPage() {
         workers={workers}
         organizations={organizations}
         underReviewWorkerIds={underReviewWorkerIds(applications)}
-        inReviewWorkerIds={inReviewWorkerIds(applications)}
+        inReviewWorkerIds={inReviewWorkerIds(applications, workers)}
         latestApplications={latestApplicationByWorker(applications)}
         canEdit={me.role !== "viewer"}
       />

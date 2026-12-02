@@ -68,7 +68,7 @@ export function WorkersExplorer({
   underReviewWorkerIds?: string[];
   inReviewWorkerIds?: string[]; // 入管で審査中の申請がある人（一覧に青い「審査中」を出す）
   // 外国人ごとのいちばん新しい申請（只今の状況の自動表示＝詳細の見出しと同じ判定に使う）
-  latestApplications?: Record<string, { status: string; applicationContent?: string | null }>;
+  latestApplications?: Record<string, { status: string; applicationContent?: string | null; applicationDate?: string | null }>;
   canEdit: boolean;
 }) {
   const [filter, setFilter] = useState<WorkerFilterState>(INITIAL_FILTER);
@@ -499,6 +499,7 @@ export function WorkersExplorer({
                           worker,
                           shownSituation(worker, latestApplications[worker.id] ?? null),
                           inReview.has(worker.id),
+                          latestApplications[worker.id] ?? null,
                         );
                         return (
                           <>

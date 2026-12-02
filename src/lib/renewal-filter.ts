@@ -21,9 +21,31 @@ export function isInReviewApplication(a: Pick<Application, "status" | "approved"
   );
 }
 
-// 入管で審査中の申請を持つ外国人IDの一覧
-export function inReviewWorkerIds(applications: Application[]): string[] {
-  return [...new Set(applications.filter((a) => a.workerId && isInReviewApplication(a)).map((a) => a.workerId as string))];
+// 申請のあとに在留の許可（外国人詳細の許可年月日）が記録されているか。
+// 申請の状態を「許可済」に進め忘れていても、許可年月日が申請日以降なら審査は終わっている
+export function reviewSettledByPermit(
+  a: Pick<Application, "applicationDate">,
+  permitDate: string | null | undefined,
+): boolean {
+  const p = (permitDate ?? "").trim();
+  const d = (a.applicationDate ?? "").trim();
+  return !!p && !!d && p >= d;
+}
+
+// 入管で審査中の申請を持つ外国人IDの一覧。
+// workers を渡すと、申請日以降の許可年月日が記録されている人（審査が終わっている人）は除く
+export function inReviewWorkerIds(
+  applications: Application[],
+  workers?: { id: string; residence_permit_date?: string | null }[],
+): string[] {
+  const permit = new Map((workers ?? []).map((w) => [w.id, w.residence_permit_date ?? null]));
+  return [
+    ...new Set(
+      applications
+        .filter((a) => a.workerId && isInReviewApplication(a) && !reviewSettledByPermit(a, permit.get(a.workerId)))
+        .map((a) => a.workerId as string),
+    ),
+  ];
 }
 
 // 申請の流れの途中（審査中・在留カード受け取り待ち）の申請を持つ外国人IDの一覧
@@ -55,14 +77,23 @@ export function isBridgeVisa(residenceStatus: string | null | undefined): boolea
 export function isWorkerInReview(
   worker: {
     residence_status?: string | null;
+    residence_permit_date?: string | null;
     residence_renewal_status?: string | null;
     current_situation?: string | null;
   },
   situationShown: string, // 画面に出ている只今の状況（入力があればそれ、無ければ自動表示の文）
   hasInReviewApplication: boolean, // 入管で審査中の申請があるか
+  // いちばん新しい申請。許可済・在留カード受領で、その申請日以降の許可年月日があれば（または許可年月日が未登録なら）
+  // 審査は終わっているので、前に入れた「審査中」の文字ではバッジを出さない
+  latest?: { status: string; applicationDate?: string | null } | null,
 ): boolean {
   if (hasInReviewApplication) return true;
   if (isBridgeVisa(worker.residence_status)) return false;
+  if (latest && (latest.status === "許可済" || latest.status === "在留カード受領")) {
+    const p = (worker.residence_permit_date ?? "").trim();
+    const d = (latest.applicationDate ?? "").trim();
+    if (!p || !d || p >= d) return false;
+  }
   if (worker.residence_renewal_status === "審査中") return true;
   return /審査中/.test(situationShown || worker.current_situation || "");
 }
@@ -71,24 +102,30 @@ export function isWorkerInReview(
 export function workerShowsInReview(
   worker: {
     residence_status?: string | null;
+    residence_permit_date?: string | null;
     residence_renewal_status?: string | null;
     current_situation?: string | null;
   },
   situationShown: string,
-  applications: Pick<Application, "status" | "approved" | "withdrawnOn">[],
+  applications: Pick<Application, "status" | "approved" | "withdrawnOn" | "applicationDate">[], // 申請日の新しい順
 ): boolean {
-  return isWorkerInReview(worker, situationShown, applications.some(isInReviewApplication));
+  return isWorkerInReview(
+    worker,
+    situationShown,
+    applications.some((a) => isInReviewApplication(a) && !reviewSettledByPermit(a, worker.residence_permit_date)),
+    applications[0] ?? null,
+  );
 }
 
 // 外国人ごとのいちばん新しい申請（只今の状況の自動表示に使う）。
 // 申請の一覧は申請日の新しい順なので、最初に出てきたものがその人の最新
 export function latestApplicationByWorker(
-  applications: Pick<Application, "workerId" | "status" | "applicationContent">[],
-): Record<string, { status: string; applicationContent: string }> {
-  const out: Record<string, { status: string; applicationContent: string }> = {};
+  applications: Pick<Application, "workerId" | "status" | "applicationContent" | "applicationDate">[],
+): Record<string, { status: string; applicationContent: string; applicationDate: string }> {
+  const out: Record<string, { status: string; applicationContent: string; applicationDate: string }> = {};
   for (const a of applications) {
     if (!a.workerId || out[a.workerId]) continue;
-    out[a.workerId] = { status: a.status, applicationContent: a.applicationContent ?? "" };
+    out[a.workerId] = { status: a.status, applicationContent: a.applicationContent ?? "", applicationDate: a.applicationDate ?? "" };
   }
   return out;
 }
