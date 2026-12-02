@@ -21,6 +21,9 @@ import { buildApplicationCopyGroups, desiredResidenceStatus } from "@/lib/applic
 import { loadApplicationCopyData } from "@/lib/supabase/queries/application-copy";
 import { toCalcHistory } from "@/lib/supabase/queries/histories";
 import { copyFieldsOf, isCopyKind } from "@/lib/ref-form-copy";
+import { isP132Kind, refForm132Values } from "@/lib/ref-form-132";
+import { listSsw2Instructees } from "@/lib/supabase/queries/ssw2-instructees";
+import { ssw2DutiesOf } from "@/lib/org-ssw2-duties";
 import { normalizeOrganizationIntake } from "@/lib/organization-intake";
 import type { Organization, WorkerWage } from "@/types/db";
 import {
@@ -176,6 +179,23 @@ async function makePdf(sp: URLSearchParams, posted: Record<string, RefFormEdits>
       // 申請書に貼る情報（紙の申請書の順）の項目。その項目を置いた様式のときだけ組み立てる
       if (targetsHaveKind(templates, keys, (k) => isCopyKind(k))) {
         data.copy = await loadCopyValues(supabase, workerId, orgId || null, sp.get("todoNo") ?? "");
+      }
+      // 参考様式第1-32号の欄の文章。その項目を置いた様式のときだけ組み立てる（今の画面の「２号の誓約書に貼る文章」と同じ）
+      if (targetsHaveKind(templates, keys, (k) => isP132Kind(k))) {
+        const [{ data: o132 }, instructees] = await Promise.all([
+          orgId
+            ? supabase.from("organizations").select("*").eq("id", orgId).maybeSingle()
+            : Promise.resolve({ data: null }),
+          listSsw2Instructees(supabase, workerId).catch(() => []),
+        ]);
+        data.p132 = refForm132Values({
+          workerName: s("name"),
+          orgName: os(org.name),
+          authorName: os(intake.rep_name),
+          filledOn: data.docDate || data.today,
+          duties: ssw2DutiesOf((o132 as Organization | null) ?? null),
+          instructees,
+        });
       }
       // 顔写真（申請書の写真欄）。顔写真の枠がある様式のときだけ読む
       const photoPath = s("photo_path");
