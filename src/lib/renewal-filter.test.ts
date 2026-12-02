@@ -132,9 +132,28 @@ describe("latestApplicationByWorker", () => {
       app("w2", "許可済"),
       { ...app("w3", "申請済"), workerId: null },
     ]);
-    expect(latest).toEqual({
+    expect(latest).toMatchObject({
       w1: { status: "申請済", applicationContent: "在留期間の更新許可" },
       w2: { status: "許可済", applicationContent: "" },
     });
+    expect(Object.keys(latest)).toEqual(["w1", "w2"]);
+  });
+});
+
+describe("審査が終わったのに「審査中」が残る", () => {
+  const ap = (status: string, applicationDate: string) =>
+    ({ workerId: "w", status, approved: false, withdrawnOn: null, applicationDate }) as never;
+
+  test("申請の状態を進め忘れていても、申請日以降の許可年月日があれば審査中にしない", () => {
+    expect(workerShowsInReview({ residence_permit_date: "2026-11-20" }, "", [ap("申請済", "2026-09-30")])).toBe(false);
+    expect(workerShowsInReview({ residence_permit_date: "2025-12-01" }, "", [ap("申請済", "2026-09-30")])).toBe(true);
+    expect(inReviewWorkerIds([ap("通知書到着", "2026-09-30")], [{ id: "w", residence_permit_date: "2026-11-20" }])).toEqual([]);
+  });
+
+  test("いちばん新しい申請が許可済・受領なら、残った「審査中」の文字ではバッジを出さない", () => {
+    const w = { residence_permit_date: "2026-11-20", residence_renewal_status: "審査中", current_situation: "特定技能の審査中" };
+    expect(workerShowsInReview(w, "特定技能の審査中", [ap("在留カード受領", "2026-09-30")])).toBe(false);
+    // 許可年月日が申請より前（次の申請を申請記録なしで出している）なら、文字の「審査中」を出す
+    expect(workerShowsInReview({ ...w, residence_permit_date: "2025-10-01" }, "特定技能の審査中", [ap("許可済", "2026-09-30")])).toBe(true);
   });
 });
