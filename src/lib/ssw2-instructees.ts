@@ -284,3 +284,31 @@ export function ssw2Capacity(input: {
     more: required > 0 ? Math.max(0, Math.floor(rest / required)) : null,
   };
 }
+
+// ---- 指導を受ける対象者の被り（様式の留意事項4: 他の2号特定技能外国人に指導を受けている者は記載しない） ----
+
+// 氏名を比べるときの形（全角・半角・大文字小文字・空白をそろえる）
+export function normalizeInstructeeName(name: string): string {
+  return (name ?? "").normalize("NFKC").toUpperCase().replace(/[\s・,，.。]/g, "");
+}
+
+// この人の対象者のうち、ほかの2号の人の対象者と被っている行（行ID → 押さえている2号の人の氏名）。
+// 登録のある外国人を選んだ行は外国人で、氏名を直接入れた行は氏名で比べる
+export function instructeeConflicts(
+  rows: Pick<Ssw2Instructee, "id" | "name" | "target_worker_id">[],
+  links: { applicantId: string; applicantName: string; targetWorkerId: string | null; targetName: string }[],
+  selfWorkerId: string,
+): Map<string, string> {
+  const out = new Map<string, string>();
+  const others = links.filter((l) => l.applicantId !== selfWorkerId);
+  for (const r of rows) {
+    const nm = normalizeInstructeeName(r.name);
+    const hit = others.find((l) =>
+      r.target_worker_id
+        ? l.targetWorkerId === r.target_worker_id || (!!nm && normalizeInstructeeName(l.targetName) === nm)
+        : !!nm && normalizeInstructeeName(l.targetName) === nm,
+    );
+    if (hit) out.set(r.id, hit.applicantName);
+  }
+  return out;
+}
