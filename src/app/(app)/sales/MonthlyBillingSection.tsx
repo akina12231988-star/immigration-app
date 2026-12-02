@@ -35,6 +35,7 @@ import {
   sswLeaverCancelState,
   sswInsuranceMonths,
   sswPremium,
+  SSW_APPLY_MAX_MONTHS,
   type SswLeaverCancelState,
 } from "@/lib/ssw-insurance";
 import {
@@ -3666,9 +3667,23 @@ function visaLabelOf(status: string | null | undefined): string {
     .replace(/\s*(更新|変更|認定)(許可)?$/, "");
 }
 
-// 許可の期間（許可日〜在留期限）に応じた特定技能総合保険の保険料。申込は12ヶ月まで
+// 在留期間の文字（6月・1年・1年6月・3年）を月数にする。読めなければ null
+function residencePeriodMonths(period: string): number | null {
+  const t = (period ?? "").normalize("NFKC").replace(/\s/g, "");
+  const m = /^(?:(\d+)年)?(?:(\d+)(?:月|か月|ヶ月|カ月))?$/.exec(t);
+  if (!m || (!m[1] && !m[2])) return null;
+  const n = Number(m[1] ?? 0) * 12 + Number(m[2] ?? 0);
+  return n > 0 ? n : null;
+}
+
+// 許可の期間に応じた特定技能総合保険の保険料。申込は12ヶ月まで
 function PermitPremiumNote({ permitOn, expiryOn }: { permitOn: string | null; expiryOn: string | null }) {
-  const months = permitOn ? sswInsuranceMonths(permitOn, expiryOn) : null;
+  // 許可の期間（在留期間。6月・1年 など）の月数で数える（12ヶ月まで）。
+  // 更新の許可は前の在留期限の翌日から始まるので、許可日から在留期限までで数えると長くなる（6月の許可が7ヶ月になる）。
+  // 期間が読めないときだけ、許可日から在留期限までで数える
+  const period = effectiveResidencePeriod({ residence_permit_date: permitOn, residence_expiry_date: expiryOn });
+  const fromPeriod = residencePeriodMonths(period);
+  const months = fromPeriod ? Math.min(fromPeriod, SSW_APPLY_MAX_MONTHS) : permitOn ? sswInsuranceMonths(permitOn, expiryOn) : null;
   const yen = sswPremium(months);
   if (!months || yen == null) return null;
   return (
@@ -3677,6 +3692,8 @@ function PermitPremiumNote({ permitOn, expiryOn }: { permitOn: string | null; ex
       title="許可日から在留期限まで（12ヶ月を超えるときは12ヶ月）の保険料。加入タイプA・100％補償期間なし"
     >
       保険料 {yen.toLocaleString("ja-JP")}円（{months}ヶ月）
+      {/* 許可の期間が1年以上でも、申込は12ヶ月まで（1年分の料金） */}
+      {months === 12 && <span className="block font-normal text-seal">＊料金は１年以上になる</span>}
     </span>
   );
 }
