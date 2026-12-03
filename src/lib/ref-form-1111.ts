@@ -8,6 +8,7 @@
 
 import type { OrganizationIntake } from "@/types/db";
 import { sortedFinancialIndices } from "@/lib/organization-intake";
+import { normalizeResignCounts } from "@/lib/resign-counts";
 
 export const P1111_KIND_PREFIX = "p1111:";
 // この値の項目は、文字の代わりに枠（最大の幅）に斜線を引く（記載不要の欄）
@@ -56,6 +57,10 @@ export const P1111_FIELDS: P1111FieldDef[] = [
     def(`fin${i}_label`, `２ ${col}はどの年度か（令和◯年分・第◯期）`, i === 0 ? "第12期" : ""),
     ...FIN_ROWS.map((r) => def(`fin${i}_${r.key}`, `２ ${col}の${r.label}（円の前・数字）`, "12,345,678")),
   ]),
+  def("resign_jp_vol", "３(1) 日本人労働者の自発的離職者（数字）", "0"),
+  def("resign_jp_invol", "３(1) 日本人労働者の非自発的離職者（数字）", "0"),
+  def("resign_fr_vol", "３(1) 外国人労働者の自発的離職者（数字）", "1"),
+  def("resign_fr_invol", "３(1) 外国人労働者の非自発的離職者（数字）", "0"),
   def("missing_ssw", "３(2) 行方不明者数 特定技能1号及び2号（数字）", "0"),
   def("missing_trainee", "３(2) 行方不明者数 技能実習（数字）", "0"),
 ];
@@ -81,10 +86,26 @@ function finLabel(f: { year?: string; term?: string; period_from?: string; perio
 // 所属機関の登録内容から、項目 → 値。
 // 決算状況は、登録した決算情報を毎回新しい順に並べて前年度・前々年度・前々々年度に入れる
 // （新しい年度を所属機関に足せば、自動で1つずつずれる）
-export function p1111Values(intake: Pick<OrganizationIntake, "officers" | "financials" | "fiscal_kind" | "missing_ssw" | "missing_trainee"> | null): Record<string, string> {
+export function p1111Values(
+  intake: (Pick<OrganizationIntake, "officers" | "financials" | "fiscal_kind" | "missing_ssw" | "missing_trainee"> &
+    Partial<Pick<OrganizationIntake, "rep_name" | "rep_kana">>) | null,
+  orgName = "",
+): Record<string, string> {
   const out: Record<string, string> = {};
   if (!intake) return out;
-  const officers = (intake.officers ?? []).filter((o) => (o.name ?? "").trim());
+  // 個人事業主は役員がいないので、①に事業主本人（代表者の氏名・フリガナ。無ければ所属機関の名称）を書き、役職は「代表」。
+  // 置く項目は役員1のふりがな・氏名・役職のまま（入る値だけ切り替える）
+  const officers =
+    intake.fiscal_kind === "個人事業主"
+      ? [
+          {
+            kana: (intake.rep_kana ?? "").trim(),
+            name: (intake.rep_name ?? "").replace(/^(代表者?|事業主)[\s　:：]*/, "").trim() || orgName.trim(),
+            title: "代表",
+            not_involved: false,
+          },
+        ].filter((o) => o.name)
+      : (intake.officers ?? []).filter((o) => (o.name ?? "").trim());
   officers.slice(0, 5).forEach((o, i) => {
     out[`${P1111_KIND_PREFIX}officer${i + 1}_kana`] = (o.kana ?? "").trim();
     out[`${P1111_KIND_PREFIX}officer${i + 1}_name`] = (o.name ?? "").trim();
@@ -105,6 +126,14 @@ export function p1111Values(intake: Pick<OrganizationIntake, "officers" | "finan
       }
     });
   const count = (v: string | null | undefined) => (v ?? "").normalize("NFKC").replace(/[名人\s]/g, "") || "0";
+  // ３(1) 離職状況: 定期報告書の画面で確かめて確定した人数
+  const rc = normalizeResignCounts((intake as { resign_counts?: unknown }).resign_counts);
+  if (rc) {
+    out[`${P1111_KIND_PREFIX}resign_jp_vol`] = count(rc.jp_vol);
+    out[`${P1111_KIND_PREFIX}resign_jp_invol`] = count(rc.jp_invol);
+    out[`${P1111_KIND_PREFIX}resign_fr_vol`] = count(rc.fr_vol);
+    out[`${P1111_KIND_PREFIX}resign_fr_invol`] = count(rc.fr_invol);
+  }
   out[`${P1111_KIND_PREFIX}missing_ssw`] = count(intake.missing_ssw);
   out[`${P1111_KIND_PREFIX}missing_trainee`] = count(intake.missing_trainee);
   return out;
@@ -148,6 +177,11 @@ export function p1111DefaultLayout(): DefaultItem[] {
       items.push({ kind: `${P1111_KIND_PREFIX}fin${i}_${r.key}`, page: 0, x: c.x, y: rowsY[j], size: 9, maxWidth: c.w, align: "right" });
     });
   });
+  // ３(1) 離職状況（「名」の前に右寄せ。自発的＝左の列、非自発的＝右の列）
+  items.push({ kind: `${P1111_KIND_PREFIX}resign_jp_vol`, page: 0, x: 300, y: 619.1, size: 9, maxWidth: 58, align: "right" });
+  items.push({ kind: `${P1111_KIND_PREFIX}resign_jp_invol`, page: 0, x: 490, y: 619.1, size: 9, maxWidth: 60, align: "right" });
+  items.push({ kind: `${P1111_KIND_PREFIX}resign_fr_vol`, page: 0, x: 300, y: 645.1, size: 9, maxWidth: 58, align: "right" });
+  items.push({ kind: `${P1111_KIND_PREFIX}resign_fr_invol`, page: 0, x: 490, y: 645.1, size: 9, maxWidth: 62, align: "right" });
   // ３(2) 行方不明者数（「名」の前に右寄せ）
   items.push({ kind: `${P1111_KIND_PREFIX}missing_ssw`, page: 0, x: 300, y: 677.7, size: 9, maxWidth: 58, align: "right" });
   items.push({ kind: `${P1111_KIND_PREFIX}missing_trainee`, page: 0, x: 300, y: 718.5, size: 9, maxWidth: 58, align: "right" });
