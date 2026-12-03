@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { useLockPageScroll } from "@/hooks/useLockPageScroll";
 import { P132_FORM_KEY, P132_GROUP } from "@/lib/ref-form-132";
-import { P1111_FORM_KEY, P1111_GROUP, p1111DefaultLayout } from "@/lib/ref-form-1111";
+import { isP1111Form, P1111_GROUP, p1111DefaultLayout } from "@/lib/ref-form-1111";
 import { canonicalSubmissionKey } from "@/lib/submission-list";
 import { getRefFormPdfUrl, saveRefFormLayout } from "@/app/(app)/ref-forms/actions";
 import {
@@ -184,7 +184,7 @@ export function RefFormLayoutEditor({
   // 参考様式第1-32号の欄の文章は、1-32号のひな形のときだけ出す
   const form132 = canonicalSubmissionKey(formKey) === P132_FORM_KEY;
   // 参考様式第1-11-1号（所属機関概要書）の所属役員・決算状況などは、1-11-1号のひな形のときだけ出す
-  const form1111 = formKey === P1111_FORM_KEY;
+  const form1111 = isP1111Form(formKey, formName || refFormName(formKey));
   const special = (name: string) =>
     (appForm && name.startsWith("申請書 ")) || (form132 && name === P132_GROUP) || (form1111 && name === P1111_GROUP);
   const groups = FIELD_GROUPS.filter(

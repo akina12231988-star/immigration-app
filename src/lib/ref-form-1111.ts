@@ -13,6 +13,13 @@ export const P1111_KIND_PREFIX = "p1111:";
 export const isP1111Kind = (k: string): boolean => k.startsWith(P1111_KIND_PREFIX);
 export const P1111_GROUP = "1-11-1号 所属機関概要書";
 export const P1111_FORM_KEY = "teiki-1-11-1";
+// 1-11-1号の様式か。定期報告書の 1-11-1号（teiki-1-11-1）のほか、所属機関の「参考様式の準備」で
+// 追加した様式（custom-…）でも、名前に「1-11-1」が入っていれば同じ項目・既定の位置を使う
+export function isP1111Form(formKey: string, formName?: string): boolean {
+  if (formKey === P1111_FORM_KEY) return true;
+  const n = (formName ?? "").normalize("NFKC").replace(/[ー−‐―－]/g, "-").replace(/\s/g, "");
+  return /1-11-1(?!\d)/.test(n);
+}
 
 const FIN_COLS = ["前年度", "前々年度", "前々々年度"] as const;
 const FIN_ROWS = [

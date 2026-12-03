@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { p1111DefaultLayout, p1111Values } from "./ref-form-1111";
+import { isP1111Form, p1111DefaultLayout, p1111Values } from "./ref-form-1111";
 import { normalizeRefFormLayout, refFormValue, REF_FORM_SAMPLE_DATA } from "./ref-form";
 
 describe("参考様式第1-11-1号（特定技能所属機関概要書）", () => {
@@ -32,5 +32,15 @@ describe("参考様式第1-11-1号（特定技能所属機関概要書）", () =
     const sales = layout.find((i) => i.kind === "p1111:fin0_sales")!;
     expect(sales.align).toBe("right");
     expect(refFormValue(sales, { ...REF_FORM_SAMPLE_DATA, p1111: p1111Values(intake as never) })).toBe("123,456,789");
+  });
+});
+
+describe("1-11-1号の様式か", () => {
+  it("定期報告書の 1-11-1号と、名前に 1-11-1 が入った追加の様式", () => {
+    expect(isP1111Form("teiki-1-11-1")).toBe(true);
+    expect(isP1111Form("custom-abcd1234", "参考様式1-11-1号")).toBe(true);
+    expect(isP1111Form("custom-abcd1234", "参考様式第１－１１－１号")).toBe(true);
+    expect(isP1111Form("custom-abcd1234", "参考様式1-11-2号")).toBe(false);
+    expect(isP1111Form("custom-abcd1234", "参考様式1-11-10号")).toBe(false);
   });
 });
