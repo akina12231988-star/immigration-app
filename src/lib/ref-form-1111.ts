@@ -65,6 +65,11 @@ export const P1111_FIELDS: P1111FieldDef[] = [
   def("missing_trainee", "３(2) 行方不明者数 技能実習（数字）", "0"),
 ];
 
+// カタカナ（半角カナも）をひらがなにする（長音・記号はそのまま）
+export function toHiragana(s: string): string {
+  return s.normalize("NFKC").replace(/[\u30A1-\u30F6]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
+}
+
 // 金額を3桁区切りにする（数字以外が入っていればそのまま）
 function yen(v: string | null | undefined): string {
   const t = (v ?? "").normalize("NFKC").replace(/[,，\s円]/g, "").trim();
@@ -107,7 +112,8 @@ export function p1111Values(
         ].filter((o) => o.name)
       : (intake.officers ?? []).filter((o) => (o.name ?? "").trim());
   officers.slice(0, 5).forEach((o, i) => {
-    out[`${P1111_KIND_PREFIX}officer${i + 1}_kana`] = (o.kana ?? "").trim();
+    // 様式の欄は「ふりがな」なので、カタカナ（半角も）で登録されていてもひらがなにする
+    out[`${P1111_KIND_PREFIX}officer${i + 1}_kana`] = toHiragana((o.kana ?? "").trim());
     out[`${P1111_KIND_PREFIX}officer${i + 1}_name`] = (o.name ?? "").trim();
     out[`${P1111_KIND_PREFIX}officer${i + 1}_title`] = (o.title ?? "").trim();
   });
