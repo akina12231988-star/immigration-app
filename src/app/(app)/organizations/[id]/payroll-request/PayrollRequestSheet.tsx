@@ -38,6 +38,7 @@ export function PayrollRequestSheet({
   candidates,
   permitsByWorker,
   isCorporate = true,
+  needsValuation = false,
   today,
   staffName,
   fax,
@@ -48,6 +49,7 @@ export function PayrollRequestSheet({
   candidates: PayrollRequestCandidate[];
   permitsByWorker: Record<string, PayrollPermit[]>;
   isCorporate?: boolean; // 法人か（法人番号あり）。証明書リストの初期値を法人・個人事業主で出し分ける
+  needsValuation?: boolean; // 個人事業主で直近の決算に貸借対照表が無い（企業評価の書面を足す）
   today: string;
   staffName: string;
   fax: string;
@@ -66,11 +68,11 @@ export function PayrollRequestSheet({
   const set = (patch: Partial<typeof v>) => setV((cur) => ({ ...cur, ...patch }));
 
   // 証明書のリスト（自由に足す・消す・直す・並べ替え）
-  const [certs, setCerts] = useState<CertificateItem[]>(() => defaultCertificateItems(isCorporate).map((c) => ({ ...c })));
+  const [certs, setCerts] = useState<CertificateItem[]>(() => defaultCertificateItems(isCorporate, { needsValuation }).map((c) => ({ ...c })));
   // 法人・個人事業主の取り違えがあったとき用: リストを該当の初期値に入れ替える
   const resetCerts = (corporate: boolean) => {
     if (!window.confirm(`証明書のリストを${corporate ? "法人" : "個人事業主"}向けの初期値に入れ替えます。いま書かれている内容は消えます。よろしいですか？`)) return;
-    setCerts(defaultCertificateItems(corporate).map((c) => ({ ...c })));
+    setCerts(defaultCertificateItems(corporate, { needsValuation }).map((c) => ({ ...c })));
   };
   const setCert = (i: number, patch: Partial<CertificateItem>) =>
     setCerts((cur) => cur.map((c, j) => (j === i ? { ...c, ...patch } : c)));

@@ -44,3 +44,33 @@ describe("1-11-1号の様式か", () => {
     expect(isP1111Form("custom-abcd1234", "参考様式1-11-10号")).toBe(false);
   });
 });
+
+describe("個人事業主の決算", () => {
+  const intake = {
+    fiscal_kind: "個人事業主",
+    missing_ssw: "",
+    missing_trainee: "",
+    officers: [],
+    financials: [
+      { year: "6", term: "", period_from: "", period_to: "", sales: "18000000", ordinary: "", net: "", assets: "3000000" },
+      { year: "7", term: "", period_from: "", period_to: "", sales: "21000000", ordinary: "", net: "", assets: "", no_bs: true },
+    ],
+  };
+  it("令和の年の大きい順に前年度・前々年度。純損益は斜線、貸借対照表なしの年の純資産も斜線", () => {
+    const v = p1111Values(intake as never);
+    expect(v["p1111:fin0_label"]).toBe("令和7年分");
+    expect(v["p1111:fin0_sales"]).toBe("21,000,000");
+    expect(v["p1111:fin0_net"]).toBe("／");
+    expect(v["p1111:fin0_assets"]).toBe("／");
+    expect(v["p1111:fin1_assets"]).toBe("3,000,000");
+  });
+  it("直近の年に貸借対照表が無ければ、定期報告書の証明書リストに企業評価の書面を足す", async () => {
+    const { defaultCertificateItems, needsValuationCertificate } = await import("./payroll-request");
+    expect(needsValuationCertificate(intake as never)).toBe(true);
+    expect(needsValuationCertificate({ ...intake, financials: intake.financials.map((f) => ({ ...f, no_bs: false })) } as never)).toBe(false);
+    expect(needsValuationCertificate({ ...intake, fiscal_kind: "法人" } as never)).toBe(false);
+    const names = defaultCertificateItems(false, { needsValuation: true }).map((c) => c.name);
+    expect(names).toContain("公的資格を有する第三者による企業評価の書面");
+    expect(defaultCertificateItems(false).map((c) => c.name)).not.toContain("公的資格を有する第三者による企業評価の書面");
+  });
+});

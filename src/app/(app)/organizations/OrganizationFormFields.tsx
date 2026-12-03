@@ -1240,13 +1240,37 @@ function IntakeSection({
                   locked={locks.fin(i, "net")}
                 />
               )}
-              <IntakeField
-                label="純資産"
-                value={row.assets}
-                onChange={(v) => setFinancial(i, { assets: v })}
-                locked={locks.fin(i, "assets")}
-              />
+              {intake.fiscal_kind === "個人事業主" && row.no_bs ? (
+                <div className="flex flex-col gap-1">
+                  <span className="text-xs font-bold text-muted">純資産</span>
+                  <p className="flex min-h-[44px] items-center rounded-xl bg-border/30 px-3 text-[11px] leading-tight text-muted">
+                    貸借対照表なし（評価書が必要）
+                  </p>
+                </div>
+              ) : (
+                <IntakeField
+                  label="純資産"
+                  value={row.assets}
+                  onChange={(v) => setFinancial(i, { assets: v })}
+                  locked={locks.fin(i, "assets")}
+                />
+              )}
             </div>
+            {/* 個人事業主で貸借対照表が無い（青色申告特別控除が10万円・白色申告）年は、純資産（元入金）が書けない。
+                税理士等による企業評価の書面が要るので、定期報告書の証明書リストに自動で足す */}
+            {intake.fiscal_kind === "個人事業主" && (
+              <label className="mt-1.5 flex items-center gap-1.5 text-[11px] font-bold">
+                <input
+                  type="checkbox"
+                  checked={!!row.no_bs}
+                  disabled={locks.detail}
+                  onChange={(e) => setFinancial(i, { no_bs: e.target.checked })}
+                  className="h-4 w-4"
+                />
+                貸借対照表なし（青色申告特別控除が10万円・白色申告など）
+                <span className="font-normal text-muted">… 税理士等による評価書が必要になります</span>
+              </label>
+            )}
             {!locks.detail && intake.financials.length > 1 && (
               <button
                 type="button"
