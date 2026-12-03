@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isP1111Form, p1111DefaultLayout, p1111Values } from "./ref-form-1111";
+import { isP1111Form, p1111DefaultLayout, p1111Values, toHiragana } from "./ref-form-1111";
 import { normalizeRefFormLayout, refFormValue, REF_FORM_SAMPLE_DATA } from "./ref-form";
 
 describe("参考様式第1-11-1号（特定技能所属機関概要書）", () => {
@@ -101,5 +101,15 @@ describe("個人事業主の所属役員", () => {
     expect([s.vol, s.invol, s.rows.length]).toEqual([1, 1, 2]);
     const v = p1111Values({ fiscal_kind: "法人", officers: [], financials: [], missing_ssw: "", missing_trainee: "", resign_counts: { fy: 2025, jp_vol: "2", jp_invol: "", fr_vol: "1", fr_invol: "1", checked_on: "2026-12-03" } } as never);
     expect([v["p1111:resign_jp_vol"], v["p1111:resign_jp_invol"], v["p1111:resign_fr_vol"], v["p1111:resign_fr_invol"]]).toEqual(["2", "0", "1", "1"]);
+  });
+});
+
+describe("ふりがなはひらがな", () => {
+  it("カタカナ・半角カナで登録されていてもひらがなで書く", () => {
+    expect(toHiragana("ワダ シノブ")).toBe("わだ しのぶ");
+    expect(toHiragana("ﾔﾏﾀﾞ ﾀﾛｳ")).toBe("やまだ たろう");
+    expect(toHiragana("ヴォー・リー")).toBe("ゔぉー・りー");
+    const v = p1111Values({ fiscal_kind: "個人事業主", rep_name: "和田 忍", rep_kana: "ワダ シノブ", officers: [], financials: [], missing_ssw: "", missing_trainee: "" } as never);
+    expect(v["p1111:officer1_kana"]).toBe("わだ しのぶ");
   });
 });
