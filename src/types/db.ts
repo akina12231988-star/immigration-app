@@ -290,6 +290,8 @@ export interface OrganizationIntake {
   council_i18n?: Partial<Record<string, Record<string, string>>>;
   japanese_staff: OrgJapaneseStaff[]; // 一緒に働く日本人常勤職員
   officers: OrgOfficer[]; // 所属役員（法人）
+  // 1-11-1号 ３(1) 離職状況（定期報告書の画面で確定した人数。lib/resign-counts.ts）
+  resign_counts?: unknown;
 }
 
 // 就業の場所1件分（事業所名・所在地・連絡先）

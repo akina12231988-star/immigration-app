@@ -4,6 +4,7 @@ import { Fragment, useCallback, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, FileSpreadsheet, GripVertical, Plus, Save, Trash2, TriangleAlert } from "lucide-react";
 import { BackButton } from "@/components/BackButton";
 import { PeriodicRefFormsSection } from "@/components/ref-forms/PeriodicRefFormsSection";
+import { ResignCountsPanel } from "@/components/ref-forms/ResignCountsPanel";
 import { UnsavedChangesGuard } from "@/components/UnsavedChangesGuard";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -1325,6 +1326,10 @@ export function PeriodicReportClient({
         {/* 5 定期報告書の添付書類の参考様式（ひな形・記入位置・印刷） */}
         <section className="rounded-lg border border-border bg-background px-3 py-2">
           <h2 className="text-sm font-bold">5　参考様式のひな形と印刷（定期報告書の添付書類）</h2>
+          {/* 1-11-1号 ３(1) 離職状況: 作る前に退職者の一覧と人数を確かめて確定する */}
+          <div className="mt-2">
+            <ResignCountsPanel orgId={organizationId} fy={fy} canEdit={canEditRefForms} />
+          </div>
           <div className="mt-2">
             <PeriodicRefFormsSection
               orgId={organizationId}

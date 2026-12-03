@@ -74,3 +74,32 @@ describe("個人事業主の決算", () => {
     expect(defaultCertificateItems(false).map((c) => c.name)).not.toContain("公的資格を有する第三者による企業評価の書面");
   });
 });
+
+describe("個人事業主の所属役員", () => {
+  it("①に事業主（代表者）の氏名・ふりがな、役職は「代表」。②以降は空", () => {
+    const v = p1111Values(
+      { fiscal_kind: "個人事業主", rep_name: "和田 忍", rep_kana: "わだ しのぶ", officers: [{ kana: "x", name: "古い役員", title: "取締役", not_involved: false }], financials: [], missing_ssw: "", missing_trainee: "" } as never,
+      "和田 忍",
+    );
+    expect([v["p1111:officer1_kana"], v["p1111:officer1_name"], v["p1111:officer1_title"]]).toEqual(["わだ しのぶ", "和田 忍", "代表"]);
+    expect(v["p1111:officer2_name"]).toBeUndefined();
+    // 代表者が未登録なら所属機関の名称（個人事業主は本人の名前）
+    const w = p1111Values({ fiscal_kind: "個人事業主", officers: [], financials: [], missing_ssw: "", missing_trainee: "" } as never, "藤吉 淳");
+    expect(w["p1111:officer1_name"]).toBe("藤吉 淳");
+  });
+
+  it("離職状況は、定期報告書の画面で確定した人数が入る", async () => {
+    const { resignationsInFiscalYear } = await import("./resign-counts");
+    const s = resignationsInFiscalYear(
+      [
+        { id: "1", worker_id: "a", kind: "自己都合", leaving_on: "2025-11-15" },
+        { id: "2", worker_id: "b", kind: "会社都合", leaving_on: "2026-02-01" },
+        { id: "3", worker_id: "c", kind: "自己都合", leaving_on: "2026-04-01" },
+      ],
+      2025,
+    );
+    expect([s.vol, s.invol, s.rows.length]).toEqual([1, 1, 2]);
+    const v = p1111Values({ fiscal_kind: "法人", officers: [], financials: [], missing_ssw: "", missing_trainee: "", resign_counts: { fy: 2025, jp_vol: "2", jp_invol: "", fr_vol: "1", fr_invol: "1", checked_on: "2026-12-03" } } as never);
+    expect([v["p1111:resign_jp_vol"], v["p1111:resign_jp_invol"], v["p1111:resign_fr_vol"], v["p1111:resign_fr_invol"]]).toEqual(["2", "0", "1", "1"]);
+  });
+});

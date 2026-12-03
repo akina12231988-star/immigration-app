@@ -183,7 +183,7 @@ async function makePdf(sp: URLSearchParams, posted: Record<string, RefFormEdits>
       }
       // 参考様式第1-11-1号（特定技能所属機関概要書）の所属役員・決算状況・行方不明者数（所属機関の登録内容）
       if (targetsHaveKind(templates, keys, (k) => isP1111Kind(k))) {
-        data.p1111 = p1111Values(normalizeOrganizationIntake(org.intake));
+        data.p1111 = p1111Values(normalizeOrganizationIntake(org.intake), os(org.name));
       }
       // 参考様式第1-32号の欄の文章。その項目を置いた様式のときだけ組み立てる（今の画面の「２号の誓約書に貼る文章」と同じ）
       if (targetsHaveKind(templates, keys, (k) => isP132Kind(k))) {
