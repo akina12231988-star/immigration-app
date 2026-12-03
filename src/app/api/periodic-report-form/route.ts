@@ -9,9 +9,9 @@ import { listOrgPayrollItems, listPeriodicReportEntries } from "@/lib/supabase/q
 import { getAppSetting } from "@/lib/supabase/queries/app-settings";
 import { CUSTODIAN_SETTING_KEY, mergeCustodianInfo } from "@/lib/custody";
 import { normalizeOrganizationIntake } from "@/lib/organization-intake";
+import { orgSupportStaff } from "@/lib/support-system";
 import {
   buildPayrollRequestRows,
-  jpDate,
   manualPayrollRequestRow,
   type PayrollPermit,
   type PayrollRequestCandidate,
@@ -19,6 +19,8 @@ import {
 import { buildReport36, workerAnnualTotals, type ReportEntryLike } from "@/lib/periodic-report";
 import {
   B1_PER_PAGE,
+  b1Note,
+  b1PayBank,
   fill36,
   fill36Besshi1,
   type FillB1Worker,
@@ -168,15 +170,13 @@ export async function POST(req: NextRequest) {
     }
     const details = await listWorkerFields(supabase, pageRows.map((r) => r.id));
     const detailById = new Map(details.map((d) => [d.id, d]));
-    const payBank = intake.pay_method === "口座振込" ? true : intake.pay_method === "通貨払い" ? false : null;
+    const payBank = b1PayBank(intake.pay_method);
     const workers: FillB1Worker[] = pageRows.map((r) => {
       const d = detailById.get(r.id);
       const totals = workerAnnualTotals(r, getEntry, itemsById, fy);
-      const notes: string[] = [];
-      // 要領: 期間中に受入れを開始・終了した人は備考に開始日・終了日を書く
-      if (r.sswStart >= `${fy}-04-01`) notes.push(`受入れ開始日:\n${jpDate(r.sswStart)}`);
-      const leaving = candidates.find((c) => c.id === r.id)?.leavingOn;
-      if (leaving && leaving <= `${fy + 1}-03-31`) notes.push(`受入れ終了日:\n${jpDate(leaving)}`);
+      // 要領: 期間中に受入れを開始・終了した人だけ、備考に開始日・終了日を書く
+      const cand = candidates.find((c) => c.id === r.id);
+      const note = b1Note({ sswStart: r.sswStart, startOn: cand?.startOn ?? null, leavingOn: cand?.leavingOn ?? null, fy });
       return {
         name: r.name,
         nationality: r.nationality,
@@ -187,7 +187,8 @@ export async function POST(req: NextRequest) {
         days: totals.days,
         pay: totals.pay,
         payBank,
-        note: notes.join("\n"),
+        note,
+        supported: d ? d.support !== "支援対象外" : undefined,
       };
     });
     const template = await readTemplate("sanko-3-6-b1.xlsx");
@@ -196,7 +197,8 @@ export async function POST(req: NextRequest) {
       officeName: organization.name, // 事業所ごとの管理は無いため本社名。必要なら様式上で直す
       supportDelegated,
       supportOrgName: supportDelegated ? custodian.officeName : "",
-      staffName: custodian.supportStaffName || custodian.agentName || "",
+      // 支援担当者は、所属機関に登録した支援担当者（無ければ登録支援機関の既定の支援担当者）
+      staffName: orgSupportStaff(intake).join("・") || custodian.supportStaffName || custodian.agentName || "",
       staffPhone: custodian.tel,
       workers,
     });
@@ -222,12 +224,12 @@ function fileResponse(bytes: Uint8Array): NextResponse {
 async function listWorkerFields(
   supabase: Awaited<ReturnType<typeof createClient>>,
   ids: string[],
-): Promise<{ id: string; field: string; birth: string | null; gender: string; residence_card_no: string }[]> {
+): Promise<{ id: string; field: string; birth: string | null; gender: string; residence_card_no: string; support: string }[]> {
   if (ids.length === 0) return [];
   const { data, error } = await supabase
     .from("workers")
-    .select("id, field, birth, gender, residence_card_no")
+    .select("id, field, birth, gender, residence_card_no, support")
     .in("id", ids);
   if (error) throw error;
-  return (data as { id: string; field: string; birth: string | null; gender: string; residence_card_no: string }[]) ?? [];
+  return (data as { id: string; field: string; birth: string | null; gender: string; residence_card_no: string; support: string }[]) ?? [];
 }

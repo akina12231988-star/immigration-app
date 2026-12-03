@@ -113,6 +113,7 @@ export interface FillB1Worker {
   pay: number; // 報酬の支給総額（年間・円）
   payBank: boolean | null; // true = 預貯金口座への振り込み / false = それ以外 / null = 印を付けない
   note: string; // 備考（受入れ開始日・終了日など）
+  supported?: boolean; // 支援対象か（false = 支援対象外。登録支援機関の機関名を空欄にする）
 }
 
 export interface FillB1Data {
@@ -134,6 +135,7 @@ export async function fill36Besshi1(template: ArrayBuffer, data: FillB1Data): Pr
     ? `\n　${UNCHECKED} 自社支援\n　${CHECKED} 登録支援機関に全部委託\n　（機関名：${data.supportOrgName}\n　　　　　　　　　　　　　　）\n`
     : `\n　${CHECKED} 自社支援\n　${UNCHECKED} 登録支援機関に全部委託\n　（機関名：\n　　　　　　　　　　　　　　）\n`;
 
+  const supportTextNoName = `\n　${UNCHECKED} 自社支援\n　${CHECKED} 登録支援機関に全部委託\n　（機関名：\n　　　　　　　　　　　　　　）\n`;
   // 活動日数・報酬総額は数値で入れる（表示形式はテンプレートのまま）
   const cells: Record<string, string | number> = {
     D3: data.orgName,
@@ -159,7 +161,8 @@ export async function fill36Besshi1(template: ArrayBuffer, data: FillB1Data): Pr
         : `${UNCHECKED} 預貯金口座\n　 への振り込み`;
       cells[`N${r + 2}`] = w.payBank ? `${UNCHECKED} それ以外の\n　 方法` : `${CHECKED} それ以外の\n　 方法`;
     }
-    cells[`O${r}`] = supportText;
+    // 支援対象外の人は、登録支援機関の機関名を空欄にする（印はそのまま）
+    cells[`O${r}`] = data.supportDelegated && w.supported === false ? supportTextNoName : supportText;
     cells[`S${r + 1}`] = data.staffName;
     cells[`S${r + 3}`] = data.staffPhone;
     cells[`U${r}`] = w.note;
@@ -178,4 +181,29 @@ export function report36B1FileName(orgName: string, fy: number, page: number, pa
   const name = (orgName ?? "").trim().replace(/[\\/:*?"<>|]/g, "-");
   const suffix = pages > 1 ? `_${page}枚目` : "";
   return `参考様式第3-6号別紙1_${fy}年度_${name}${suffix}.xlsx`;
+}
+
+// 報酬の支払方法（所属機関の「給与支払い方法」）→ 別紙1の印。口座振込 → 預貯金口座への振り込み、
+// 通貨払い（現金・手渡し）→ それ以外の方法。未登録・読めない値は印を付けない
+export function b1PayBank(payMethod: string | null | undefined): boolean | null {
+  const v = (payMethod ?? "").normalize("NFKC");
+  if (/口座|振込|振り込み|銀行/.test(v)) return true;
+  if (/通貨|現金|手渡/.test(v)) return false;
+  return null;
+}
+
+// 別紙1の備考。対象期間（年度）の途中で受入れを開始・終了した人だけ書く（要領）。
+// 受入れ開始日は、この機関での雇用開始日と特定技能の最初の許可日の遅いほう。年度の初日（4月1日）以前なら書かない
+export function b1Note(opts: { sswStart: string; startOn: string | null; leavingOn: string | null; fy: number }): string {
+  const fyFrom = `${opts.fy}-04-01`;
+  const fyTo = `${opts.fy + 1}-03-31`;
+  const start = [opts.sswStart, opts.startOn ?? ""].filter(Boolean).sort().at(-1) ?? "";
+  const notes: string[] = [];
+  if (start > fyFrom && start <= fyTo) notes.push(`受入れ開始日:\n${b1Jp(start)}`);
+  if (opts.leavingOn && opts.leavingOn >= fyFrom && opts.leavingOn < fyTo) notes.push(`受入れ終了日:\n${b1Jp(opts.leavingOn)}`);
+  return notes.join("\n");
+}
+function b1Jp(ymd: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
+  return m ? `${m[1]}年${Number(m[2])}月${Number(m[3])}日` : ymd;
 }
