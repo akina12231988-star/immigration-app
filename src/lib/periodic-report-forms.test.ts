@@ -145,3 +145,23 @@ describe("ファイル名", () => {
     expect(report36B1FileName("株式会社サンプル", 2025, 1, 1)).toBe("参考様式第3-6号別紙1_2025年度_株式会社サンプル.xlsx");
   });
 });
+
+describe("別紙1の支払方法・備考", () => {
+  it("給与支払い方法: 口座振込 → 預貯金口座への振り込み、通貨払い → それ以外の方法、未登録は印なし", async () => {
+    const { b1PayBank } = await import("./periodic-report-forms");
+    expect(b1PayBank("口座振込")).toBe(true);
+    expect(b1PayBank("銀行振込")).toBe(true);
+    expect(b1PayBank("通貨払い")).toBe(false);
+    expect(b1PayBank("現金手渡し")).toBe(false);
+    expect(b1PayBank("")).toBeNull();
+  });
+
+  it("備考は年度の途中で受入れを開始・終了した人だけ（年度の初めからいる人には書かない）", async () => {
+    const { b1Note } = await import("./periodic-report-forms");
+    expect(b1Note({ sswStart: "2023-05-01", startOn: "2023-05-01", leavingOn: null, fy: 2025 })).toBe("");
+    expect(b1Note({ sswStart: "2025-04-01", startOn: null, leavingOn: null, fy: 2025 })).toBe("");
+    expect(b1Note({ sswStart: "2023-05-01", startOn: "2025-08-10", leavingOn: null, fy: 2025 })).toBe("受入れ開始日:\n2025年8月10日");
+    expect(b1Note({ sswStart: "2023-05-01", startOn: "2023-05-01", leavingOn: "2025-11-15", fy: 2025 })).toBe("受入れ終了日:\n2025年11月15日");
+    expect(b1Note({ sswStart: "2023-05-01", startOn: null, leavingOn: "2026-03-31", fy: 2025 })).toBe("");
+  });
+});
