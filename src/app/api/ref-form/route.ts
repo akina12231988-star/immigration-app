@@ -22,6 +22,7 @@ import { loadApplicationCopyData } from "@/lib/supabase/queries/application-copy
 import { toCalcHistory } from "@/lib/supabase/queries/histories";
 import { copyFieldsOf, isCopyKind } from "@/lib/ref-form-copy";
 import { isP132Kind, refForm132Values } from "@/lib/ref-form-132";
+import { isP1111Kind, p1111Values } from "@/lib/ref-form-1111";
 import { listSsw2Instructees } from "@/lib/supabase/queries/ssw2-instructees";
 import { ssw2DutiesOf } from "@/lib/org-ssw2-duties";
 import { normalizeOrganizationIntake } from "@/lib/organization-intake";
@@ -179,6 +180,10 @@ async function makePdf(sp: URLSearchParams, posted: Record<string, RefFormEdits>
       // 申請書に貼る情報（紙の申請書の順）の項目。その項目を置いた様式のときだけ組み立てる
       if (targetsHaveKind(templates, keys, (k) => isCopyKind(k))) {
         data.copy = await loadCopyValues(supabase, workerId, orgId || null, sp.get("todoNo") ?? "");
+      }
+      // 参考様式第1-11-1号（特定技能所属機関概要書）の所属役員・決算状況・行方不明者数（所属機関の登録内容）
+      if (targetsHaveKind(templates, keys, (k) => isP1111Kind(k))) {
+        data.p1111 = p1111Values(normalizeOrganizationIntake(org.intake));
       }
       // 参考様式第1-32号の欄の文章。その項目を置いた様式のときだけ組み立てる（今の画面の「２号の誓約書に貼る文章」と同じ）
       if (targetsHaveKind(templates, keys, (k) => isP132Kind(k))) {

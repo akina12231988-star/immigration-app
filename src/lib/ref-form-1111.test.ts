@@ -1,0 +1,36 @@
+import { describe, expect, it } from "vitest";
+import { p1111DefaultLayout, p1111Values } from "./ref-form-1111";
+import { normalizeRefFormLayout, refFormValue, REF_FORM_SAMPLE_DATA } from "./ref-form";
+
+describe("参考様式第1-11-1号（特定技能所属機関概要書）", () => {
+  const intake = {
+    fiscal_kind: "法人",
+    missing_ssw: "",
+    missing_trainee: "1名",
+    officers: Array.from({ length: 6 }, (_, i) => ({ kana: `かな${i}`, name: `役員${i}`, title: "取締役", not_involved: false })),
+    financials: [
+      { year: "", term: "11", period_from: "6年4月", period_to: "7年3月", sales: "98000000", ordinary: "", net: "-300000", assets: "" },
+      { year: "", term: "12", period_from: "7年4月", period_to: "8年3月", sales: "123,456,789", ordinary: "", net: "", assets: "" },
+    ],
+  };
+
+  it("決算は新しい順に前年度・前々年度へ入れ、金額は3桁区切り。役員は5人まで、6人以上は「別紙のとおり」", () => {
+    const v = p1111Values(intake as never);
+    expect(v["p1111:fin0_label"]).toBe("第12期（7年4月〜8年3月）");
+    expect(v["p1111:fin0_sales"]).toBe("123,456,789");
+    expect(v["p1111:fin1_sales"]).toBe("98,000,000");
+    expect(v["p1111:fin1_net"]).toBe("-300,000");
+    expect(v["p1111:officer5_name"]).toBe("役員4");
+    expect(v["p1111:officer_more"]).toBe("別紙のとおり");
+    expect(v["p1111:missing_ssw"]).toBe("0");
+    expect(v["p1111:missing_trainee"]).toBe("1");
+  });
+
+  it("既定の記入位置は、そのままひな形の項目として読め、値が入る", () => {
+    const layout = normalizeRefFormLayout(p1111DefaultLayout().map((d, i) => ({ ...d, id: `d${i}` })));
+    expect(layout).toHaveLength(p1111DefaultLayout().length);
+    const sales = layout.find((i) => i.kind === "p1111:fin0_sales")!;
+    expect(sales.align).toBe("right");
+    expect(refFormValue(sales, { ...REF_FORM_SAMPLE_DATA, p1111: p1111Values(intake as never) })).toBe("123,456,789");
+  });
+});

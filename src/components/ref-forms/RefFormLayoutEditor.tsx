@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { useLockPageScroll } from "@/hooks/useLockPageScroll";
 import { P132_FORM_KEY, P132_GROUP } from "@/lib/ref-form-132";
+import { P1111_FORM_KEY, P1111_GROUP, p1111DefaultLayout } from "@/lib/ref-form-1111";
 import { canonicalSubmissionKey } from "@/lib/submission-list";
 import { getRefFormPdfUrl, saveRefFormLayout } from "@/app/(app)/ref-forms/actions";
 import {
@@ -182,12 +183,16 @@ export function RefFormLayoutEditor({
   const appForm = APPLICATION_FORM_REF_KEYS.has(formKey);
   // 参考様式第1-32号の欄の文章は、1-32号のひな形のときだけ出す
   const form132 = canonicalSubmissionKey(formKey) === P132_FORM_KEY;
-  const special = (name: string) => (appForm && name.startsWith("申請書 ")) || (form132 && name === P132_GROUP);
+  // 参考様式第1-11-1号（所属機関概要書）の所属役員・決算状況などは、1-11-1号のひな形のときだけ出す
+  const form1111 = formKey === P1111_FORM_KEY;
+  const special = (name: string) =>
+    (appForm && name.startsWith("申請書 ")) || (form132 && name === P132_GROUP) || (form1111 && name === P1111_GROUP);
   const groups = FIELD_GROUPS.filter(
     (g) =>
       (formKey === NOZEI3_REF_FORM_KEY || g.name !== "証明書類の請求") &&
       (appForm || !g.name.startsWith("申請書 ")) &&
-      (form132 || g.name !== P132_GROUP),
+      (form132 || g.name !== P132_GROUP) &&
+      (form1111 || g.name !== P1111_GROUP),
   ).sort((a, b) => Number(special(b.name)) - Number(special(a.name)));
   // 元に戻す（置く・消す・項目を変える・動かす前の状態を積む）
   const [history, setHistory] = useState<RefFormItem[][]>([]);
@@ -204,6 +209,21 @@ export function RefFormLayoutEditor({
     remember();
     setItems((list) => list.filter((i) => i.id !== id));
     setSelectedId((cur) => (cur === id ? null : cur));
+  };
+  // 既定の記入位置（入管の様式の座標で用意した位置。いまは1-11-1号）を置く。すでに置いてある項目は置かない
+  const defaultLayout = form1111 ? p1111DefaultLayout() : [];
+  const placeDefaults = () => {
+    const have = new Set(items.map((i) => i.kind));
+    const add = defaultLayout.filter((d) => !have.has(d.kind as RefFormItem["kind"]));
+    if (add.length === 0) return;
+    remember();
+    setItems((list) => [
+      ...list,
+      ...add.map((d, n) => {
+        seq.current += 1;
+        return { ...d, kind: d.kind as RefFormItem["kind"], id: `d${list.length + n}-${seq.current}` } as RefFormItem;
+      }),
+    ]);
   };
   // 選んだ項目と同じ設定（項目・大きさ・最大の幅・行数・書き方など）のコピーを、少し下にずらして置く。
   // コピーを選んだ状態にするので、そのままドラッグや矢印キーで置きたい場所へ動かす
@@ -516,6 +536,22 @@ export function RefFormLayoutEditor({
                   </select>
                 </label>
               )}
+              {selected.maxWidth && !isRefFormCellKind(selected.kind) && selected.kind !== "strike" && selected.kind !== "photo" && !isShape(selected.kind) && (
+                <label className="flex items-center gap-1">
+                  <span className="w-16 leading-tight">そろえ</span>
+                  <select
+                    value={selected.align ?? "left"}
+                    onChange={(e) => {
+                      remember();
+                      update(selected.id, { align: e.target.value === "right" ? "right" : undefined });
+                    }}
+                    className="min-h-[30px] rounded border border-border bg-background px-1"
+                  >
+                    <option value="left">左（置いた所から書く）</option>
+                    <option value="right">右（最大の幅の右端に終わりをそろえる。金額など）</option>
+                  </select>
+                </label>
+              )}
               {selected.maxWidth && (selected.maxLines ?? 1) > 1 && !isRefFormCellKind(selected.kind) && selected.kind !== "strike" && selected.kind !== "photo" && !isShape(selected.kind) && (
                 <label className="flex items-center gap-1">
                   <span className="w-16 leading-tight">短いとき</span>
@@ -545,6 +581,16 @@ export function RefFormLayoutEditor({
                 Delete キーでも消せます。「⧉ コピー」で同じ設定のものをもう1つ置けます（少し下に出るので、ドラッグで動かす）。右端の■をドラッグすると最大の幅（訂正線は長さ）が変わります。矢印キーで1pt（Shift で5pt）ずつ動きます。「最大の幅」を入れると、長い住所などは枠に収まるよう小さくします（「入らないとき」で、小さくしないこともできます）。
               </p>
             </div>
+          )}
+          {defaultLayout.length > 0 && (
+            <button
+              type="button"
+              onClick={placeDefaults}
+              className="mb-2 w-full rounded-lg border-2 border-brand bg-brand/5 px-2 py-2 text-left text-xs font-bold text-brand"
+              title="入管の様式の位置に、まだ置いていない項目をまとめて置きます（置いたあと動かして直せます。保存するまで反映されません）"
+            >
+              ⚡ 既定の位置に置く（{defaultLayout.length}項目・入管の様式の位置）
+            </button>
           )}
           <p className="mb-1 font-bold">① 置く項目を選ぶ → ② PDFの書く場所をクリック</p>
           <div className="flex flex-col gap-1">
@@ -684,6 +730,8 @@ export function RefFormLayoutEditor({
                         ...(it.maxWidth && !isShape(it.kind) && !strike ? { minWidth: it.maxWidth * scale, outlineStyle: "dashed" as const } : {}),
                         // 訂正線は長さ×大きさの枠の真ん中に線を引いて見せる
                         ...(strike ? { width: refFormStrikeLength(it) * scale, height: it.size * scale } : {}),
+                        // 右寄せの項目は、最大の幅の枠の右端にそろえて見せる
+                        ...(it.align === "right" ? { textAlign: "right" as const } : {}),
                         // 顔写真は縦4cm×横3cm（横幅の 4/3 の高さ）の枠で見せる
                         ...(it.kind === "photo"
                           ? {
