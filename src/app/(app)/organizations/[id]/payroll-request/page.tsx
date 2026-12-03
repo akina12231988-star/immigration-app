@@ -8,6 +8,8 @@ import { CUSTODIAN_INFO, CUSTODIAN_SETTING_KEY, mergeCustodianInfo } from "@/lib
 import { todayStr } from "@/lib/ssw/calc";
 import type { PayrollPermit, PayrollRequestCandidate } from "@/lib/payroll-request";
 import { PayrollRequestSheet } from "./PayrollRequestSheet";
+import { needsValuationCertificate } from "@/lib/payroll-request";
+import { normalizeOrganizationIntake } from "@/lib/organization-intake";
 
 export const dynamic = "force-dynamic";
 
@@ -61,6 +63,8 @@ export default async function OrganizationPayrollRequestPage({ params }: { param
       candidates={candidates}
       permitsByWorker={permitsByWorker}
       isCorporate={!!organization.corporate_no?.trim()}
+      // 個人事業主で直近の決算に貸借対照表が無いとき、企業評価の書面を証明書リストに足す
+      needsValuation={needsValuationCertificate(normalizeOrganizationIntake(organization.intake))}
       today={todayStr()}
       staffName={me.display_name}
       fax={office.fax || CUSTODIAN_INFO.tel}

@@ -8,7 +8,7 @@ import { calcWageDetail, fixedOtOverHours, formatYen, normalizeWageDetail } from
 import { P117_FIELDS, type P117Key } from "@/lib/ref-form-117";
 import { isCopyCellKind, isCopyKind, refFormCopyFieldDefs, refFormCopySampleValues } from "@/lib/ref-form-copy";
 import { isP132CellKind, isP132Kind, refForm132FieldDefs, refForm132SampleValues } from "@/lib/ref-form-132";
-import { isP1111Kind, P1111_FIELDS, refForm1111SampleValues } from "@/lib/ref-form-1111";
+import { isP1111Kind, P1111_FIELDS, REF_FORM_SLASH_VALUE, refForm1111SampleValues } from "@/lib/ref-form-1111";
 
 // 1マスに1文字ずつ書く項目（個人番号・申請書の法人番号・雇用保険適用事業所番号・労働保険番号のマス）
 // （1-32号の対象者の在留カード番号のマスも）
@@ -1268,6 +1268,13 @@ function drawItem(page: PDFPage, font: PDFFont, item: RefFormItem, data: RefForm
   }
   const text = refFormValue(item, data).replace(/\s+/g, " ").trim();
   if (!text) return;
+  // 記載不要の欄: 文字の代わりに、最大の幅の枠に左下から右上へ斜線を引く
+  if (text === REF_FORM_SLASH_VALUE && item.maxWidth) {
+    const top = height - item.y + item.size * 0.3;
+    const bottom = height - item.y - item.size * 1.3;
+    page.drawLine({ start: { x: item.x, y: bottom }, end: { x: item.x + item.maxWidth, y: top }, thickness: 0.8, color: black });
+    return;
+  }
   // 「最大の幅」を超えるときは、行数（既定1行）までは折り返し、それでも入らなければ文字を小さくする
   const { size, lines } = refFormFitLines(text, item, (t, sz) => font.widthOfTextAtSize(t, sz));
   const ascent = font.heightAtSize(size, { descender: false });

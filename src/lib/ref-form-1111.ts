@@ -10,6 +10,8 @@ import type { OrganizationIntake } from "@/types/db";
 import { sortedFinancialIndices } from "@/lib/organization-intake";
 
 export const P1111_KIND_PREFIX = "p1111:";
+// この値の項目は、文字の代わりに枠（最大の幅）に斜線を引く（記載不要の欄）
+export const REF_FORM_SLASH_VALUE = "／";
 export const isP1111Kind = (k: string): boolean => k.startsWith(P1111_KIND_PREFIX);
 export const P1111_GROUP = "1-11-1号 所属機関概要書";
 export const P1111_FORM_KEY = "teiki-1-11-1";
@@ -95,6 +97,12 @@ export function p1111Values(intake: Pick<OrganizationIntake, "officers" | "finan
     .forEach((idx, col) => {
       out[`${P1111_KIND_PREFIX}fin${col}_label`] = finLabel(fins[idx], intake.fiscal_kind ?? "");
       for (const r of FIN_ROWS) out[`${P1111_KIND_PREFIX}fin${col}_${r.key}`] = yen(fins[idx]?.[r.key]);
+      if (intake.fiscal_kind === "個人事業主") {
+        // 個人事業主は純損益の記載が要らないので斜線を引く
+        out[`${P1111_KIND_PREFIX}fin${col}_net`] = REF_FORM_SLASH_VALUE;
+        // 貸借対照表が無い年は純資産（元入金）が書けない（評価書を添付する）。斜線にする
+        if ((fins[idx] as { no_bs?: boolean } | undefined)?.no_bs) out[`${P1111_KIND_PREFIX}fin${col}_assets`] = REF_FORM_SLASH_VALUE;
+      }
     });
   const count = (v: string | null | undefined) => (v ?? "").normalize("NFKC").replace(/[名人\s]/g, "") || "0";
   out[`${P1111_KIND_PREFIX}missing_ssw`] = count(intake.missing_ssw);

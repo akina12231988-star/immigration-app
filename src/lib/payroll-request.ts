@@ -1,3 +1,4 @@
+import { sortedFinancialIndices } from "@/lib/organization-intake";
 // 定期届出（参考様式第3-6号）の準備のために、所属機関へFAXで送る
 // 「賃金台帳・証明書のお願い」（A4縦の案内文）。
 //
@@ -61,7 +62,23 @@ export interface CertificateItem {
 // 「A 『一定の基準』を満たさない場合に提出いただく書類」のうち、
 // 所属機関（会社）に取得をお願いするものを法人・個人事業主で出し分ける。
 // 機関によって要らないものは印刷画面で消す。足りないものは足す
-export function defaultCertificateItems(isCorporate: boolean): CertificateItem[] {
+// 個人事業主で、直近の決算に貸借対照表が無い（純資産＝元入金が書けない）ときに足す書類
+export const VALUATION_CERTIFICATE: CertificateItem = {
+  name: "公的資格を有する第三者による企業評価の書面",
+  note: "貸借対照表が無い（青色申告特別控除が10万円・白色申告など）ため。中小企業診断士・税理士・公認会計士等が評価を行った書面",
+};
+
+// 直近の決算（いちばん新しい年分）に貸借対照表が無いか（個人事業主のときだけ）
+export function needsValuationCertificate(
+  intake: { fiscal_kind?: string; financials?: { year: string; term: string; period_to: string; no_bs?: boolean }[] } | null,
+): boolean {
+  if (!intake || intake.fiscal_kind !== "個人事業主") return false;
+  const fins = (intake.financials ?? []) as Parameters<typeof sortedFinancialIndices>[0];
+  const latest = sortedFinancialIndices(fins, "個人事業主", "desc")[0];
+  return latest != null && !!(fins[latest] as { no_bs?: boolean }).no_bs;
+}
+
+export function defaultCertificateItems(isCorporate: boolean, opts: { needsValuation?: boolean } = {}): CertificateItem[] {
   const common: CertificateItem[] = [
     {
       name: "労働保険料の納付を確認できる書類",
@@ -94,6 +111,7 @@ export function defaultCertificateItems(isCorporate: boolean): CertificateItem[]
     },
     { name: "納税証明書（その3）", note: "税務署。源泉所得税及び復興特別所得税・申告所得税・消費税及び地方消費税・相続税・贈与税" },
     { name: "個人住民税の納税証明書", note: "市町村・直近1年分" },
+    ...(opts.needsValuation ? [VALUATION_CERTIFICATE] : []),
   ];
 }
 
