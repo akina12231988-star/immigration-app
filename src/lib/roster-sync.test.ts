@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import JSZip from "jszip";
 import { buildXlsx } from "./xlsx-export";
 import { readXlsx, parseSheetXml } from "./xlsx-read";
-import { matchRoster, parseRosterSheets } from "./roster-sync";
+import { matchRoster, parseRoster, parseRosterSheets } from "./roster-sync";
 
 const header = ["No.", "氏名", "フリガナ", "在留カード番号", "配属先", "居住について", "在籍状況"];
 
@@ -76,5 +76,15 @@ describe("parseRosterSheets / matchRoster（配属先・居住の反映）", () 
     ]);
     expect(m[0]).toMatchObject({ worker: { id: "a" }, officeChanged: false, codeChanged: true });
     expect(m[1]).toMatchObject({ worker: { id: "b" }, officeChanged: false, codeChanged: false });
+  });
+
+  it("見出しの揺れ（社員番号・セル内の改行・全角）でも社員コードの列を読み、列の有無を返す", () => {
+    const r = parseRoster([
+      { name: "A", rows: [["氏　名", "配属先\n営業所", "社員番号"], ["X", "熊本", "１２４６"]] },
+    ]);
+    expect(r.hasCodeColumn).toBe(true);
+    expect(r.entries[0]).toMatchObject({ name: "X", office: "熊本", employeeCode: "1246" });
+    const none = parseRoster([{ name: "B", rows: [["氏名", "配属先"], ["Y", "長崎"]] }]);
+    expect(none.hasCodeColumn).toBe(false);
   });
 });
