@@ -1,5 +1,6 @@
 "use client";
 
+import { grantVisaFromSituation } from "@/lib/support-end";
 import { messengerWebUrl } from "@/lib/messenger-link";
 import { useEffect, useState } from "react";
 import { Check, Copy, ExternalLink, MapPin, MessageCircle, Plus, Printer, ShieldCheck, Trash2 } from "lucide-react";
@@ -100,6 +101,26 @@ export function ApprovalSection({
   const [visaAtGrant, setVisaAtGrant] = useState(app.visaAtGrant ?? "");
   const [visaSaving, setVisaSaving] = useState(false);
   const [visaSaved, setVisaSaved] = useState<string | null>(null);
+
+  // 「今回の許可の在留資格」が未選択なら、申請登録で選んだ申請内容（外国人の只今の状況に入る）から
+  // 特定技能2号・特定活動（特定技能2号移行準備）を初期選択する（保存は今までどおり「保存」を押したとき）
+  useEffect(() => {
+    if (!app.workerId || (app.visaAtGrant ?? "").trim() || app.applicationContent !== "在留資格の変更許可") return;
+    let cancelled = false;
+    void createClient()
+      .from("workers")
+      .select("current_situation")
+      .eq("id", app.workerId)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (cancelled) return;
+        const v = grantVisaFromSituation((data as { current_situation?: string | null } | null)?.current_situation);
+        if (v) setVisaAtGrant((cur) => cur || v);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [app.workerId, app.visaAtGrant, app.applicationContent]);
 
   // いまの登録内容（元の在留資格・所属機関・雇用開始日）を自動表示するために取る
   const [workerNow, setWorkerNow] = useState<{

@@ -11,6 +11,7 @@
 // 他の終わり方（機関の都合・登録支援機関の都合）も選べるようにしてある。
 
 import { addDaysYmd } from "@/lib/support-plan-dates";
+import { APPLICATION_CONTENT_CHOICES } from "@/lib/worker-situation";
 
 // 終了の事由の大分類（様式Ａbの上段）
 export interface SupportEndMajorReason {
@@ -100,6 +101,25 @@ export function needsSupportEndReport(app: {
   const visa = (app.visaAtGrant ?? "").normalize("NFKC");
   if (!visa.includes("2号")) return false;
   return visa.startsWith("特定技能") || visa.startsWith("特定活動");
+}
+
+// 申請登録で選んだ申請内容は、申請には「在留資格の変更許可」としか残らず、外国人の「只今の状況」に
+// 「特定活動（２号以降準備）の審査中」「２号特定技能の審査中」などとして入る。
+// 許可情報の「今回の許可の在留資格」が未選択のときは、只今の状況からその在留資格を割り出す
+const SSW2_CHANGE_SITUATIONS: { label: string; visa: string }[] = [
+  { label: "在留資格の変更許可（特定活動・２号以降準備）※本人申請", visa: "特定活動（特定技能2号移行準備）" },
+  { label: "在留資格の変更許可（特定技能２号）※本人申請", visa: "特定技能2号" },
+];
+
+export function grantVisaFromSituation(situation: string | null | undefined): string {
+  const s = situation ?? "";
+  if (!s) return "";
+  for (const { label, visa } of SSW2_CHANGE_SITUATIONS) {
+    const c = APPLICATION_CONTENT_CHOICES.find((x) => x.label === label);
+    if (!c) continue;
+    if (s.includes(c.situation) || s.includes(c.prepSituation)) return visa;
+  }
+  return "";
 }
 
 // 支援委託終了の随時報告書の画面を、この人を選んだ状態で開くリンク。
