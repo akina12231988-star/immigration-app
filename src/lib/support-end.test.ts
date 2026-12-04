@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  grantVisaFromSituation,
   needsSupportEndReport,
   supportEndHref,
   SUPPORT_END_DEFAULT_MAJOR,
@@ -119,5 +120,19 @@ describe("supportEndHref", () => {
       "/resignations/support-end?worker=w1&permit=2026-12-01&card=AB123",
     );
     expect(supportEndHref({ workerId: "w1" })).toBe("/resignations/support-end?worker=w1");
+  });
+});
+
+describe("grantVisaFromSituation", () => {
+  it("申請登録で選んだ２号系の申請内容から在留資格を割り出す", () => {
+    expect(grantVisaFromSituation("特定活動（２号以降準備）の審査中")).toBe("特定活動（特定技能2号移行準備）");
+    expect(grantVisaFromSituation("２号特定技能の審査中")).toBe("特定技能2号");
+    expect(grantVisaFromSituation("特定技能2号申請準備中")).toBe("特定技能2号");
+  });
+  it("2号の更新・それ以外は空", () => {
+    expect(grantVisaFromSituation("２号特定技能更新許可の審査中")).toBe("");
+    expect(grantVisaFromSituation("特定技能の審査中")).toBe("");
+    expect(grantVisaFromSituation("")).toBe("");
+    expect(grantVisaFromSituation(null)).toBe("");
   });
 });
