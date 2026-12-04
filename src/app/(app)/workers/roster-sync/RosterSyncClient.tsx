@@ -14,7 +14,7 @@ import { matchRoster, parseRosterSheets, type RosterMatch, type RosterWorker } f
 
 type Matched = Extract<RosterMatch, { worker: RosterWorker }>;
 const isMatched = (m: RosterMatch): m is Matched => m.worker !== null;
-const changed = (m: Matched) => m.officeChanged || m.residenceChanged;
+const changed = (m: Matched) => m.officeChanged || m.residenceChanged || m.codeChanged;
 
 // 在籍名簿（請求書作成で書き出したエクセル）を読み込み、「配属先」「居住について」が
 // 外国人詳細と違う人を並べて、選んだ人だけ外国人詳細に反映する
@@ -35,7 +35,7 @@ export function RosterSyncClient({ workers }: { workers: RosterWorker[] }) {
     try {
       const entries = parseRosterSheets(await readXlsx(await file.arrayBuffer()));
       if (entries.length === 0) {
-        setError("名簿の行が見つかりませんでした。「氏名」「配属先」「居住について」の見出しがある在籍名簿のエクセルか確認してください。");
+        setError("名簿の行が見つかりませんでした。「氏名」と「配属先」「居住について」「社員コード」のどれかの見出しがある在籍名簿のエクセルか確認してください。");
         setMatches(null);
         return;
       }
@@ -62,6 +62,7 @@ export function RosterSyncClient({ workers }: { workers: RosterWorker[] }) {
         await updateWorker(createClient(), m.worker.id, {
           ...(m.officeChanged ? { assigned_office: m.entry.office } : {}),
           ...(m.residenceChanged ? { residence_note: m.entry.residence } : {}),
+          ...(m.codeChanged ? { employee_code: m.entry.employeeCode } : {}),
         });
         n++;
       }
@@ -97,7 +98,7 @@ export function RosterSyncClient({ workers }: { workers: RosterWorker[] }) {
   return (
     <div className="space-y-4 px-4 pt-4 lg:px-8">
       <p className="text-[11px] leading-relaxed text-muted">
-        請求書作成で書き出した在籍名簿（エクセル）の「配属先」「居住について」を、外国人詳細の「配属先営業所」「居住先」に反映します。
+        請求書作成で書き出した在籍名簿（エクセル）の「配属先」「居住について」「社員コード」を、外国人詳細の「配属先営業所」「居住先」「社員コード」に反映します。
         外国人は在留カード番号で照合し、番号が合わないときは氏名で照合します。名簿で空の欄は変えません。
         今の値と違う人だけが一覧に出るので、確かめてから「反映する」を押してください。
       </p>
@@ -157,6 +158,7 @@ export function RosterSyncClient({ workers }: { workers: RosterWorker[] }) {
                     <th className="px-2 py-2">氏名</th>
                     <th className="px-2 py-2">配属先</th>
                     <th className="px-2 py-2">居住について</th>
+                    <th className="px-2 py-2">社員コード</th>
                     <th className="px-2 py-2">照合</th>
                   </tr>
                 </thead>
@@ -174,6 +176,7 @@ export function RosterSyncClient({ workers }: { workers: RosterWorker[] }) {
                       </td>
                       <td className="px-2 py-2">{cell(m.worker.assigned_office, m.entry.office, m.officeChanged)}</td>
                       <td className="px-2 py-2">{cell(m.worker.residence_note, m.entry.residence, m.residenceChanged)}</td>
+                      <td className="px-2 py-2">{cell(m.worker.employee_code ?? "", m.entry.employeeCode, m.codeChanged)}</td>
                       <td className="px-2 py-2 text-xs text-muted">{m.by === "card" ? "在留カード番号" : "氏名"}</td>
                     </tr>
                   ))}

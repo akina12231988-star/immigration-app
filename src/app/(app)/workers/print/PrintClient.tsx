@@ -67,6 +67,7 @@ export interface PrintWorker {
   leavingOn: string | null;
   printNote: string; // 備考（退職日の横に出す自由記入の欄）
   assignedOffice: string;
+  employeeCode: string; // 所属機関の社員コード
   residenceNote: string;
   messengerLink: string;
   orgName: string;
@@ -783,6 +784,8 @@ function WorkerSheet({
               />
             </>
           )}
+          <Row label="社員コード" value={worker.employeeCode} edit={edit("employee_code")} />
+          <Row label="配属先営業所" value={worker.assignedOffice} edit={edit("assigned_office")} />
           <Row label="雇用開始日" value={worker.employmentStartOn} edit={edit("employment_start_on", true)} />
           <Row label="退職日" value={worker.leavingOn} edit={edit("leaving_on", true)} />
           {/* 備考（自由記入。「情報を訂正」からその場で書き込める） */}

@@ -64,4 +64,17 @@ describe("parseRosterSheets / matchRoster（配属先・居住の反映）", () 
     expect(m[3]).toMatchObject({ worker: null, reason: "同じ氏名の外国人が複数いるため照合できません" });
     expect(m[4]).toMatchObject({ worker: { id: "w5" }, officeChanged: false, residenceChanged: false });
   });
+
+  it("社員コードの列があれば、違う人だけ社員コードを変える", () => {
+    const entries = parseRosterSheets([
+      { name: "國崎青果", rows: [["氏名", "配属先", "社員コード"], ["SEUN SRENG", "熊本", "1246"], ["SAME", "熊本", "1500"]] },
+    ]);
+    expect(entries[0]).toMatchObject({ name: "SEUN SRENG", office: "熊本", employeeCode: "1246" });
+    const m = matchRoster(entries, [
+      { id: "a", name: "SEUN  SRENG", residence_card_no: "", assigned_office: "熊本", residence_note: "", employee_code: "" },
+      { id: "b", name: "SAME", residence_card_no: "", assigned_office: "熊本", residence_note: "", employee_code: "1500" },
+    ]);
+    expect(m[0]).toMatchObject({ worker: { id: "a" }, officeChanged: false, codeChanged: true });
+    expect(m[1]).toMatchObject({ worker: { id: "b" }, officeChanged: false, codeChanged: false });
+  });
 });

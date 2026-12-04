@@ -1662,6 +1662,11 @@ export function WorkerDetail({
             edit={textInput("assigned_office", "例: 熊本営業所")}
           />
           <InfoItem
+            label="社員コード（所属機関）"
+            value={worker.employee_code ?? ""}
+            edit={textInput("employee_code", "例: 1246")}
+          />
+          <InfoItem
             label="居住先"
             value={worker.residence_note}
             edit={textInput("residence_note", "例: 社宅 / 自分のアパート")}
