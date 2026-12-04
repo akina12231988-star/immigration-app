@@ -263,6 +263,8 @@ export function RosterSheet({
               {rosters.map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.company_name || "会社名未設定"}
+                  {/* 同じ会社に入り直した人は名簿が2つになるので、雇入年月日・退職年月日で見分ける */}
+                  {r.employment_start ? `（雇入 ${r.employment_start}${r.leaving_on ? `〜退職 ${r.leaving_on}` : ""}）` : ""}
                 </option>
               ))}
             </select>
