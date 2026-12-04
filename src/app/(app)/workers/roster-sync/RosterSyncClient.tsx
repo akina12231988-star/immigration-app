@@ -10,7 +10,7 @@ import { createClient } from "@/lib/supabase/client";
 import { updateWorker } from "@/lib/supabase/queries/workers";
 import { errorMessage } from "@/lib/errors";
 import { readXlsx } from "@/lib/xlsx-read";
-import { matchRoster, parseRosterSheets, type RosterMatch, type RosterWorker } from "@/lib/roster-sync";
+import { matchRoster, parseRoster, type RosterMatch, type RosterWorker } from "@/lib/roster-sync";
 
 type Matched = Extract<RosterMatch, { worker: RosterWorker }>;
 const isMatched = (m: RosterMatch): m is Matched => m.worker !== null;
@@ -18,7 +18,14 @@ const changed = (m: Matched) => m.officeChanged || m.residenceChanged || m.codeC
 
 // 在籍名簿（請求書作成で書き出したエクセル）を読み込み、「配属先」「居住について」が
 // 外国人詳細と違う人を並べて、選んだ人だけ外国人詳細に反映する
-export function RosterSyncClient({ workers }: { workers: RosterWorker[] }) {
+export function RosterSyncClient({
+  workers,
+  codeColumnMissing = false,
+}: {
+  workers: RosterWorker[];
+  // データベースに社員コードの列（0240）が無い: 社員コードは反映できない
+  codeColumnMissing?: boolean;
+}) {
   const router = useRouter();
   const [fileName, setFileName] = useState("");
   const [matches, setMatches] = useState<RosterMatch[] | null>(null);
@@ -26,6 +33,8 @@ export function RosterSyncClient({ workers }: { workers: RosterWorker[] }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<number | null>(null);
+  // 読み込んだ名簿の社員コードの様子（列があったか・入っている人数）
+  const [codeInfo, setCodeInfo] = useState<{ hasColumn: boolean; filled: number } | null>(null);
 
   const load = async (file: File | undefined) => {
     if (!file) return;
@@ -33,13 +42,15 @@ export function RosterSyncClient({ workers }: { workers: RosterWorker[] }) {
     setDone(null);
     setFileName(file.name);
     try {
-      const entries = parseRosterSheets(await readXlsx(await file.arrayBuffer()));
+      const { entries, hasCodeColumn } = parseRoster(await readXlsx(await file.arrayBuffer()));
+      setCodeInfo({ hasColumn: hasCodeColumn, filled: entries.filter((e) => e.employeeCode).length });
       if (entries.length === 0) {
         setError("名簿の行が見つかりませんでした。「氏名」と「配属先」「居住について」「社員コード」のどれかの見出しがある在籍名簿のエクセルか確認してください。");
         setMatches(null);
         return;
       }
-      const m = matchRoster(entries, workers);
+      // 社員コードの列がDBに無いときは、社員コードを反映の対象にしない（保存が失敗するため）
+      const m = matchRoster(codeColumnMissing ? entries.map((e) => ({ ...e, employeeCode: "" })) : entries, workers);
       setMatches(m);
       setSelected(new Set(m.filter(isMatched).filter(changed).map((x) => x.worker.id)));
     } catch (err) {
@@ -128,7 +139,26 @@ export function RosterSyncClient({ workers }: { workers: RosterWorker[] }) {
       {done !== null && (
         <p className="flex items-center gap-2 rounded-lg bg-status-approved-bg px-3 py-2 text-sm font-bold text-status-approved-fg">
           <CheckCircle2 size={16} />
-          {done}名の配属先・居住を外国人詳細に反映しました。
+          {done}名の配属先・居住・社員コードを外国人詳細に反映しました。
+        </p>
+      )}
+
+      {codeColumnMissing && (
+        <p role="alert" className="rounded-lg bg-seal/10 px-3 py-2 text-xs font-bold text-seal">
+          データベースに社員コードの列がまだありません。Supabase の SQL Editor で 0240_worker_employee_code.sql を適用してから、もう一度読み込んでください（配属先・居住は今のままでも反映できます）。
+        </p>
+      )}
+      {matches && codeInfo && !codeColumnMissing && (
+        <p
+          className={`rounded-lg px-3 py-2 text-xs font-bold ${
+            codeInfo.hasColumn && codeInfo.filled > 0 ? "bg-brand/10 text-brand" : "bg-status-notice-bg text-status-notice-fg"
+          }`}
+        >
+          {!codeInfo.hasColumn
+            ? "この名簿には「社員コード」の列がありません。社員コードは反映されません（見出しを「社員コード」にした列を足すと読み込めます）。"
+            : codeInfo.filled === 0
+              ? "「社員コード」の列はありますが、番号が入っている人がいません。"
+              : `社員コードが入っている人: ${codeInfo.filled}名`}
         </p>
       )}
 
@@ -140,7 +170,7 @@ export function RosterSyncClient({ workers }: { workers: RosterWorker[] }) {
           </p>
 
           {changes.length === 0 ? (
-            <Card className="p-4 text-sm text-muted">配属先・居住が外国人詳細と違う人はいません（反映は不要です）。</Card>
+            <Card className="p-4 text-sm text-muted">配属先・居住・社員コードが外国人詳細と違う人はいません（反映は不要です）。</Card>
           ) : (
             <Card className="overflow-x-auto p-0">
               <table className="w-full min-w-[640px] text-sm">

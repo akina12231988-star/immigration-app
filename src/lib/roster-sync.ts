@@ -30,23 +30,48 @@ export type RosterMatch =
 
 const norm = (s: string | null | undefined) => (s ?? "").normalize("NFKC").replace(/\s+/g, "").toUpperCase();
 
+// 見出しは、全角・半角や空白・改行（セル内の改行）の違いを無視して比べる
+const normHeader = (s: string | null | undefined) => (s ?? "").normalize("NFKC").replace(/\s+/g, "");
+
+// 見出しの書き方の揺れ（手で作った名簿・所属機関の名簿をそのまま使うとき）
+const HEADER_ALIASES: Record<string, string[]> = {
+  氏名: ["氏名", "名前", "氏名(ローマ字)", "氏名(英字)"],
+  在留カード番号: ["在留カード番号", "在留カードNo.", "在留カードNo"],
+  配属先: ["配属先", "配属先営業所", "営業所"],
+  居住について: ["居住について", "居住先", "居住"],
+  社員コード: ["社員コード", "社員番号", "社員No.", "社員No", "社員ID", "社員CD", "従業員コード", "従業員番号", "従業員No."],
+};
+
+function headerIndex(hdr: string[], key: string): number {
+  const names = (HEADER_ALIASES[key] ?? [key]).map((n) => normHeader(n).toUpperCase());
+  return hdr.findIndex((h) => names.includes(normHeader(h).toUpperCase()));
+}
+
 // シートから名簿の行を取り出す（見出しの行が無いシートは飛ばす）
 export function parseRosterSheets(sheets: ReadSheet[]): RosterEntry[] {
+  return parseRoster(sheets).entries;
+}
+
+// 名簿の行と、社員コードの列があったかを返す（列が無いときに画面で知らせる）
+export function parseRoster(sheets: ReadSheet[]): { entries: RosterEntry[]; hasCodeColumn: boolean } {
   const out: RosterEntry[] = [];
+  let hasCodeColumn = false;
   for (const sh of sheets) {
     const hi = sh.rows.findIndex(
-      (r) => r.includes("氏名") && (r.includes("配属先") || r.includes("居住について") || r.includes("社員コード")),
+      (r) =>
+        headerIndex(r, "氏名") >= 0 &&
+        (headerIndex(r, "配属先") >= 0 || headerIndex(r, "居住について") >= 0 || headerIndex(r, "社員コード") >= 0),
     );
     if (hi < 0) continue;
     const hdr = sh.rows[hi];
-    const col = (label: string) => hdr.indexOf(label);
     const [iName, iCard, iOffice, iRes, iCode] = [
-      col("氏名"),
-      col("在留カード番号"),
-      col("配属先"),
-      col("居住について"),
-      col("社員コード"),
+      headerIndex(hdr, "氏名"),
+      headerIndex(hdr, "在留カード番号"),
+      headerIndex(hdr, "配属先"),
+      headerIndex(hdr, "居住について"),
+      headerIndex(hdr, "社員コード"),
     ];
+    if (iCode >= 0) hasCodeColumn = true;
     for (const r of sh.rows.slice(hi + 1)) {
       const name = (r[iName] ?? "").trim();
       if (!name) continue;
@@ -56,11 +81,12 @@ export function parseRosterSheets(sheets: ReadSheet[]): RosterEntry[] {
         cardNo: iCard >= 0 ? (r[iCard] ?? "").trim() : "",
         office: iOffice >= 0 ? (r[iOffice] ?? "").trim() : "",
         residence: iRes >= 0 ? (r[iRes] ?? "").trim() : "",
-        employeeCode: iCode >= 0 ? (r[iCode] ?? "").trim() : "",
+        // 社員コードは全角の数字・英字も半角にそろえる
+        employeeCode: iCode >= 0 ? (r[iCode] ?? "").normalize("NFKC").trim() : "",
       });
     }
   }
-  return out;
+  return { entries: out, hasCodeColumn };
 }
 
 // 名簿の1人ずつを外国人に照合し、変わる項目を出す。名簿で空の欄は変えない（今の値を消さない）
