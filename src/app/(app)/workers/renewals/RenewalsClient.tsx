@@ -427,19 +427,21 @@ function NewPrepForm({
   // 新規登録した人を追加した直後に、詳細（編集）ページへの導線を出すための情報
   const [addedNewWorker, setAddedNewWorker] = useState<{ id: string; name: string } | null>(null);
 
-  // 同姓同名は（所属機関名）付きで区別する
+  // 同姓同名は（所属機関名）付きで区別する。
+  // 退職・キャンセルの人も、転職などで新しく申請することがあるので候補に出す（ステータスを添えて区別する）
   const options = useMemo(() => {
     const counts = nameCounts([...workers.map((w) => w.name), ...extraWorkers.map((w) => w.name)]);
     return [
-      ...workers
-        .filter((w) => w.status !== "退職" && w.status !== "キャンセル")
-        .map((w) => ({
+      ...workers.map((w) => {
+        const base =
+          (counts.get(w.name) ?? 0) > 1
+            ? `${w.name}（${w.organizations?.name ?? "所属未設定"}）`
+            : w.name;
+        return {
           id: w.id,
-          label:
-            (counts.get(w.name) ?? 0) > 1
-              ? `${w.name}（${w.organizations?.name ?? "所属未設定"}）`
-              : w.name,
-        })),
+          label: w.status === "退職" || w.status === "キャンセル" ? `${base}［${w.status}］` : base,
+        };
+      }),
       ...extraWorkers.map((w) => ({ id: w.id, label: w.name })),
     ].sort((a, b) => a.label.localeCompare(b.label, "ja"));
   }, [workers, extraWorkers]);
