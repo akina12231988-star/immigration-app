@@ -6,6 +6,7 @@ import {
   rosterFileName,
   rosterJpDate,
   rosterRetentionEnd,
+  rosterRetentionEndFromLeaving,
   rosterWorkKind,
   sortRosterHistory,
   withResidencePermitHistory,
@@ -137,7 +138,7 @@ describe("sortRosterHistory", () => {
 });
 
 describe("rosterRetentionEnd", () => {
-  it("発行から5年後の日付を返す", () => {
+  it("数え始めの日から5年後の日付を返す", () => {
     expect(rosterRetentionEnd("2026-07-30")).toBe("2031-07-30");
   });
 
@@ -148,15 +149,21 @@ describe("rosterRetentionEnd", () => {
 
 describe("isWithinRosterRetention", () => {
   it("満了日までは保存期間内", () => {
-    expect(isWithinRosterRetention("2026-07-30", "2031-07-30")).toBe(true);
+    expect(isWithinRosterRetention("2026年7月30日", "2031-07-30")).toBe(true);
   });
 
   it("満了日を過ぎたら期間外", () => {
-    expect(isWithinRosterRetention("2026-07-30", "2031-07-31")).toBe(false);
+    expect(isWithinRosterRetention("2026年7月30日", "2031-07-31")).toBe(false);
   });
 
-  it("発行年月日未設定は期間内扱い（保護する）", () => {
-    expect(isWithinRosterRetention(null, "2031-07-31")).toBe(true);
+  it("在職中（退職などの年月日が空）は期間内扱い（保護する）", () => {
+    expect(isWithinRosterRetention("", "2040-07-31")).toBe(true);
+    expect(isWithinRosterRetention(null, "2040-07-31")).toBe(true);
+  });
+
+  it("数え始めは発行日ではなく退職の日", () => {
+    expect(rosterRetentionEndFromLeaving("2027年3月31日")).toBe("2032-03-31");
+    expect(rosterRetentionEndFromLeaving("")).toBe("");
   });
 });
 

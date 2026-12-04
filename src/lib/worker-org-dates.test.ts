@@ -254,3 +254,25 @@ describe("無職の職歴（会社の在籍ではない）", () => {
     expect(historyToCloseOnLeaving(rows, { orgName: "", leavingOn: "2026-09-30" })).toBeNull();
   });
 });
+
+describe("いったん辞めて同じ所属機関に入り直した人", () => {
+  it("前の在籍の退職日は、今の在籍の個人票に出さない", async () => {
+    const { orgEmploymentDates } = await import("./worker-org-dates");
+    const d = orgEmploymentDates({
+      orgName: "株式会社A",
+      histories: [
+        { org_name: "株式会社A", start_date: "2024-04-01", end_date: "2025-10-31", visa: "特定技能1号" },
+        { org_name: "株式会社B", start_date: "2025-11-01", end_date: "2026-05-31", visa: "特定技能1号" },
+        { org_name: "株式会社A", start_date: "2026-06-01", end_date: null, visa: "特定技能1号" },
+      ] as never,
+      orgStartOn: "2026-06-01",
+      employmentStartOn: "2026-06-01",
+      leavingOn: "2025-10-31",
+      leavingOrgName: "株式会社A",
+      isCurrentOrg: true,
+      workerLeft: false,
+      hasCurrentOrg: true,
+    });
+    expect(d).toEqual({ employmentStartOn: "2026-06-01", leavingOn: null });
+  });
+});
