@@ -368,6 +368,22 @@ export default async function WorkersPrintPage({
     });
   }
 
+  // 所属機関・期間でまとめて出す個人票（請求書作成の「A4印刷（個人票・1人1ページ）」など）でも、
+  // 1人ずつ外国人詳細と同じ組み立てで、今の所属機関にいる間の在留資格の履歴を載せる
+  const historyById: Record<string, VisaHistoryRow[]> = {};
+  if (!workerParam && !forList && workers.length > 0) {
+    await Promise.all(
+      workers.map(async (w) => {
+        historyById[w.id] = await currentVisaHistoryFor(
+          supabase,
+          w,
+          (historiesByWorker[w.id] ?? []) as WorkHistoryRow[],
+          organizations,
+        ).catch(() => []);
+      }),
+    );
+  }
+
   return (
     <PrintClient
       organizations={organizations}
@@ -384,8 +400,78 @@ export default async function WorkersPrintPage({
       workers={printWorkers}
       periods={periods}
       currentHistory={currentHistory}
+      historyById={historyById}
       currentHistoryNote={currentHistoryNote}
       canEdit={me.role !== "viewer"}
     />
   );
+}
+
+// 1人分の「今の所属機関にいる間の在留資格の履歴」（個人単位の印刷と同じ組み立て）。
+// 申請一覧の許可欄・在留カードの書き換え前の記録・手で入れた分・今の在留カードから履歴を作り、
+// 今の所属機関の在籍の始まりから今までの許可を返す
+async function currentVisaHistoryFor(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  w: Worker,
+  histories: WorkHistoryRow[],
+  organizations: { id: string; name: string }[],
+): Promise<VisaHistoryRow[]> {
+  const [{ data: apps }, { data: cardHistory }, manualVisa] = await Promise.all([
+    supabase
+      .from("immigration_applications")
+      .select("content, approved, granted_card_no, granted_permit_date, granted_expiry_date, visa_at_grant, approval_date")
+      .eq("worker_id", w.id),
+    supabase
+      .from("worker_card_history")
+      .select("residence_card_no, residence_status, residence_permit_date, residence_expiry_date, recorded_at")
+      .eq("worker_id", w.id),
+    listVisaHistory(supabase, w.id).catch(() => []),
+  ]);
+  const visaRows = buildVisaHistory({
+    apps: ((apps as VisaHistoryApplication[] | null) ?? []).map((a) => ({
+      content: a.content ?? "",
+      approved: a.approved ?? false,
+      approval_date: a.approval_date,
+      granted_permit_date: a.granted_permit_date,
+      granted_expiry_date: a.granted_expiry_date,
+      granted_card_no: a.granted_card_no ?? "",
+      visa_at_grant: a.visa_at_grant ?? "",
+    })),
+    cards: ((cardHistory as VisaHistoryCard[] | null) ?? []).map((c) => ({
+      residence_card_no: c.residence_card_no ?? "",
+      residence_status: c.residence_status ?? "",
+      residence_permit_date: c.residence_permit_date,
+      residence_expiry_date: c.residence_expiry_date,
+    })),
+    manual: manualVisa,
+    current: w.residence_permit_date
+      ? {
+          residence_card_no: w.residence_card_no,
+          residence_status: w.residence_status,
+          residence_permit_date: w.residence_permit_date,
+          residence_expiry_date: w.residence_expiry_date,
+          residence_period: w.residence_period ?? "",
+        }
+      : null,
+  });
+  const currentOrgName = organizations.find((o) => o.id === w.current_organization_id)?.name ?? "";
+  const ongoing = currentOrgName ? mergedOrgPeriod(histories, currentOrgName) : null;
+  const currentOrgStart =
+    normalizeOrgEmploymentStarts(w.org_employment_starts).find(
+      (e) => e.organization_id === w.current_organization_id && e.start_on,
+    )?.start_on ?? "";
+  const { start } = printHistoryStartSource({
+    orgStart: currentOrgStart,
+    historyStart: ongoing?.start ?? "",
+    workerStart: w.employment_start_on ?? "",
+  });
+  return start
+    ? visaHistoryForCurrentOrg(
+        visaRows,
+        histories,
+        currentOrgName,
+        start,
+        (a, b) => normalizeOrgSearchText(a) === normalizeOrgSearchText(b),
+      )
+    : visaRows;
 }

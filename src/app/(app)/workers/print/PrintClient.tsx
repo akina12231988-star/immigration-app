@@ -90,6 +90,7 @@ export function PrintClient({
   workers,
   periods,
   currentHistory,
+  historyById = {},
   currentHistoryNote = null,
   canEdit,
 }: {
@@ -107,6 +108,7 @@ export function PrintClient({
   workers: PrintWorker[];
   periods: PrintPeriod[]; // 過去に在籍していた期間（個人単位のときだけ）
   currentHistory: VisaHistoryRow[]; // 今の所属機関にいる間に受けた許可
+  historyById?: Record<string, VisaHistoryRow[]>; // まとめて出す個人票の、1人ずつの今の所属機関の在留資格の履歴
   currentHistoryNote?: PrintHistoryNote | null; // 履歴から許可が抜けているときの注意（画面だけ）
   canEdit: boolean; // この画面から情報を訂正できるか（admin / staff）
 }) {
@@ -420,7 +422,7 @@ export function PrintClient({
               printDate={printDate}
               forCompany={forCompany}
               /* その所属機関にいた間に受けた許可（在留資格の履歴） */
-              history={individual ? (selectedPeriod?.history ?? currentHistory) : []}
+              history={individual ? (selectedPeriod?.history ?? currentHistory) : (historyById[w.id] ?? [])}
               /* 過去の在籍期間の個人票では、画像の見出しを「当時の〜」にする */
               pastPeriod={Boolean(selectedPeriod)}
               /* 過去の在籍期間はその期間の欄（下の入力欄）で直す。
