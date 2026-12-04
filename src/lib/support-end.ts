@@ -88,3 +88,25 @@ export function isSupportEnd2goMigration(r: {
   const s = (r.other_reason ?? "").normalize("NFKC");
   return s.includes("2号") && s.includes("移行");
 }
+
+// 在留カードを受け取ったら、支援委託終了の随時報告書を作るよう案内する申請か。
+// 特定技能2号への資格変更、または特定活動（特定技能2号移行準備）への資格変更で、
+// 1号のあいだの支援委託契約が終わる。2号の更新（在留期間の更新）はもう支援が無いので対象外
+export function needsSupportEndReport(app: {
+  visaAtGrant?: string | null;
+  applicationContent?: string | null;
+}): boolean {
+  if ((app.applicationContent ?? "") === "在留期間の更新許可") return false;
+  const visa = (app.visaAtGrant ?? "").normalize("NFKC");
+  if (!visa.includes("2号")) return false;
+  return visa.startsWith("特定技能") || visa.startsWith("特定活動");
+}
+
+// 支援委託終了の随時報告書の画面を、この人を選んだ状態で開くリンク。
+// permit … 許可日（終了年月日はその前の日）／ card … 1号のときの在留カード番号
+export function supportEndHref(p: { workerId: string; permitDate?: string | null; cardNo?: string | null }): string {
+  const q = new URLSearchParams({ worker: p.workerId });
+  if (p.permitDate) q.set("permit", p.permitDate);
+  if (p.cardNo) q.set("card", p.cardNo);
+  return `/resignations/support-end?${q.toString()}`;
+}

@@ -10,7 +10,13 @@ import { SupportEndClient } from "./SupportEndClient";
 
 export const dynamic = "force-dynamic";
 
-export default async function SupportEndPage() {
+export default async function SupportEndPage({
+  searchParams,
+}: {
+  // 申請詳細の「在留カードを受け取った」あとの案内から来たときは、この人を選んだ状態で開く
+  searchParams: Promise<{ worker?: string; permit?: string; card?: string }>;
+}) {
+  const sp = await searchParams;
   const me = await getMyProfile();
   if (!me) redirect("/login");
 
@@ -35,6 +41,11 @@ export default async function SupportEndPage() {
         organizations={organizations}
         canEdit={canEdit}
         canDelete={me.role !== "viewer"}
+        preset={
+          sp.worker
+            ? { workerId: sp.worker, permitDate: sp.permit ?? "", cardNo: sp.card ?? "" }
+            : undefined
+        }
       />
     </>
   );
