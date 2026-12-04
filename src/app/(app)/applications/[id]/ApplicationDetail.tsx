@@ -62,6 +62,7 @@ import { ONLINE_RECEIPT_STEP_FOCUS, parseOnlineReceiptStep, receiptSlipFiles } f
 import { ReceiptSlipCopy } from "@/components/applications/ReceiptSlipCopy";
 import { ContractOrgFormSection } from "./ContractOrgFormSection";
 import { EstimateSummarySection } from "./EstimateSummarySection";
+import { SupportEndGuide } from "./SupportEndGuide";
 import { ORG_HONORIFICS } from "@/types/application";
 import type {
   ApplicationExtraRequest,
@@ -828,6 +829,8 @@ export function ApplicationDetail({ id }: { id: string }) {
                     受領を取り消す（許可済に戻す）
                   </button>
                 </div>
+                {/* 特定技能2号・特定活動（2号移行準備）への資格変更: 1号の支援委託契約が終わるので随時報告書を案内する */}
+                {app.workerId && <SupportEndGuide app={app} />}
                 {app.workerId ? (
                   <ContractOrgFormSection app={app} />
                 ) : (

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  needsSupportEndReport,
+  supportEndHref,
   SUPPORT_END_DEFAULT_MAJOR,
   SUPPORT_END_DEFAULT_MINOR,
   SUPPORT_END_DEFAULT_OTHER_REASON,
@@ -88,5 +90,34 @@ describe("otherReasonTooLong", () => {
     expect(otherReasonTooLong("特定技能２号へ移行した為")).toBe(false);
     expect(otherReasonTooLong("あ".repeat(20))).toBe(false);
     expect(otherReasonTooLong("あ".repeat(21))).toBe(true);
+  });
+});
+
+describe("needsSupportEndReport", () => {
+  it("特定技能2号への資格変更は対象", () => {
+    expect(needsSupportEndReport({ visaAtGrant: "特定技能2号", applicationContent: "在留資格の変更許可" })).toBe(true);
+  });
+  it("特定活動（特定技能2号移行準備）への資格変更も対象", () => {
+    expect(
+      needsSupportEndReport({ visaAtGrant: "特定活動（特定技能2号移行準備）", applicationContent: "在留資格の変更許可" }),
+    ).toBe(true);
+  });
+  it("全角の２号でも判定する", () => {
+    expect(needsSupportEndReport({ visaAtGrant: "特定技能２号", applicationContent: "" })).toBe(true);
+  });
+  it("2号の更新・1号は対象外", () => {
+    expect(needsSupportEndReport({ visaAtGrant: "特定技能2号", applicationContent: "在留期間の更新許可" })).toBe(false);
+    expect(needsSupportEndReport({ visaAtGrant: "特定技能1号", applicationContent: "在留資格の変更許可" })).toBe(false);
+    expect(needsSupportEndReport({ visaAtGrant: "特定活動（特定技能1号以降準備）" })).toBe(false);
+    expect(needsSupportEndReport({ visaAtGrant: "" })).toBe(false);
+  });
+});
+
+describe("supportEndHref", () => {
+  it("外国人・許可日・在留カード番号を付ける", () => {
+    expect(supportEndHref({ workerId: "w1", permitDate: "2026-12-01", cardNo: "AB123" })).toBe(
+      "/resignations/support-end?worker=w1&permit=2026-12-01&card=AB123",
+    );
+    expect(supportEndHref({ workerId: "w1" })).toBe("/resignations/support-end?worker=w1");
   });
 });
