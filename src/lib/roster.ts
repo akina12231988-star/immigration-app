@@ -84,18 +84,25 @@ export function sortRosterHistory<T extends { on: string }>(rows: T[]): T[] {
   return [...dated, ...undated];
 }
 
-// 労働者名簿の保存期間の満了日（労働基準法第109条: 発行から5年間保存）
-export function rosterRetentionEnd(issuedOn: string): string {
-  const d = new Date(`${issuedOn}T00:00:00Z`);
+// 労働者名簿の保存期間の満了日。労働基準法第109条・施行規則第56条で、数え始めは
+// 「労働者の死亡、退職又は解雇の日」。期間は5年（経過措置で当分は3年だが、長いほうの5年で守る）
+export function rosterRetentionEnd(baseOn: string): string {
+  const d = new Date(`${baseOn}T00:00:00Z`);
   if (Number.isNaN(d.getTime())) return "";
   d.setUTCFullYear(d.getUTCFullYear() + 5);
   return d.toISOString().slice(0, 10);
 }
 
-// 保存期間内か（today は YYYY-MM-DD）。発行年月日未設定は期間内扱いにして保護する
-export function isWithinRosterRetention(issuedOn: string | null, today: string): boolean {
-  if (!issuedOn) return true;
-  const end = rosterRetentionEnd(issuedOn);
+// 名簿の「解雇・退職または死亡」の年月日（「2026年7月31日」など）から保存期間の満了日を出す。
+// まだ在職中（年月日が空・読めない）なら ""（在職中はずっと保存）
+export function rosterRetentionEndFromLeaving(leavingOn: string | null | undefined): string {
+  const key = leavingOn ? rosterDateKey(leavingOn) : null;
+  return key ? rosterRetentionEnd(key) : "";
+}
+
+// 保存期間内か（today は YYYY-MM-DD）。在職中（退職などの年月日が無い）は期間内扱いにして保護する
+export function isWithinRosterRetention(leavingOn: string | null | undefined, today: string): boolean {
+  const end = rosterRetentionEndFromLeaving(leavingOn);
   return !end || today <= end;
 }
 
