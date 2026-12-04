@@ -22,6 +22,7 @@ export const ROSTER_HEADERS = [
   "No.",
   "氏名",
   "フリガナ",
+  "社員コード",
   "国籍",
   "性別",
   "生年月日",
@@ -43,7 +44,7 @@ export const ROSTER_HEADERS = [
   "退職日",
 ] as const;
 
-const ROSTER_WIDTHS = [5, 26, 22, 12, 6, 12, 22, 16, 12, 8, 12, 12, 12, 14, 18, 12, 24, 8, 16, 12, 10, 12];
+const ROSTER_WIDTHS = [5, 26, 22, 10, 12, 6, 12, 22, 16, 12, 8, 12, 12, 12, 14, 18, 12, 24, 8, 16, 12, 10, 12];
 
 function rosterRow(
   row: MonthlyBillingRow,
@@ -59,6 +60,8 @@ function rosterRow(
     index + 1,
     w.name,
     w.kana,
+    // 所属機関がつけている社員コード（0240。未登録・古い読み込みは空）
+    w.employee_code ?? "",
     w.nationality,
     w.gender,
     w.birth ?? "",
@@ -84,6 +87,14 @@ function rosterRow(
   ];
 }
 
+function rosterTotalRow(total: number): CellValue[] {
+  const iAmount = ROSTER_HEADERS.indexOf("支援費請求額");
+  const row: CellValue[] = Array.from({ length: iAmount + 1 }, () => "");
+  row[iAmount - 1] = "合計";
+  row[iAmount] = total;
+  return row;
+}
+
 // 所属機関1社分の在籍名簿シート
 export function orgRosterSheet(org: MonthlyBillingOrg, billing: MonthlyBilling): SheetSpec {
   const countText =
@@ -105,7 +116,8 @@ export function orgRosterSheet(org: MonthlyBillingOrg, billing: MonthlyBilling):
         rosterRow(row, i, billing.month, org.organizationId),
       ),
       [],
-      ["", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "合計", org.total],
+      // 「合計」は区分の列、金額は支援費請求額の列にそろえる（列を足しても位置がずれないよう見出しから決める）
+      rosterTotalRow(org.total),
     ],
   };
 }
