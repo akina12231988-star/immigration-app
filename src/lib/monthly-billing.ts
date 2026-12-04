@@ -56,6 +56,8 @@ export type BillingWorker = Pick<
   | "leaving_org_name"
   | "past_recurring_sales"
 > & {
+  // 所属機関の社員コード（0240。在籍名簿に出す。未適用のDBでは undefined）
+  employee_code?: string;
   // 在留許可日が対象月より後でも、その月にはすでに同じ在留資格で在籍していたと
   // 分かっている場合に立てる印（あとから下りた更新許可から割り出す）。
   // 在留許可日は実際の値のまま表示し、請求の判定だけこの印で行う

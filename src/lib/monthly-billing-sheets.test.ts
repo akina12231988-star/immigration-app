@@ -103,22 +103,24 @@ describe("orgBillingSheets", () => {
 
     const [first, second] = sheet.rows.slice(4, 6);
     expect(first[1]).toBe("BOEURN DANY");
-    expect(first[14]).toBe("SP-0000000225"); // 定期売上No.
-    expect(first[15]).toBe(15000); // 支援代（月額）
-    expect(first[16]).toBe("2026-07-01〜2026-07-31");
-    expect(first[17]).toBe("31/31");
-    expect(first[18]).toBe("満額");
-    expect(first[19]).toBe(15000);
-    expect(first[20]).toBe("在籍中");
+    expect(sheet.rows[3][3]).toBe("社員コード"); // フリガナのすぐ後ろ
+    expect(first[3]).toBe(""); // 社員コードが未登録なら空
+    expect(first[15]).toBe("SP-0000000225"); // 定期売上No.
+    expect(first[16]).toBe(15000); // 支援代（月額）
+    expect(first[17]).toBe("2026-07-01〜2026-07-31");
+    expect(first[18]).toBe("31/31");
+    expect(first[19]).toBe("満額");
+    expect(first[20]).toBe(15000);
+    expect(first[21]).toBe("在籍中");
 
     expect(second[1]).toBe("LONH SOULIM");
-    expect(second[18]).toBe("退職日まで日割");
-    expect(second[19]).toBe(4830);
-    expect(second[20]).toBe("退職");
-    expect(second[21]).toBe("2026-07-10");
+    expect(second[19]).toBe("退職日まで日割");
+    expect(second[20]).toBe(4830);
+    expect(second[21]).toBe("退職");
+    expect(second[22]).toBe("2026-07-10");
 
     // 末尾に合計行
-    expect(sheet.rows[sheet.rows.length - 1][19]).toBe(19830);
+    expect(sheet.rows[sheet.rows.length - 1][20]).toBe(19830);
   });
 
   it("その月に許可が下りた人は当月許可に印がつく", () => {
@@ -135,11 +137,11 @@ describe("orgBillingSheets", () => {
     );
     const [sheet] = orgBillingSheets(b.orgs[0], b);
     const row = sheet.rows[4];
-    expect(row[8]).toBe("2026-07-18"); // 雇用開始（許可日の前の列）
-    expect(row[9]).toBe("2026-07-17"); // 在留許可日
-    expect(row[10]).toBe("⭕"); // 当月許可
-    expect(row[18]).toBe("許可日から日割");
-    expect(row[19]).toBe(7245); // 1日あたり 15000÷31 = 483（切り捨て）× 15日
+    expect(row[9]).toBe("2026-07-18"); // 雇用開始（許可日の前の列）
+    expect(row[10]).toBe("2026-07-17"); // 在留許可日
+    expect(row[11]).toBe("⭕"); // 当月許可
+    expect(row[19]).toBe("許可日から日割");
+    expect(row[20]).toBe(7245); // 1日あたり 15000÷31 = 483（切り捨て）× 15日
   });
 
   it("在籍名簿は雇用開始日の古い順に並ぶ（未登録は最後）", () => {

@@ -79,21 +79,22 @@ export async function listWorkersBrief(
 export async function listWorkersForBilling(
   supabase: SupabaseClient,
 ): Promise<BillingWorker[]> {
-  const { data, error } = await supabase
-    .from("workers")
-    .select(
-      "id, name, kana, nationality, gender, birth, residence_status, residence_card_no, " +
-        "residence_permit_date, residence_expiry_date, employment_start_on, assigned_office, " +
-        "residence_note, recurring_sales_no, current_organization_id, support, status, leaving_on, " +
-        // 期限日の隣の「審査中」マーク・期限切れの注意に使う
-        "residence_renewal_status, " +
-        // 当月中の転職（前の機関の退職精算と新しい機関の日割りに分ける）の判定用と、
-        // 前の機関の行に出す過去の定期売上No.
-        "org_employment_starts, leaving_org_name, past_recurring_sales, " +
-        // 保険No.の下に出す特定技能総合保険の有効期限（期限切れはアラート）
-        "ssw_insurance_expiry_date",
-    )
-    .order("name", { ascending: true });
+  const columns =
+    "id, name, kana, nationality, gender, birth, residence_status, residence_card_no, " +
+      "residence_permit_date, residence_expiry_date, employment_start_on, assigned_office, " +
+      "residence_note, recurring_sales_no, current_organization_id, support, status, leaving_on, " +
+      // 期限日の隣の「審査中」マーク・期限切れの注意に使う
+      "residence_renewal_status, " +
+      // 当月中の転職（前の機関の退職精算と新しい機関の日割りに分ける）の判定用と、
+      // 前の機関の行に出す過去の定期売上No.
+      "org_employment_starts, leaving_org_name, past_recurring_sales, " +
+      // 保険No.の下に出す特定技能総合保険の有効期限（期限切れはアラート）
+      "ssw_insurance_expiry_date";
+  const select = (cols: string) =>
+    supabase.from("workers").select(cols).order("name", { ascending: true });
+  // 在籍名簿に出す社員コード（0240）。列が無い古いDBでも請求書作成は開けるよう、無ければ外して読み直す
+  let { data, error } = await select(`${columns}, employee_code`);
+  if (error) ({ data, error } = await select(columns));
   if (error) throw error;
   return (data as unknown as BillingWorker[]) ?? [];
 }
