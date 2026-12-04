@@ -180,6 +180,8 @@ export default async function WorkersPrintPage({
         // 個人票の備考（0211。未適用の環境では空欄）
         printNote: w.print_note ?? "",
         assignedOffice: w.assigned_office,
+        // 所属機関の社員コード（0240。未適用の環境では空欄）
+        employeeCode: w.employee_code ?? "",
         residenceNote: w.residence_note,
         messengerLink: w.messenger_link,
         orgName: orgId ? (organizations.find((o) => o.id === orgId)?.name ?? "") : "",

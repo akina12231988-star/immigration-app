@@ -16,12 +16,12 @@ export default async function RosterSyncPage() {
   const supabase = await createClient();
   const { data } = await supabase
     .from("workers")
-    .select("id, name, residence_card_no, assigned_office, residence_note")
+    .select("id, name, residence_card_no, assigned_office, residence_note, employee_code")
     .order("name");
 
   return (
     <>
-      <AppHeader title="在籍名簿から配属先・居住を反映" backHref="/workers" />
+      <AppHeader title="在籍名簿から配属先・居住・社員コードを反映" backHref="/workers" />
       <RosterSyncClient workers={(data as RosterWorker[] | null) ?? []} />
     </>
   );

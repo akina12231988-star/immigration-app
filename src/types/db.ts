@@ -524,6 +524,7 @@ export interface Worker {
   employment_start_on: string | null; // 雇用開始年月日（現在の所属機関のもの）
   org_employment_starts: WorkerOrgEmploymentStart[]; // 所属機関別の雇用開始日
   assigned_office: string; // 配属先営業所
+  employee_code?: string; // 所属機関の社員コード（0240。アプリの外国人ID worker_code とは別）
   residence_note: string; // 居住先（社宅・自分のアパート など）
   photo_path: string | null; // 顔写真（worker-files バケット）
   messenger_link: string; // Messenger グループ/個人リンク
