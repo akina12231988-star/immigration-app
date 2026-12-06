@@ -380,8 +380,10 @@ export function formatSalesYen(n: number): string {
 export const CONSUMPTION_TAX_RATE = 0.1;
 
 // 税抜金額からの消費税額（1円未満は切り捨て）
+// マイナス（値引き・返金）のときは消費税もマイナスにする（端数は0に向けて切り捨て: -1,005 → -100）
 export function taxFromExcl(amountExcl: number): number {
-  return Math.floor(Math.max(amountExcl, 0) * CONSUMPTION_TAX_RATE);
+  const tax = Math.floor(Math.abs(amountExcl) * CONSUMPTION_TAX_RATE);
+  return amountExcl < 0 ? -tax : tax;
 }
 
 // 税抜＋消費税＋非課税が税込と合っているか（合っていなければ画面で注意を出す）
