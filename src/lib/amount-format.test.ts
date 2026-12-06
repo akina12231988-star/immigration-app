@@ -61,3 +61,12 @@ describe("「,」入りで保存しても金額の読み取りは変わらない
     );
   });
 });
+
+describe("formatAmountInput（マイナス）", () => {
+  it("先頭のマイナスを残して「,」を入れる。全角のマイナスもそろえる", () => {
+    expect(formatAmountInput("-7340")).toBe("-7,340");
+    expect(formatAmountInput("－7340")).toBe("-7,340");
+    expect(formatAmountInput("-")).toBe("-");
+    expect(formatAmountInput("-1,234,567")).toBe("-1,234,567");
+  });
+});

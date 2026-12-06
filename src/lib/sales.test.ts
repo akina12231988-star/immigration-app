@@ -251,7 +251,9 @@ describe("消費税（請求・入金の記録）", () => {
     expect(taxFromExcl(50000)).toBe(5000);
     expect(taxFromExcl(81473)).toBe(8147); // 8147.3 → 切り捨て
     expect(taxFromExcl(0)).toBe(0);
-    expect(taxFromExcl(-100)).toBe(0);
+    // マイナス（値引き・返金）は消費税もマイナス。端数は0に向けて切り捨て
+    expect(taxFromExcl(-1000)).toBe(-100);
+    expect(taxFromExcl(-1005)).toBe(-100);
   });
 
   it("税抜＋消費税＋非課税が税込と合っているか判定する", () => {

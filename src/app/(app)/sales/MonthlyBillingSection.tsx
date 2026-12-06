@@ -1237,7 +1237,12 @@ export function MonthlyBillingSection({
   const [pastPaid, setPastPaid] = useState("");
   const [pastPaidOn, setPastPaidOn] = useState("");
 
-  const digits = (v: string) => v.replace(/[^0-9]/g, "");
+  // 金額欄の値を数字だけにする。先頭のマイナス（値引き・返金など）は残す（「-」だけの打ちかけも残す）
+  const digits = (v: string) => {
+    const neg = /^\s*[-－−ー‐]/.test(v);
+    const d = v.replace(/[^0-9０-９]/g, "").replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+    return neg ? `-${d}` : d;
+  };
 
   // 税込金額 = 税抜（課税対象）＋ 消費税 ＋ 非課税
   const totalOf = (excl: string, tax: string, taxFree: string) =>
