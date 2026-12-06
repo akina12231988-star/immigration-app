@@ -3743,6 +3743,12 @@ function PermitPremiumNote({ permitOn, expiryOn }: { permitOn: string | null; ex
   );
 }
 
+// 伝票番号として入っているか（「なし」「-」「—」などの書き込みは番号ではない）
+function isRealSalesNo(no: string | null | undefined): boolean {
+  const v = (no ?? "").normalize("NFKC").trim();
+  return v !== "" && !/^(なし|無し|無|-+|ー+|—+|×|❌)$/.test(v);
+}
+
 // 許可売上No.・保険No.の下の「freee売上登録」ボタン。押した日を記録し、登録済みなら日付と取消を出す
 function FreeeSalesRegButton({
   registeredOn,
@@ -3861,8 +3867,10 @@ function SalesNoCell({
   };
 
   // 番号が入っていれば、その下に「freee売上登録」ボタン（登録済みなら日付と取消）を出す
+  // 対象月に許可が下りた人（＝この月に番号を入れる人）だけに出す。前の月以前の許可の番号には出さない。
+  // 「なし」「-」のような、番号ではない書き込みにも出さない
   const regBox =
-    onToggleRegistered && entry?.freeeNo ? (
+    onToggleRegistered && active && entry && isRealSalesNo(entry.freeeNo) ? (
       <FreeeSalesRegButton
         registeredOn={entry.freeeSalesRegisteredOn ?? null}
         canEdit={canEdit}
