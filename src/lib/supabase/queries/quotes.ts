@@ -32,6 +32,8 @@ export interface QuoteInput {
   honorific: string;
   online_fee: number | null;
   attachment_ids: string[];
+  // どんなお客様か（0241）。未適用のDBでも見積書を作れるよう、書いたときだけ送る
+  customer_note?: string;
 }
 
 // 見積書の別紙（0235 の quote_attachments）

@@ -20,6 +20,7 @@ import {
   nextQuoteNumber,
   QUOTE_DEFAULT_NOTES,
   QUOTE_DEFAULT_SUBJECT,
+  QUOTE_CUSTOMER_NOTE_MIGRATION,
   QUOTE_MIGRATION,
   QUOTE_STATUSES,
   quoteMatches,
@@ -106,6 +107,8 @@ export function QuotesClient({
   const [name, setName] = useState("");
   const [person, setPerson] = useState("");
   const [honorific, setHonorific] = useState("");
+  // どんなお客様か（会社名がまだ分からないときの手がかり。見積書には印字しない）
+  const [customerNote, setCustomerNote] = useState("");
   const [copyFrom, setCopyFrom] = useState("");
   const [items, setItems] = useState<QuoteItem[]>(() => withSupportFee(defaultQuoteItems(), organizations.find((o) => o.id === initialOrgId)));
   const [busy, setBusy] = useState(false);
@@ -139,8 +142,9 @@ export function QuotesClient({
     setError(null);
     const org = selectedOrg;
     const addressee = org ? org.name : name.trim();
-    if (!addressee) {
-      setError(mode === "org" ? "所属機関を選んでください" : "会社名を入力してください");
+    // 手入力のときは、会社名がまだ分からなくても作れる（宛名は空欄で印刷される）
+    if (mode === "org" && !org) {
+      setError("所属機関を選んでください");
       return;
     }
     if (!items.some((i) => i.on)) {
@@ -165,10 +169,17 @@ export function QuotesClient({
         honorific,
         online_fee: src?.online_fee ?? latestOnlineFee(initialQuotes),
         attachment_ids: src?.attachment_ids ?? [],
+        ...(customerNote.trim() ? { customer_note: customerNote.trim() } : {}),
       });
       router.push(`/quotes/${row.id}`);
     } catch (e) {
-      setError(dbErrorMessage(e, QUOTE_MIGRATION, "見積書を作れませんでした"));
+      setError(
+        dbErrorMessage(
+          e,
+          customerNote.trim() ? QUOTE_CUSTOMER_NOTE_MIGRATION : QUOTE_MIGRATION,
+          "見積書を作れませんでした",
+        ),
+      );
       setBusy(false);
     }
   };
@@ -230,7 +241,7 @@ export function QuotesClient({
               <input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="会社名（例: 株式会社〇〇）"
+                placeholder="会社名（例: 株式会社〇〇）。まだ分からなければ空欄のままでよい"
                 aria-label="宛先の会社名"
                 className="min-h-[44px] rounded-xl border border-border bg-background px-3 text-sm"
               />
@@ -247,6 +258,19 @@ export function QuotesClient({
               </label>
               <HonorificPicker value={honorific} onChange={setHonorific} />
             </div>
+            <label className="flex flex-col gap-1 text-xs font-bold text-muted">
+              どんなお客様か（見積書には印字しません）
+              <textarea
+                value={customerNote}
+                onChange={(e) => setCustomerNote(e.target.value)}
+                rows={3}
+                placeholder="例: 熊本の農業法人。ベトナム人を3名受け入れ予定。〇〇さんの紹介。電話で問い合わせ"
+                className="rounded-xl border border-border bg-background px-3 py-2 text-sm font-normal text-foreground"
+              />
+              <span className="font-normal">
+                業種・地域・受け入れたい人数や国籍・紹介元・問い合わせのきっかけなど。会社名が分からないときの手がかりになります。
+              </span>
+            </label>
             {(preview.orgLine || preview.personLine) && (
               <p className="text-xs text-muted">
                 宛名の印字: <b className="text-foreground">{preview.orgLine}</b>
@@ -341,12 +365,15 @@ export function QuotesClient({
                   >
                     <div className="flex flex-wrap items-center gap-2">
                       <QuoteStatusBadge status={q.status} />
-                      <span className="text-sm font-bold">{q.addressee_name || "（宛先なし）"}</span>
+                      <span className="text-sm font-bold">{q.addressee_name || "（会社名未定）"}</span>
                       {!q.organization_id && <span className="text-[11px] text-muted">未登録の会社</span>}
                       <span className="ml-auto text-xs text-muted">
                         {q.issued_on ? estimateDateText(q.issued_on) : ""} {q.number}
                       </span>
                     </div>
+                    {q.customer_note && (
+                      <p className="line-clamp-2 text-xs text-foreground">お客様: {q.customer_note}</p>
+                    )}
                     <p className="text-xs text-muted">
                       {ev ? `最新のやりとり ${ev.on ? estimateDateText(ev.on) : ""}【${ev.kind}】${ev.body}` : "やりとりの記録なし"}
                     </p>

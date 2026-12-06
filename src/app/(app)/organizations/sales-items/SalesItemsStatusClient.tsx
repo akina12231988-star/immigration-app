@@ -255,7 +255,7 @@ export function SalesItemsStatusClient({ orgs: initialOrgs }: { orgs: OrgLite[] 
         </button>
         <label className="flex items-center gap-1 text-xs">
           <input type="checkbox" checked={showEnded} onChange={(e) => setShowEnded(e.target.checked)} />
-          支援委託終了の機関も出す
+          支援委託終了・見積書のみの機関も出す
         </label>
         <input
           value={q}
@@ -324,7 +324,7 @@ export function SalesItemsStatusClient({ orgs: initialOrgs }: { orgs: OrgLite[] 
                     <Link href={`/organizations/${r.orgId}`} className="font-bold text-brand underline-offset-2 hover:underline">
                       {r.orgName}
                     </Link>
-                    {r.supportEnded && <span className="ml-1 text-[10px] text-muted">支援委託終了</span>}
+                    {r.supportEnded && <span className="ml-1 text-[10px] text-muted">{r.estimateOnly ? "見積書のみ" : "支援委託終了"}</span>}
                     {r.unregisteredCount > 0 && (
                       <span className="mt-0.5 block text-[10px] font-bold text-seal">未登録 {r.unregisteredCount}件</span>
                     )}

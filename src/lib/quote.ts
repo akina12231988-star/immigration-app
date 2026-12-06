@@ -17,6 +17,8 @@ import {
 import { parseAmount } from "@/lib/organization-intake";
 
 export const QUOTE_MIGRATION = "0235_quotes.sql";
+// 「どんなお客様か」のメモの列（0241）
+export const QUOTE_CUSTOMER_NOTE_MIGRATION = "0241_quote_customer_note.sql";
 
 // 見積書の状況
 export const QUOTE_STATUSES = ["作成中", "送付済", "検討中", "受注", "見送り"] as const;
@@ -66,6 +68,7 @@ export interface QuoteRow {
   honorific: string;
   online_fee: number | null; // オンライン申請の決済手数料（印紙代の表のオンラインの金額に足す）
   attachment_ids: string[]; // 一緒に印刷する別紙
+  customer_note: string; // どんなお客様か（業種・人数・紹介元など。印字しない。0241 未適用なら ''）
   created_at: string;
   updated_at: string;
 }
@@ -152,6 +155,7 @@ export function normalizeQuoteRow(raw: Record<string, unknown>): QuoteRow {
     honorific: (QUOTE_HONORIFICS as readonly string[]).includes(str(raw.honorific)) ? str(raw.honorific) : "",
     online_fee: typeof raw.online_fee === "number" && raw.online_fee > 0 ? Math.round(raw.online_fee) : null,
     attachment_ids: Array.isArray(raw.attachment_ids) ? raw.attachment_ids.filter((x): x is string => typeof x === "string") : [],
+    customer_note: str(raw.customer_note),
     created_at: str(raw.created_at),
     updated_at: str(raw.updated_at),
   };
@@ -219,7 +223,7 @@ export function nextQuoteNumber(issuedOn: string, existing: string[]): string {
 export function quoteMatches(q: QuoteRow, query: string): boolean {
   const s = query.trim().toLowerCase();
   if (!s) return true;
-  return [q.addressee_name, q.addressee_person, q.subject, q.number, ...q.events.map((e) => e.body)]
+  return [q.addressee_name, q.addressee_person, q.subject, q.number, q.customer_note, ...q.events.map((e) => e.body)]
     .join("\n")
     .toLowerCase()
     .includes(s);

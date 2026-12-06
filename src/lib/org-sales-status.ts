@@ -5,6 +5,7 @@
 import { normalizeOrganizationIntake, parseAmount } from "@/lib/organization-intake";
 import { REFERRAL_SALES_KEY, SALES_APP_KINDS, hasCustomSalesItems, salesItemsForKind } from "@/lib/sales";
 import { isStampFeePayer, type StampFeePayer } from "@/lib/stamp-fee";
+import { SUPPORT_CONTRACT_ESTIMATE_ONLY } from "@/types/db";
 
 export const ORG_SALES_STATUS_KINDS: string[] = [...SALES_APP_KINDS, REFERRAL_SALES_KEY];
 
@@ -20,7 +21,8 @@ export interface OrgSalesKindStatus {
 export interface OrgSalesStatus {
   orgId: string;
   orgName: string;
-  supportEnded: boolean; // 支援委託終了の機関
+  supportEnded: boolean; // 支援委託終了（見積書のみで終了を含む）の機関
+  estimateOnly: boolean; // 見積書のみで終了（委託に至らず）の機関
   kinds: OrgSalesKindStatus[];
   stampFeePayer: StampFeePayer | ""; // 収入印紙代（6,000円超）の負担の既定（'' = 未設定）
   unregisteredCount: number; // 未登録（既定のまま・明細なし）の申請種別の数＋印紙代の負担が未設定なら1
@@ -38,7 +40,11 @@ export function orgSalesStatus(org: { id: string; name: string; intake: unknown 
   return {
     orgId: org.id,
     orgName: org.name,
-    supportEnded: intake.support_contract_status === "支援委託終了",
+    // 見積書だけで終わった会社も、もう売上明細を整えなくてよいので終了扱いにする
+    supportEnded:
+      intake.support_contract_status === "支援委託終了" ||
+      intake.support_contract_status === SUPPORT_CONTRACT_ESTIMATE_ONLY,
+    estimateOnly: intake.support_contract_status === SUPPORT_CONTRACT_ESTIMATE_ONLY,
     kinds,
     stampFeePayer: payer,
     unregisteredCount: kinds.filter((k) => k.state !== "custom").length + (payer ? 0 : 1),
