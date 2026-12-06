@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { ArrowDown, ArrowUp, BookmarkPlus, Copy, GripVertical, PackagePlus, Plus, Trash2, Type } from "lucide-react";
 import { parseAmount } from "@/lib/organization-intake";
 import {
@@ -13,14 +13,16 @@ import {
   productsForQuote,
   QUOTE_UNITS,
   quoteItemFromProduct,
-  quoteItemKey,
+  isRegisteredQuoteItem,
+  noteChoicesForItem,
+  quoteBaseKey,
   quoteProductLabel,
   sortQuoteProducts,
   type QuoteItem,
   type QuoteProduct,
 } from "@/lib/quote";
 import { createClient } from "@/lib/supabase/client";
-import { insertQuoteProduct } from "@/lib/supabase/queries/quotes";
+import { insertQuoteProduct, updateQuoteProduct } from "@/lib/supabase/queries/quotes";
 import { dbErrorMessage } from "@/lib/errors";
 
 const input = "min-h-[40px] rounded-lg border border-border bg-background px-2 text-sm";
@@ -49,9 +51,12 @@ export function QuoteItemsEditor({
   const [productMsg, setProductMsg] = useState<{ ok: boolean; text: string } | null>(null);
   // この見積書で使える商品項目（すべての会社向け＋この会社向け）
   const usable = products ? productsForQuote(products, customer) : null;
-  const productKeys = usable ? new Set(usable.map(quoteItemKey)) : null;
   // 商品項目に登録していない項目の行（見積書には出ない）
-  const isUnregistered = (it: QuoteItem) => !!productKeys && it.kind === "item" && !productKeys.has(quoteItemKey(it));
+  const isUnregistered = (it: QuoteItem) => !!usable && it.kind === "item" && !isRegisteredQuoteItem(it, usable);
+  // 項目名の入力で、一部の文字から商品項目を探せるようにする（候補を選ぶとその商品項目の内容が入る）
+  const listId = useId();
+  const sortedUsable = usable ? sortQuoteProducts(usable, field, customer) : [];
+  const pickByLabel = (label: string) => sortedUsable.find((p) => quoteProductLabel(p) === label);
   const unregisteredCount = items.filter((it) => it.on && isUnregistered(it)).length;
   const addProduct = (id: string) => {
     const p = usable?.find((x) => x.id === id);
@@ -64,9 +69,22 @@ export function QuoteItemsEditor({
       setProductMsg({ ok: false, text: "項目名を入れてから登録してください" });
       return;
     }
-    const same = usable?.find((p) => quoteItemKey(p) === quoteItemKey(it));
-    if (same) {
+    if (usable && isRegisteredQuoteItem(it, usable)) {
       setProductMsg({ ok: true, text: `「${it.name}」は同じ内容で登録済みです` });
+      return;
+    }
+    // 項目名・金額・単位・非課税が同じ商品項目があって備考だけ違うときは、その商品項目に備考のパターンを足す
+    const sameBase = usable?.find((p) => quoteBaseKey(p) === quoteBaseKey(it));
+    if (sameBase && it.note.trim()) {
+      const next = { ...sameBase, noteOptions: [...sameBase.noteOptions, it.note.trim()] };
+      try {
+        const { id, ...rest } = next;
+        await updateQuoteProduct(createClient(), id, rest, true);
+        onProductsChange((products ?? []).map((p) => (p.id === id ? next : p)));
+        setProductMsg({ ok: true, text: `「${it.name}」の備考のパターンに「${it.note.trim()}」を足しました` });
+      } catch (e) {
+        setProductMsg({ ok: false, text: dbErrorMessage(e, QUOTE_PRODUCT_CUSTOMER_MIGRATION, "備考のパターンを足せませんでした") });
+      }
       return;
     }
     // 同じ項目名の商品項目がもうあれば（金額などを変えた＝この会社だけの内容）、この会社向けとして登録する。
@@ -79,6 +97,7 @@ export function QuoteItemsEditor({
         unit: it.unit.trim(),
         taxFree: it.taxFree,
         note: it.note.trim(),
+        noteOptions: [],
         field,
         customer: forCustomer ? customer.trim() : "",
         sortOrder: (products?.length ?? 0) + 1,
@@ -183,9 +202,17 @@ export function QuoteItemsEditor({
             </label>
             <input
               value={it.name}
-              onChange={(e) => patchItem(i, { name: e.target.value })}
+              list={it.kind === "item" && sortedUsable.length > 0 ? listId : undefined}
+              onChange={(e) => {
+                // 候補（商品項目）を選んだら、その商品項目の内容（金額・単位・非課税・備考）を入れる
+                const p = it.kind === "item" ? pickByLabel(e.target.value) : undefined;
+                if (p) onChange(items.map((x, idx) => (idx === i ? { ...quoteItemFromProduct(p), on: x.on } : x)));
+                else patchItem(i, { name: e.target.value });
+              }}
               placeholder={
-                it.kind === "text" ? "表に入れる文字（例: ■ 特定技能への変更のとき／■ 許可後、毎月かかる費用）" : "項目"
+                it.kind === "text"
+                  ? "表に入れる文字（例: ■ 特定技能への変更のとき／■ 許可後、毎月かかる費用）"
+                  : "項目（一部の文字を入れると商品項目の候補が出ます）"
               }
               aria-label={it.kind === "text" ? `行${i + 1}の文字` : `行${i + 1}の項目名`}
               className={`${input} min-w-[200px] flex-1`}
@@ -257,6 +284,26 @@ export function QuoteItemsEditor({
                 <input type="checkbox" checked={it.taxFree} onChange={(e) => patchItem(i, { taxFree: e.target.checked })} />
                 非課税
               </label>
+              {/* 商品項目に備考のパターンがあれば、トグル（選択リスト）から選ぶ */}
+              {usable && noteChoicesForItem(it, usable).length > 0 && (
+                <select
+                  value={noteChoicesForItem(it, usable).includes(it.note.trim()) ? it.note.trim() : it.note.trim() ? "__custom" : ""}
+                  onChange={(e) => e.target.value !== "__custom" && patchItem(i, { note: e.target.value })}
+                  aria-label={`行${i + 1}の備考のパターン`}
+                  title="商品項目に登録した備考のパターンから選びます"
+                  className={`${input} max-w-[260px] border-brand/50 text-xs font-bold text-brand`}
+                >
+                  <option value="">備考なし</option>
+                  {noteChoicesForItem(it, usable).map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                  {it.note.trim() && !noteChoicesForItem(it, usable).includes(it.note.trim()) && (
+                    <option value="__custom">（下の欄に入れた備考）</option>
+                  )}
+                </select>
+              )}
               <input
                 value={it.note}
                 onChange={(e) => patchItem(i, { note: e.target.value })}
@@ -268,6 +315,11 @@ export function QuoteItemsEditor({
           )}
         </div>
       ))}
+      <datalist id={listId}>
+        {sortedUsable.map((p) => (
+          <option key={p.id} value={quoteProductLabel(p)} />
+        ))}
+      </datalist>
       <datalist id="quote-units">
         {QUOTE_UNITS.map((u) => (
           <option key={u} value={u} />
@@ -289,7 +341,7 @@ export function QuoteItemsEditor({
               className="min-h-[34px] max-w-[420px] bg-transparent pr-2 text-xs font-bold text-brand outline-none"
             >
               <option value="">商品項目から追加…</option>
-              {sortQuoteProducts(usable, field, customer).map((p) => (
+              {sortedUsable.map((p) => (
                 <option key={p.id} value={p.id}>
                   {quoteProductLabel(p)}
                 </option>

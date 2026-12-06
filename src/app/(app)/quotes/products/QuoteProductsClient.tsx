@@ -11,7 +11,7 @@ import {
   QUOTE_FIELD_MIGRATION,
   QUOTE_PRODUCT_CUSTOMER_MIGRATION,
   QUOTE_UNITS,
-  quoteItemKey,
+  isRegisteredQuoteItem,
   quoteProductLabel,
   sameQuoteCustomer,
   sortQuoteProducts,
@@ -21,7 +21,7 @@ import {
 const input = "min-h-[40px] rounded-lg border border-border bg-background px-2 text-sm";
 
 type Draft = Omit<QuoteProduct, "id">;
-const emptyDraft = (field = ""): Draft => ({ name: "", price: null, unit: "1人あたり", taxFree: false, note: "", field, customer: "", sortOrder: 0 });
+const emptyDraft = (field = ""): Draft => ({ name: "", price: null, unit: "1人あたり", taxFree: false, note: "", noteOptions: [], field, customer: "", sortOrder: 0 });
 
 // 商品項目の一覧と登録・編集。
 // 同じ項目名でも備考（いつかかるか・どのお客様向けか など）が違うものは、別の商品項目として登録する（備考のパターン）。
@@ -45,15 +45,18 @@ export function QuoteProductsClient({
   const [fieldFilter, setFieldFilter] = useState("");
   const [customerFilter, setCustomerFilter] = useState("");
   // 保存済みの会社（会社を変えたときだけ送る。0244 未適用でも、ほかの項目は保存できるように）
-  const [savedCustomer, setSavedCustomer] = useState<Record<string, string>>(() =>
-    Object.fromEntries(initial.map((r) => [r.id, r.customer])),
+  // 会社・備考のパターン（0244）は、変えたときだけ送る（0244 未適用でも、ほかの項目は保存できるように）
+  const extraOf = (r: Pick<QuoteProduct, "customer" | "noteOptions">) => JSON.stringify([r.customer, r.noteOptions]);
+  const [savedExtra, setSavedExtra] = useState<Record<string, string>>(() =>
+    Object.fromEntries(initial.map((r) => [r.id, extraOf(r)])),
   );
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   // 保存済みの見積書からの取り込み（はじめは全部選んでおく）
   const [picked, setPicked] = useState<Set<number>>(() => new Set(candidates.map((_, i) => i)));
-  const registeredKeys = useMemo(() => new Set(rows.map(quoteItemKey)), [rows]);
-  const pending = candidates.map((c, i) => ({ c, i })).filter(({ c }) => !registeredKeys.has(quoteItemKey(c)));
+  const pending = candidates
+    .map((c, i) => ({ c, i }))
+    .filter(({ c }) => !isRegisteredQuoteItem({ kind: "item", on: true, ...c }, rows));
   const importPicked = async () => {
     const list = pending.filter(({ i }) => picked.has(i));
     if (list.length === 0) return;
@@ -102,13 +105,13 @@ export function QuoteProductsClient({
     setBusy(true);
     try {
       const { id, ...rest } = r;
-      const customerChanged = (savedCustomer[id] ?? "") !== r.customer;
+      const customerChanged = (savedExtra[id] ?? extraOf({ customer: "", noteOptions: [] })) !== extraOf(r);
       try {
         await updateQuoteProduct(createClient(), id, rest, customerChanged);
       } catch (e) {
         throw customerChanged ? Object.assign(e as object, { __customer: true }) : e;
       }
-      setSavedCustomer((prev) => ({ ...prev, [id]: r.customer }));
+      setSavedExtra((prev) => ({ ...prev, [id]: extraOf(r) }));
       setDirtyIds((prev) => {
         const next = new Set(prev);
         next.delete(id);
@@ -155,13 +158,13 @@ export function QuoteProductsClient({
         sortOrder: rows.reduce((m, r) => Math.max(m, r.sortOrder), 0) + 1,
       });
       setRows((prev) => [...prev, created]);
-      setSavedCustomer((prev) => ({ ...prev, [created.id]: created.customer }));
+      setSavedExtra((prev) => ({ ...prev, [created.id]: extraOf(created) }));
       setDraft(emptyDraft(draft.field));
       setMessage({ ok: true, text: `「${created.name}」を${created.customer ? `${created.customer}向けに` : ""}登録しました` });
     } catch (e) {
       setMessage({
         ok: false,
-        text: dbErrorMessage(e, draft.customer ? QUOTE_PRODUCT_CUSTOMER_MIGRATION : QUOTE_FIELD_MIGRATION, "登録できませんでした"),
+        text: dbErrorMessage(e, draft.customer || draft.noteOptions.length > 0 ? QUOTE_PRODUCT_CUSTOMER_MIGRATION : QUOTE_FIELD_MIGRATION, "登録できませんでした"),
       });
     } finally {
       setBusy(false);
@@ -203,14 +206,6 @@ export function QuoteProductsClient({
         非課税
       </label>
       <input
-        value={v.note}
-        onChange={(e) => set({ note: e.target.value })}
-        disabled={!canEdit}
-        placeholder="備考（例: 会社負担のとき／在留期間の更新のとき）"
-        aria-label="備考"
-        className={`${input} min-w-[220px] flex-1 text-xs`}
-      />
-      <input
         value={v.customer}
         onChange={(e) => set({ customer: e.target.value })}
         disabled={!canEdit}
@@ -235,6 +230,47 @@ export function QuoteProductsClient({
           </option>
         ))}
       </select>
+      {/* 備考のパターン（見積書の行ごとにトグルで選ぶ）。1つ目がいつもの備考 */}
+      <div className="flex w-full flex-col gap-1 pl-1">
+        <span className="text-[11px] font-bold text-muted">備考のパターン（見積書で選べます。1つ目がいつもの備考）</span>
+        {[v.note, ...v.noteOptions].map((n, ni) => (
+          <div key={ni} className="flex items-center gap-1.5">
+            <span className="w-5 text-right text-[11px] text-muted">{ni + 1}</span>
+            <input
+              value={n}
+              onChange={(e) => {
+                const all = [v.note, ...v.noteOptions];
+                all[ni] = e.target.value;
+                set({ note: all[0], noteOptions: all.slice(1) });
+              }}
+              disabled={!canEdit}
+              placeholder={ni === 0 ? "備考（例: 会社負担のとき／在留期間の更新のとき）" : "別の備考のパターン"}
+              aria-label={`備考のパターン${ni + 1}`}
+              className={`${input} min-w-[220px] flex-1 text-xs`}
+            />
+            {canEdit && ni > 0 && (
+              <button
+                type="button"
+                onClick={() => set({ noteOptions: v.noteOptions.filter((_, k) => k !== ni - 1) })}
+                aria-label={`備考のパターン${ni + 1}を消す`}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-seal hover:bg-seal/10"
+              >
+                <Trash2 size={13} />
+              </button>
+            )}
+          </div>
+        ))}
+        {canEdit && (
+          <button
+            type="button"
+            onClick={() => set({ noteOptions: [...v.noteOptions, ""] })}
+            className="inline-flex items-center gap-1 self-start pl-6 text-[11px] font-bold text-brand"
+          >
+            <Plus size={12} />
+            備考のパターンを足す
+          </button>
+        )}
+      </div>
     </div>
   );
 

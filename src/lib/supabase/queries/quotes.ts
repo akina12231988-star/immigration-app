@@ -86,7 +86,7 @@ export async function listQuoteProducts(supabase: SupabaseClient): Promise<Quote
 }
 
 // 会社（customer_name。0244）は入っているときだけ送る（未適用のDBでも、すべての会社向けの商品項目は登録できるように）。
-// 書き換えのときは withCustomer で空にすることもできる
+// 備考のパターン（note_options。0244）も同じ。書き換えのときは withCustomer で空にすることもできる
 function productRow(p: Omit<QuoteProduct, "id">, withCustomer = false) {
   return {
     name: p.name,
@@ -97,6 +97,7 @@ function productRow(p: Omit<QuoteProduct, "id">, withCustomer = false) {
     field: p.field,
     sort_order: p.sortOrder,
     ...(withCustomer || p.customer ? { customer_name: p.customer } : {}),
+    ...(withCustomer || p.noteOptions.length > 0 ? { note_options: p.noteOptions } : {}),
   };
 }
 

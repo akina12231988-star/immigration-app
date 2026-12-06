@@ -21,6 +21,8 @@ import {
   productCandidatesFromQuotes,
   type QuoteItem,
   productsForQuote,
+  isRegisteredQuoteItem,
+  noteChoicesForItem,
 } from "./quote";
 
 describe("見積書（新規のお客様）", () => {
@@ -123,6 +125,7 @@ describe("商品項目（quote_products）", () => {
     note: "",
     field: "",
     customer: "",
+    noteOptions: [],
     sortOrder: 0,
     ...o,
   });
@@ -154,7 +157,7 @@ describe("商品項目（quote_products）", () => {
 
 describe("商品項目に登録した項目だけを見積書に出す", () => {
   const item = (name: string, note = ""): QuoteItem => ({ kind: "item", on: true, name, price: 1000, unit: "1人あたり", taxFree: false, note });
-  const prod = (name: string, note = ""): QuoteProduct => ({ id: name + note, name, price: 1000, unit: "1人あたり", taxFree: false, note, field: "", customer: "", sortOrder: 0 });
+  const prod = (name: string, note = ""): QuoteProduct => ({ id: name + note, name, price: 1000, unit: "1人あたり", taxFree: false, note, field: "", customer: "", noteOptions: [], sortOrder: 0 });
   it("登録していない項目の行は外し、文字の行は残す。商品項目が読めないときは外さない", () => {
     const items: QuoteItem[] = [newQuoteTextRow("見出し"), item("A"), item("B"), item("A", "別の備考")];
     expect(printedQuoteItems(items, [prod("A")]).map((i) => i.name + i.note)).toEqual(["見出し", "A"]);
@@ -182,6 +185,7 @@ describe("会社ごとの商品項目（0244）", () => {
     note: "",
     field: "",
     customer,
+    noteOptions: [],
     sortOrder: 0,
   });
   const list = [prod("all", 18000), prod("a", 15000, "株式会社Ａ"), prod("b", 12000, "株式会社B")];
@@ -196,5 +200,25 @@ describe("会社ごとの商品項目（0244）", () => {
   });
   it("その会社向けを先に並べる", () => {
     expect(sortQuoteProducts(productsForQuote(list, "株式会社A"), "", "株式会社A").map((p) => p.id)).toEqual(["a", "all"]);
+  });
+});
+
+describe("備考のパターン（0244 note_options）", () => {
+  const p: QuoteProduct = { id: "a", name: "申請取次", price: 50000, unit: "1件", taxFree: false, note: "会社負担のとき", noteOptions: ["本人負担のとき"], field: "", customer: "", sortOrder: 0 };
+  const row = (note: string): QuoteItem => ({ ...newQuoteItemRow(), name: "申請取次", price: 50000, unit: "1件", taxFree: false, note });
+  it("パターンのどれか・備考なしなら登録済み", () => {
+    expect(isRegisteredQuoteItem(row("会社負担のとき"), [p])).toBe(true);
+    expect(isRegisteredQuoteItem(row("本人負担のとき"), [p])).toBe(true);
+    expect(isRegisteredQuoteItem(row(""), [p])).toBe(true);
+    expect(isRegisteredQuoteItem(row("別の備考"), [p])).toBe(false);
+  });
+  it("トグルの選択肢を出す", () => {
+    expect(noteChoicesForItem(row(""), [p])).toEqual(["会社負担のとき", "本人負担のとき"]);
+  });
+  it("保存済み見積書の別々の備考は1つの商品項目のパターンにまとめる", () => {
+    const quotes = [{ field: "", items: [row("A")] }, { field: "", items: [row("B")] }];
+    const c = productCandidatesFromQuotes(quotes, []);
+    expect(c).toHaveLength(1);
+    expect([c[0].note, ...c[0].noteOptions]).toEqual(["A", "B"]);
   });
 });
