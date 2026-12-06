@@ -20,10 +20,12 @@ import {
   QUOTE_STATUSES,
   onlineFeeWithCharge,
   printedQuoteItems,
+  productsForQuote,
   quoteAddressee,
   quotePriceText,
   type QuoteEvent,
   type QuoteItem,
+  type QuoteProduct,
   type QuoteRow,
 } from "@/lib/quote";
 import { HonorificPicker, QuoteFieldPicker, QuoteStatusBadge } from "../QuotesClient";
@@ -47,12 +49,14 @@ export function QuoteEditor({
   copySources,
   organizations,
   attachmentLibrary,
+  initialProducts,
   custodian,
   canEdit,
   today,
 }: {
   initial: QuoteRow;
   attachmentLibrary: QuoteAttachment[];
+  initialProducts: QuoteProduct[] | null; // 商品項目（0243 未適用なら null）
   copySources: { id: string; label: string; items: QuoteItem[] }[];
   organizations: OrgOption[];
   custodian: CustodianInfo;
@@ -61,6 +65,7 @@ export function QuoteEditor({
 }) {
   const router = useRouter();
   const [q, setQ] = useState<QuoteRow>(initial);
+  const [products, setProducts] = useState<QuoteProduct[] | null>(initialProducts);
   // 保存済みの「どんなお客様か」（変えたときだけ送る。0241 未適用でもほかの項目を保存できるように）
   const [savedNote, setSavedNote] = useState(initial.customer_note);
   // 保存済みの分野（変えたときだけ送る。0243 未適用でもほかの項目を保存できるように）
@@ -222,7 +227,9 @@ export function QuoteEditor({
   };
 
   const addressee = quoteAddressee(q.addressee_name, q.addressee_person, q.honorific);
-  const printed = printedQuoteItems(q.items);
+  // 商品項目に登録していない項目の行は見積書に出さない
+  // （すべての会社向け＋この会社向けの商品項目だけを見る）
+  const printed = printedQuoteItems(q.items, products ? productsForQuote(products, q.addressee_name) : null);
   const hasStampItem = printed.some((i) => i.kind === "item" && /収入印紙/.test(i.name));
   const showStampTable = q.show_stamp_table && hasStampItem;
 
@@ -464,7 +471,15 @@ export function QuoteEditor({
             {/* 項目 */}
             <section className="rounded-2xl border border-border bg-surface p-4">
               <h2 className="mb-2 text-sm font-bold">項目（金額は税抜）</h2>
-              <QuoteItemsEditor items={q.items} onChange={(items) => patch({ items })} field={q.field} canEdit={canEdit} />
+              <QuoteItemsEditor
+                items={q.items}
+                onChange={(items) => patch({ items })}
+                products={products}
+                onProductsChange={setProducts}
+                field={q.field}
+                customer={q.addressee_name}
+                canEdit={canEdit}
+              />
               <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3">
                 <button
                   type="button"

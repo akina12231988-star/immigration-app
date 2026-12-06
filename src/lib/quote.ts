@@ -21,6 +21,8 @@ export const QUOTE_MIGRATION = "0235_quotes.sql";
 export const QUOTE_CUSTOMER_NOTE_MIGRATION = "0241_quote_customer_note.sql";
 // 見積書の分野・商品項目（0243）
 export const QUOTE_FIELD_MIGRATION = "0243_quote_field_products.sql";
+// 商品項目の会社ごとの登録（0244）
+export const QUOTE_PRODUCT_CUSTOMER_MIGRATION = "0244_quote_product_customer.sql";
 
 // 見積書の状況
 export const QUOTE_STATUSES = ["作成中", "送付済", "検討中", "受注", "見送り"] as const;
@@ -186,9 +188,80 @@ export function onlineFeeWithCharge(online: number, charge: number | null): numb
   return online + (charge && charge > 0 ? charge : 0);
 }
 
-// 見積書に印字する行（入れない行を外す）
-export function printedQuoteItems(items: QuoteItem[]): QuoteItem[] {
-  return items.filter((i) => i.on && (i.kind === "text" ? i.name.trim() !== "" : true));
+// 見積書に印字する行（入れない行を外す）。
+// products（商品項目）を渡したときは、商品項目に登録していない項目の行も外す（2026-12-06。
+// 商品項目に登録した項目だけを見積書に出す流れにするため）。null（0243 未適用・読めない）なら外さない
+export function printedQuoteItems(items: QuoteItem[], products?: QuoteProduct[] | null): QuoteItem[] {
+  return items.filter(
+    (i) => i.on && (i.kind === "text" ? i.name.trim() !== "" : !products || isRegisteredQuoteItem(i, products)),
+  );
+}
+
+// 項目の行と商品項目を見比べる鍵（項目名・金額・単位・非課税・備考がすべて同じなら同じ）
+export function quoteItemKey(i: Pick<QuoteItem, "name" | "price" | "unit" | "taxFree" | "note">): string {
+  return JSON.stringify([i.name.trim(), i.price ?? null, i.unit.trim(), !!i.taxFree, i.note.trim()]);
+}
+
+// 備考を除いた鍵（項目名・金額・単位・非課税）。備考はパターンから選ぶので別に見る
+export function quoteBaseKey(i: Pick<QuoteItem, "name" | "price" | "unit" | "taxFree">): string {
+  return JSON.stringify([i.name.trim(), i.price ?? null, i.unit.trim(), !!i.taxFree]);
+}
+
+// 商品項目の備考のパターン（いつもの備考 → ほかのパターン。空・重なりは除く）
+export function quoteProductNotes(p: Pick<QuoteProduct, "note" | "noteOptions">): string[] {
+  return [...new Set([p.note, ...(p.noteOptions ?? [])].map((n) => n.trim()).filter(Boolean))];
+}
+
+// その行に合う商品項目（項目名・金額・単位・非課税が同じもの）の備考のパターンをまとめたもの。
+// 見積書の行で、備考をトグル（選択リスト）から選ぶのに使う
+export function noteChoicesForItem(item: Pick<QuoteItem, "name" | "price" | "unit" | "taxFree">, products: QuoteProduct[]): string[] {
+  const base = quoteBaseKey(item);
+  return [...new Set(products.filter((p) => quoteBaseKey(p) === base).flatMap(quoteProductNotes))];
+}
+
+// 商品項目に登録した内容か: 項目名・金額・単位・非課税が同じ商品項目があり、
+// 備考が空か、その商品項目の備考のパターンのどれかと同じ
+export function isRegisteredQuoteItem(item: QuoteItem, products: QuoteProduct[]): boolean {
+  if (item.kind !== "item") return true;
+  const note = item.note.trim();
+  const base = quoteBaseKey(item);
+  return products.some((p) => quoteBaseKey(p) === base && (!note || quoteProductNotes(p).includes(note)));
+}
+
+// 保存済みの見積書の項目のうち、まだ商品項目に登録していないもの（同じ内容は1つにまとめる）。
+// 商品項目の画面の「保存済みの見積書から取り込む」で使う。分野はその項目が最初に出てきた見積書の分野
+export function productCandidatesFromQuotes(
+  quotes: Pick<QuoteRow, "items" | "field">[],
+  products: QuoteProduct[],
+): Omit<QuoteProduct, "id" | "sortOrder">[] {
+  // 取り込むときは「すべての会社」向け。会社ごとの金額にしたいものは、取り込んだあとに会社を入れる。
+  // 項目名・金額・単位・非課税が同じで備考だけ違うものは、1つの商品項目の備考のパターンにまとめる
+  const byBase = new Map<string, Omit<QuoteProduct, "id" | "sortOrder">>();
+  for (const q of quotes) {
+    for (const i of q.items) {
+      if (i.kind !== "item" || !i.name.trim()) continue;
+      if (isRegisteredQuoteItem(i, products)) continue;
+      const note = i.note.trim();
+      const key = quoteBaseKey(i);
+      const cur = byBase.get(key);
+      if (!cur) {
+        byBase.set(key, {
+          name: i.name.trim(),
+          price: i.price,
+          unit: i.unit.trim(),
+          taxFree: !!i.taxFree,
+          note,
+          noteOptions: [],
+          field: q.field ?? "",
+          customer: "",
+        });
+      } else if (note && !quoteProductNotes(cur).includes(note)) {
+        if (!cur.note) cur.note = note;
+        else cur.noteOptions = [...cur.noteOptions, note];
+      }
+    }
+  }
+  return [...byBase.values()];
 }
 
 // 文字だけの行を新しく作る
@@ -258,6 +331,8 @@ export interface QuoteProduct {
   taxFree: boolean;
   note: string;
   field: string; // どの分野向けか（'' = すべての分野）
+  customer: string; // どの会社向けか（所属機関名・宛先の会社名。'' = すべての会社。0244）
+  noteOptions: string[]; // note のほかに選べる備考のパターン（0244）
   sortOrder: number;
 }
 
@@ -270,27 +345,57 @@ export function normalizeQuoteProduct(raw: Record<string, unknown>): QuoteProduc
     taxFree: raw.tax_free === true,
     note: str(raw.note),
     field: str(raw.field),
+    customer: str(raw.customer_name),
+    noteOptions: Array.isArray(raw.note_options)
+      ? raw.note_options.filter((x): x is string => typeof x === "string" && x.trim() !== "").map((x) => x.trim())
+      : [],
     sortOrder: typeof raw.sort_order === "number" ? raw.sort_order : 0,
   };
 }
 
 // 商品項目を見積書の項目の行にする
 export function quoteItemFromProduct(p: QuoteProduct): QuoteItem {
-  return { kind: "item", on: true, name: p.name, price: p.price, unit: p.unit, taxFree: p.taxFree, note: p.note };
+  return { kind: "item", on: true, name: p.name, price: p.price, unit: p.unit, taxFree: p.taxFree, note: quoteProductNotes(p)[0] ?? "" };
 }
 
 // 選ぶときの見出し（項目名・金額・備考で、備考のパターンが見分けられるように）
 export function quoteProductLabel(p: QuoteProduct): string {
   const price = p.price == null ? "—" : `${p.price.toLocaleString("ja-JP")}円`;
-  return [p.name || "（項目名なし）", price, p.unit, p.taxFree ? "非課税" : "", p.note ? `備考: ${p.note}` : "", p.field ? `【${p.field}】` : ""]
+  return [
+    p.name || "（項目名なし）",
+    price,
+    p.unit,
+    p.taxFree ? "非課税" : "",
+    quoteProductNotes(p).length > 0 ? `備考: ${quoteProductNotes(p).join("／")}` : "",
+    p.field ? `【${p.field}】` : "",
+    p.customer ? `〔${p.customer}向け〕` : "",
+  ]
     .filter(Boolean)
     .join("・");
 }
 
-// 分野が合う商品項目を先に、その中は並び順・項目名の順で並べる（分野が '' のものはどの分野にも出す）
-export function sortQuoteProducts(list: QuoteProduct[], field = ""): QuoteProduct[] {
+// 並べる順: その会社向け → 分野が合うもの → 分野なし → ほかの分野。中は並び順・項目名の順
+export function sortQuoteProducts(list: QuoteProduct[], field = "", customer = ""): QuoteProduct[] {
+  const cust = (p: QuoteProduct) => (customer && p.customer && sameQuoteCustomer(p.customer, customer) ? 0 : 1);
   const rank = (p: QuoteProduct) => (field && p.field === field ? 0 : p.field ? 2 : 1);
   return [...list].sort(
-    (a, b) => rank(a) - rank(b) || a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, "ja") || a.note.localeCompare(b.note, "ja"),
+    (a, b) =>
+      cust(a) - cust(b) ||
+      rank(a) - rank(b) ||
+      a.sortOrder - b.sortOrder ||
+      a.name.localeCompare(b.name, "ja") ||
+      a.note.localeCompare(b.note, "ja"),
   );
+}
+
+// 会社名が同じか（全角半角・空白の違いは同じ扱い）
+export function sameQuoteCustomer(a: string, b: string): boolean {
+  const n = (s: string) => s.normalize("NFKC").replace(/[\s　]/g, "");
+  return !!n(a) && n(a) === n(b);
+}
+
+// その見積書（宛先の会社）で使える商品項目: すべての会社向け ＋ その会社向け。
+// ほかの会社向けの商品項目は選べず、印字もしない（会社ごとに金額を変えるため。2026-12-06）
+export function productsForQuote(products: QuoteProduct[], customer: string): QuoteProduct[] {
+  return products.filter((p) => !p.customer || sameQuoteCustomer(p.customer, customer));
 }

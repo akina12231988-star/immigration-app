@@ -3,7 +3,7 @@ import { AppHeader } from "@/components/AppHeader";
 import { createClient } from "@/lib/supabase/server";
 import { getMyProfile } from "@/lib/supabase/queries/profiles";
 import { listOrganizations } from "@/lib/supabase/queries/organizations";
-import { listQuotes } from "@/lib/supabase/queries/quotes";
+import { listQuoteProducts, listQuotes } from "@/lib/supabase/queries/quotes";
 import { normalizeOrganizationIntake } from "@/lib/organization-intake";
 import { dbErrorMessage } from "@/lib/errors";
 import { QUOTE_MIGRATION } from "@/lib/quote";
@@ -27,6 +27,8 @@ export default async function QuotesPage({ searchParams }: { searchParams: Promi
     ),
     listOrganizations(supabase).catch(() => []),
   ]);
+  // 商品項目（0243 未適用なら null）
+  const products = await listQuoteProducts(supabase).catch(() => null);
   const orgOptions: QuoteOrgOption[] = organizations.map((o) => {
     const intake = normalizeOrganizationIntake(o.intake);
     return { id: o.id, name: o.name, address: o.address ?? "", repName: intake.rep_name, supportFee: intake.support_fee };
@@ -37,6 +39,7 @@ export default async function QuotesPage({ searchParams }: { searchParams: Promi
       <AppHeader title="見積書（新規のお客様）" backHref="/" />
       <QuotesClient
         initialQuotes={loaded.rows}
+        initialProducts={products}
         loadError={loaded.error}
         organizations={orgOptions}
         initialOrgId={org && orgOptions.some((o) => o.id === org) ? org : ""}

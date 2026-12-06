@@ -18,6 +18,11 @@ import {
   quoteProductLabel,
   sortQuoteProducts,
   type QuoteProduct,
+  productCandidatesFromQuotes,
+  type QuoteItem,
+  productsForQuote,
+  isRegisteredQuoteItem,
+  noteChoicesForItem,
 } from "./quote";
 
 describe("見積書（新規のお客様）", () => {
@@ -119,6 +124,8 @@ describe("商品項目（quote_products）", () => {
     taxFree: false,
     note: "",
     field: "",
+    customer: "",
+    noteOptions: [],
     sortOrder: 0,
     ...o,
   });
@@ -145,5 +152,73 @@ describe("商品項目（quote_products）", () => {
   it("見積書の分野を読む（列が無ければ空）", () => {
     expect(normalizeQuoteRow({ id: "1", field: "農業" }).field).toBe("農業");
     expect(normalizeQuoteRow({ id: "1" }).field).toBe("");
+  });
+});
+
+describe("商品項目に登録した項目だけを見積書に出す", () => {
+  const item = (name: string, note = ""): QuoteItem => ({ kind: "item", on: true, name, price: 1000, unit: "1人あたり", taxFree: false, note });
+  const prod = (name: string, note = ""): QuoteProduct => ({ id: name + note, name, price: 1000, unit: "1人あたり", taxFree: false, note, field: "", customer: "", noteOptions: [], sortOrder: 0 });
+  it("登録していない項目の行は外し、文字の行は残す。商品項目が読めないときは外さない", () => {
+    const items: QuoteItem[] = [newQuoteTextRow("見出し"), item("A"), item("B"), item("A", "別の備考")];
+    expect(printedQuoteItems(items, [prod("A")]).map((i) => i.name + i.note)).toEqual(["見出し", "A"]);
+    expect(printedQuoteItems(items, null)).toHaveLength(4);
+  });
+  it("保存済みの見積書から、未登録の項目を重ねずに集める", () => {
+    const quotes = [
+      { items: [item("A"), item("B"), newQuoteTextRow("見出し")], field: "農業" },
+      { items: [item("B"), item("C", "更新のとき")], field: "" },
+    ];
+    expect(productCandidatesFromQuotes(quotes, [prod("A")]).map((c) => `${c.name}|${c.note}|${c.field}`)).toEqual([
+      "B||農業",
+      "C|更新のとき|",
+    ]);
+  });
+});
+
+describe("会社ごとの商品項目（0244）", () => {
+  const prod = (id: string, price: number, customer = ""): QuoteProduct => ({
+    id,
+    name: "更新の取次費",
+    price,
+    unit: "1人あたり",
+    taxFree: false,
+    note: "",
+    field: "",
+    customer,
+    noteOptions: [],
+    sortOrder: 0,
+  });
+  const list = [prod("all", 18000), prod("a", 15000, "株式会社Ａ"), prod("b", 12000, "株式会社B")];
+  it("その会社向けとすべての会社向けだけを使える（全角半角・空白の違いは同じ会社）", () => {
+    expect(productsForQuote(list, "株式会社A").map((p) => p.id)).toEqual(["all", "a"]);
+    expect(productsForQuote(list, "").map((p) => p.id)).toEqual(["all"]);
+  });
+  it("その会社向けの金額の行は、その会社の見積書でだけ印字される", () => {
+    const items: QuoteItem[] = [{ kind: "item", on: true, name: "更新の取次費", price: 15000, unit: "1人あたり", taxFree: false, note: "" }];
+    expect(printedQuoteItems(items, productsForQuote(list, "株式会社A"))).toHaveLength(1);
+    expect(printedQuoteItems(items, productsForQuote(list, "株式会社B"))).toHaveLength(0);
+  });
+  it("その会社向けを先に並べる", () => {
+    expect(sortQuoteProducts(productsForQuote(list, "株式会社A"), "", "株式会社A").map((p) => p.id)).toEqual(["a", "all"]);
+  });
+});
+
+describe("備考のパターン（0244 note_options）", () => {
+  const p: QuoteProduct = { id: "a", name: "申請取次", price: 50000, unit: "1件", taxFree: false, note: "会社負担のとき", noteOptions: ["本人負担のとき"], field: "", customer: "", sortOrder: 0 };
+  const row = (note: string): QuoteItem => ({ ...newQuoteItemRow(), name: "申請取次", price: 50000, unit: "1件", taxFree: false, note });
+  it("パターンのどれか・備考なしなら登録済み", () => {
+    expect(isRegisteredQuoteItem(row("会社負担のとき"), [p])).toBe(true);
+    expect(isRegisteredQuoteItem(row("本人負担のとき"), [p])).toBe(true);
+    expect(isRegisteredQuoteItem(row(""), [p])).toBe(true);
+    expect(isRegisteredQuoteItem(row("別の備考"), [p])).toBe(false);
+  });
+  it("トグルの選択肢を出す", () => {
+    expect(noteChoicesForItem(row(""), [p])).toEqual(["会社負担のとき", "本人負担のとき"]);
+  });
+  it("保存済み見積書の別々の備考は1つの商品項目のパターンにまとめる", () => {
+    const quotes = [{ field: "", items: [row("A")] }, { field: "", items: [row("B")] }];
+    const c = productCandidatesFromQuotes(quotes, []);
+    expect(c).toHaveLength(1);
+    expect([c[0].note, ...c[0].noteOptions]).toEqual(["A", "B"]);
   });
 });
