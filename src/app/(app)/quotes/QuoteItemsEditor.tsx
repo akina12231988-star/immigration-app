@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useId, useState } from "react";
+import { useState } from "react";
 import { ArrowDown, ArrowUp, BookmarkPlus, Copy, GripVertical, PackagePlus, Plus, Trash2, Type } from "lucide-react";
 import { parseAmount } from "@/lib/organization-intake";
 import {
@@ -15,6 +15,7 @@ import {
   quoteItemFromProduct,
   isRegisteredQuoteItem,
   noteChoicesForItem,
+  quoteProductNotes,
   quoteBaseKey,
   quoteProductLabel,
   sortQuoteProducts,
@@ -54,9 +55,21 @@ export function QuoteItemsEditor({
   // 商品項目に登録していない項目の行（見積書には出ない）
   const isUnregistered = (it: QuoteItem) => !!usable && it.kind === "item" && !isRegisteredQuoteItem(it, usable);
   // 項目名の入力で、一部の文字から商品項目を探せるようにする（候補を選ぶとその商品項目の内容が入る）
-  const listId = useId();
   const sortedUsable = usable ? sortQuoteProducts(usable, field, customer) : [];
-  const pickByLabel = (label: string) => sortedUsable.find((p) => quoteProductLabel(p) === label);
+  // 候補を出している行と、キーボードで選んでいる候補の位置
+  const [suggest, setSuggest] = useState<{ row: number; active: number } | null>(null);
+  const suggestionsFor = (q: string) => {
+    const words = q.trim().toLowerCase().split(/[\s　]+/).filter(Boolean);
+    const hits = sortedUsable.filter((p) => {
+      const hay = `${p.name} ${p.note} ${p.noteOptions.join(" ")} ${p.customer} ${p.field}`.toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
+    return hits.slice(0, 8);
+  };
+  const pickProduct = (i: number, p: QuoteProduct) => {
+    onChange(items.map((x, idx) => (idx === i ? { ...quoteItemFromProduct(p), on: x.on } : x)));
+    setSuggest(null);
+  };
   const unregisteredCount = items.filter((it) => it.on && isUnregistered(it)).length;
   const addProduct = (id: string) => {
     const p = usable?.find((x) => x.id === id);
@@ -200,23 +213,71 @@ export function QuoteItemsEditor({
               />
               {it.kind === "text" && <Type size={14} className="text-muted" aria-label="文字の行" />}
             </label>
-            <input
-              value={it.name}
-              list={it.kind === "item" && sortedUsable.length > 0 ? listId : undefined}
-              onChange={(e) => {
-                // 候補（商品項目）を選んだら、その商品項目の内容（金額・単位・非課税・備考）を入れる
-                const p = it.kind === "item" ? pickByLabel(e.target.value) : undefined;
-                if (p) onChange(items.map((x, idx) => (idx === i ? { ...quoteItemFromProduct(p), on: x.on } : x)));
-                else patchItem(i, { name: e.target.value });
-              }}
-              placeholder={
-                it.kind === "text"
-                  ? "表に入れる文字（例: ■ 特定技能への変更のとき／■ 許可後、毎月かかる費用）"
-                  : "項目（一部の文字を入れると商品項目の候補が出ます）"
-              }
-              aria-label={it.kind === "text" ? `行${i + 1}の文字` : `行${i + 1}の項目名`}
-              className={`${input} min-w-[200px] flex-1`}
-            />
+            <div className="relative min-w-[200px] flex-1">
+              <input
+                value={it.name}
+                onChange={(e) => {
+                  patchItem(i, { name: e.target.value });
+                  if (it.kind === "item") setSuggest({ row: i, active: 0 });
+                }}
+                onFocus={() => it.kind === "item" && it.name.trim() && setSuggest({ row: i, active: 0 })}
+                onBlur={() => setSuggest((s) => (s?.row === i ? null : s))}
+                onKeyDown={(e) => {
+                  if (suggest?.row !== i) return;
+                  const list = suggestionsFor(it.name);
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setSuggest({ row: i, active: Math.min(suggest.active + 1, list.length - 1) });
+                  } else if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setSuggest({ row: i, active: Math.max(suggest.active - 1, 0) });
+                  } else if (e.key === "Enter" && list[suggest.active]) {
+                    e.preventDefault();
+                    pickProduct(i, list[suggest.active]);
+                  } else if (e.key === "Escape") setSuggest(null);
+                }}
+                autoComplete="off"
+                placeholder={
+                  it.kind === "text"
+                    ? "表に入れる文字（例: ■ 特定技能への変更のとき／■ 許可後、毎月かかる費用）"
+                    : "項目（一部の文字を入れると商品項目の候補が出ます）"
+                }
+                aria-label={it.kind === "text" ? `行${i + 1}の文字` : `行${i + 1}の項目名`}
+                className={`${input} w-full`}
+              />
+              {/* 項目名の一部の文字から、商品項目の候補を出す（選ぶと金額・単位・課税・備考が入る） */}
+              {suggest?.row === i && it.kind === "item" && it.name.trim() && suggestionsFor(it.name).length > 0 && (
+                <ul
+                  role="listbox"
+                  aria-label="商品項目の候補"
+                  className="absolute left-0 right-0 top-full z-20 mt-1 max-h-72 overflow-auto rounded-xl border border-line bg-white p-1 shadow-lg"
+                >
+                  <li className="px-2 py-1 text-[10px] font-bold text-muted">商品項目の候補（選ぶと金額・単位・備考が入ります）</li>
+                  {suggestionsFor(it.name).map((p, k) => (
+                    <li
+                      key={p.id}
+                      role="option"
+                      aria-selected={suggest.active === k}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        pickProduct(i, p);
+                      }}
+                      className={`cursor-pointer rounded-lg px-2 py-1.5 text-xs ${suggest.active === k ? "bg-brand/10" : "hover:bg-surface"}`}
+                    >
+                      <div className="flex flex-wrap items-baseline gap-x-2">
+                        <span className="font-bold">{p.name}</span>
+                        <span className="tabular-nums">{p.price == null ? "—" : `${p.price.toLocaleString()}円`}</span>
+                        <span className="text-muted">{p.unit}{p.taxFree ? "・非課税" : ""}</span>
+                        {p.customer && <span className="rounded bg-amber-100 px-1 text-[10px] font-bold text-amber-800">{p.customer}向け</span>}
+                      </div>
+                      {quoteProductNotes(p).length > 0 && (
+                        <div className="mt-0.5 text-[10px] text-muted">備考: {quoteProductNotes(p).join("／")}</div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
             <button type="button" onClick={() => move(i, -1)} aria-label={`行${i + 1}を上へ`} className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface">
               <ArrowUp size={14} />
             </button>
@@ -284,25 +345,28 @@ export function QuoteItemsEditor({
                 <input type="checkbox" checked={it.taxFree} onChange={(e) => patchItem(i, { taxFree: e.target.checked })} />
                 非課税
               </label>
-              {/* 商品項目に備考のパターンがあれば、トグル（選択リスト）から選ぶ */}
+              {/* 商品項目に備考のパターンがあれば、トグルのボタンで選ぶ */}
               {usable && noteChoicesForItem(it, usable).length > 0 && (
-                <select
-                  value={noteChoicesForItem(it, usable).includes(it.note.trim()) ? it.note.trim() : it.note.trim() ? "__custom" : ""}
-                  onChange={(e) => e.target.value !== "__custom" && patchItem(i, { note: e.target.value })}
-                  aria-label={`行${i + 1}の備考のパターン`}
-                  title="商品項目に登録した備考のパターンから選びます"
-                  className={`${input} max-w-[260px] border-brand/50 text-xs font-bold text-brand`}
-                >
-                  <option value="">備考なし</option>
-                  {noteChoicesForItem(it, usable).map((n) => (
-                    <option key={n} value={n}>
-                      {n}
-                    </option>
-                  ))}
-                  {it.note.trim() && !noteChoicesForItem(it, usable).includes(it.note.trim()) && (
-                    <option value="__custom">（下の欄に入れた備考）</option>
-                  )}
-                </select>
+                <div role="radiogroup" aria-label={`行${i + 1}の備考のパターン`} className="flex w-full flex-wrap items-center gap-1">
+                  <span className="text-[11px] font-bold text-muted">備考:</span>
+                  {["", ...noteChoicesForItem(it, usable)].map((n) => {
+                    const on = it.note.trim() === n;
+                    return (
+                      <button
+                        key={n || "__none"}
+                        type="button"
+                        role="radio"
+                        aria-checked={on}
+                        onClick={() => patchItem(i, { note: n })}
+                        className={`rounded-full border px-2.5 py-1 text-[11px] font-bold ${
+                          on ? "border-brand bg-brand text-white" : "border-line bg-white text-ink hover:border-brand/60"
+                        }`}
+                      >
+                        {n || "備考なし"}
+                      </button>
+                    );
+                  })}
+                </div>
               )}
               <input
                 value={it.note}
@@ -315,11 +379,6 @@ export function QuoteItemsEditor({
           )}
         </div>
       ))}
-      <datalist id={listId}>
-        {sortedUsable.map((p) => (
-          <option key={p.id} value={quoteProductLabel(p)} />
-        ))}
-      </datalist>
       <datalist id="quote-units">
         {QUOTE_UNITS.map((u) => (
           <option key={u} value={u} />
