@@ -22,6 +22,8 @@ import {
   listMailTableOverrides,
   saveMailTableOverride,
 } from "@/lib/supabase/queries/mail-notifications";
+import { listPrepChecklistBriefs } from "@/lib/supabase/queries/application-prep";
+import { isStampFeePayer, stampFeePayerLabel, type StampFeePayer } from "@/lib/stamp-fee";
 
 // 入管メール通知を「申請1件＝1行」の表で見る（スプレッドシート「申請一覧」と同じまとめ方）。
 // 表はメールから毎回組み立てるので、新しいメールが届けば開き直す（または「最新にする」）だけで更新される。
@@ -53,6 +55,9 @@ export function MailApplicationTable({ gmailAccount, canEdit }: { gmailAccount: 
   const [loading, setLoading] = useState(false);
   const [filter, setFilter] = useState<StatusFilter>("進行中");
   const [query, setQuery] = useState("");
+  // 収入印紙代の負担（外国人ID → いちばん新しい申請準備で選んだ負担。'' = 未設定）。
+  // 申請準備の詳細で選んだものをそのまま出す。申請準備が無い人は鍵が無い（「—」）
+  const [stampPayers, setStampPayers] = useState<Record<string, StampFeePayer | "">>({});
 
   const load = async () => {
     setLoading(true);
@@ -62,6 +67,18 @@ export function MailApplicationTable({ gmailAccount, canEdit }: { gmailAccount: 
       setRows(buildMailTable(mails));
     } catch (err) {
       setError(errorMessage(err, "メールの読み込みに失敗しました"));
+    }
+    try {
+      const briefs = await listPrepChecklistBriefs(createClient());
+      const map: Record<string, StampFeePayer | ""> = {};
+      for (const [workerId, list] of Object.entries(briefs)) {
+        const v = (list[0]?.stamp_fee_payer ?? "").trim(); // 新しい順の先頭
+        map[workerId] = isStampFeePayer(v) ? v : "";
+      }
+      setStampPayers(map);
+    } catch {
+      // 読めなくても表は見られる（印紙代の欄が「—」になるだけ）
+      setStampPayers({});
     }
     try {
       const list = await listMailTableOverrides(createClient());
@@ -186,10 +203,10 @@ export function MailApplicationTable({ gmailAccount, canEdit }: { gmailAccount: 
         入管のオンライン申請メール（仮番号・受付番号・審査完了・受領方法変更）と手数料の決済メールを、申請ごとに1行にまとめています。{visible.length}件
       </p>
       <Card className="overflow-x-auto p-0">
-        <table className="w-full min-w-[1900px] border-collapse text-xs">
+        <table className="w-full min-w-[2000px] border-collapse text-xs">
           <thead className="border-b border-border bg-background">
             <tr>
-              {["申請人", "状態", "受付番号", "担当", "在留カード番号", "申請種別", "受付日", "仮番号", "審査完了日", "許可内容", "手数料", "支払期限", "入金日", "メモ", "在留期限", "受領方法", "最新メール", "更新日時"].map((h) => (
+              {["申請人", "状態", "受付番号", "担当", "在留カード番号", "申請種別", "受付日", "仮番号", "審査完了日", "許可内容", "手数料", "印紙代", "支払期限", "入金日", "メモ", "在留期限", "受領方法", "最新メール", "更新日時"].map((h) => (
                 <th key={h} className={th}>
                   {h}
                 </th>
@@ -247,6 +264,9 @@ export function MailApplicationTable({ gmailAccount, canEdit }: { gmailAccount: 
                     {r.permit}
                   </td>
                   <td className={`${td} text-right tabular-nums`}>{r.fee ? Number(r.fee).toLocaleString("ja-JP") : ""}</td>
+                  <td className={td}>
+                    <StampPayerCell workerId={r.workerId} payer={r.workerId ? stampPayers[r.workerId] : undefined} />
+                  </td>
                   <td className={`${td} tabular-nums`}>{r.payDue}</td>
                   <td className={`${td} tabular-nums`}>{r.paidDate}</td>
                   <td className={td}>
@@ -273,7 +293,7 @@ export function MailApplicationTable({ gmailAccount, canEdit }: { gmailAccount: 
             })}
             {visible.length === 0 && (
               <tr>
-                <td colSpan={18} className="px-3 py-6 text-center text-xs text-muted">
+                <td colSpan={19} className="px-3 py-6 text-center text-xs text-muted">
                   該当する申請はありません
                 </td>
               </tr>
@@ -300,5 +320,25 @@ function MemoInput({ value, disabled, onSave }: { value: string; disabled: boole
       placeholder="メモ"
       className="w-[220px] rounded-lg border border-border bg-background px-2 py-1 text-xs"
     />
+  );
+}
+
+// 収入印紙代の負担（申請準備の詳細で選んだもの）。押すと申請準備を開く
+function StampPayerCell({ workerId, payer }: { workerId: string | null; payer: StampFeePayer | "" | undefined }) {
+  if (!workerId || payer === undefined) return <span className="text-muted">—</span>;
+  const cls =
+    payer === "会社負担"
+      ? "bg-brand/10 text-brand"
+      : payer === "本人負担" || payer === "会社立替"
+        ? "bg-status-approved-bg text-status-approved-fg"
+        : "bg-seal/10 text-seal";
+  return (
+    <Link
+      href={`/workers/${workerId}/application-prep`}
+      title="申請準備を開く（収入印紙代の負担はここで選びます）"
+      className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-bold hover:underline ${cls}`}
+    >
+      {stampFeePayerLabel(payer)}
+    </Link>
   );
 }
