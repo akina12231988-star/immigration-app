@@ -338,8 +338,11 @@ export function WorkerDetail({
   // 直したことは下の案内で知らせる（黙って書き換えない）
   const [autoEnrolled, setAutoEnrolled] = useState<EnrollPatch | null>(null);
   const autoEnrollRan = useRef(false);
+  // 入管で審査中（許可前）の人と、雇用開始日がまだ先の人は在籍中にしない（2026-12-06）。
+  // 転職・新規の申請中に予定の雇用開始日を入れると、開いただけで在籍中になっていたため
+  const enrollOnOpenBlocked = inReview || (!!currentOrgStart && currentOrgStart > today);
   useEffect(() => {
-    if (!canEdit || autoEnrollRan.current) return;
+    if (!canEdit || autoEnrollRan.current || enrollOnOpenBlocked) return;
     const auto = employmentStartPatch(
       worker.status,
       worker.residence_status,
@@ -364,6 +367,7 @@ export function WorkerDetail({
     worker.employment_start_on,
     worker.current_situation,
     currentOrgStart,
+    enrollOnOpenBlocked,
     router,
   ]);
 
@@ -504,7 +508,9 @@ export function WorkerDetail({
             ? payload.employment_start_on
             : worker.employment_start_on || currentOrgStart;
         const auto =
-          "status" in payload
+          "status" in payload ||
+          inReview || // 審査中（許可前）は在籍中にしない
+          (!!nextStart && nextStart > today) // 雇用開始日がまだ先なら在籍中にしない
             ? null // 状態を手で選んで保存したときは自動では進めない
             : employmentStartPatch(
                 worker.status,

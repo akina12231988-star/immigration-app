@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { createClient } from "@/lib/supabase/client";
 import { updateWorker } from "@/lib/supabase/queries/workers";
 import { employmentStartPatch } from "@/lib/worker-support";
+import { todayStr } from "@/lib/ssw/calc";
 import { normalizeOrgEmploymentStarts } from "@/lib/org-employment";
 import { organizationSuggestions } from "@/lib/org-search";
 import type { Organization, WorkerInput, WorkerOrgEmploymentStart } from "@/types/db";
@@ -66,13 +67,17 @@ export function WorkerEmploymentStarts({
       );
       if (current) payload.employment_start_on = current.start_on;
       // 現在の所属機関の雇用開始日がそろったら、申請準備中の人は在籍中＋支援区分へ自動で進める
-      const auto = employmentStartPatch(
-        workerStatus,
-        residenceStatus,
-        !!currentOrganizationId,
-        !!current,
-        currentSituation,
-      );
+      // 雇用開始日がまだ先（予定日）のときは在籍中にしない（2026-12-06）
+      const auto =
+        current && current.start_on > todayStr()
+          ? null
+          : employmentStartPatch(
+              workerStatus,
+              residenceStatus,
+              !!currentOrganizationId,
+              !!current,
+              currentSituation,
+            );
       if (auto) {
         payload.status = auto.status;
         payload.support = auto.support;
