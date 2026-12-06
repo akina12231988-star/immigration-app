@@ -1230,10 +1230,14 @@ export function MonthlyBillingSection({
     // 判定は申請の「申請内容」を正とし、申請が見つからない人は新規側に置く
     const isRenewal = (p: { worker: BillingWorker }) =>
       (permitContents[p.worker.id] ?? "").includes("更新");
-    const pushVisaGroups = (items: { worker: BillingWorker; ssw2EndOn: string }[]) => {
+    // 在留資格の見出しは、外国人情報の在留資格から「更新」「変更」などを取ってそろえ、
+    // 更新許可の側では「更新」を付ける（外国人情報の在留資格が「特定技能1号」のままの人も
+    // 「特定技能1号更新ビザ」にまとめる。2026-12-06）
+    const pushVisaGroups = (items: { worker: BillingWorker; ssw2EndOn: string }[], renewal: boolean) => {
       const byVisa = new Map<string, { worker: BillingWorker; ssw2EndOn: string }[]>();
       for (const p of items) {
-        const visa = p.worker.residence_status || "在留資格未設定";
+        const base = visaLabelOf(p.worker.residence_status);
+        const visa = base ? `${base}${renewal ? "更新" : ""}` : "在留資格未設定";
         if (!byVisa.has(visa)) byVisa.set(visa, []);
         byVisa.get(visa)!.push(p);
       }
@@ -1254,12 +1258,12 @@ export function MonthlyBillingSection({
     const renewed = permitted.filter(isRenewal);
     if (newly.length > 0) {
       lines.push("＜許可おりた人＞");
-      pushVisaGroups(newly);
+      pushVisaGroups(newly, false);
     }
     if (renewed.length > 0) {
       if (newly.length > 0) lines.push("");
       lines.push("＜更新許可＞");
-      pushVisaGroups(renewed);
+      pushVisaGroups(renewed, true);
     }
     // 支援委託終了の記録の終了年月日がこの月の人（2号への移行の人は許可の欄に書いているので除く）
     const ended = org.rows.filter(
@@ -3282,7 +3286,13 @@ export function MonthlyBillingSection({
                               ) : null;
                             })()}
                           </td>
-                          <td className="py-1.5 pr-2 text-muted">{row.worker.residence_status}</td>
+                          {/* 今月が更新許可なのに外国人情報の在留資格に「更新」が無い人は「更新」を付けて出す */}
+                          <td className="py-1.5 pr-2 text-muted">
+                            {residenceWithRenewal(
+                              row.worker.residence_status,
+                              (permitContents[row.worker.id] ?? "").includes("更新"),
+                            )}
+                          </td>
                           {/* その機関での雇用開始日（所属機関別の記録を優先）。許可日の前に置く */}
                           <td className="py-1.5 pr-2 tabular-nums text-muted">
                             {employmentStartForOrg(row.worker, org.organizationId) || "—"}
@@ -3480,7 +3490,10 @@ export function MonthlyBillingSection({
                               row.transferredOut === true
                             }
                             assenNoneReason={assenNoneNotes[row.worker.id]}
-                            renewal={/更新$/.test((row.worker.residence_status ?? "").trim())}
+                            renewal={
+                              (permitContents[row.worker.id] ?? "").includes("更新") ||
+                              /更新$/.test((row.worker.residence_status ?? "").trim())
+                            }
                             busy={
                               referralBusyKey ===
                               referralWorkerOrgKey(row.worker.id, org.organizationId)
@@ -3798,6 +3811,14 @@ function visaLabelOf(status: string | null | undefined): string {
     .normalize("NFKC")
     .trim()
     .replace(/\s*(更新|変更|認定)(許可)?$/, "");
+}
+
+// 名簿の在留資格の表示。更新許可（申請の申請内容で判定）なのに「更新」が無ければ付ける
+function residenceWithRenewal(status: string | null | undefined, renewal: boolean): string {
+  const raw = (status ?? "").trim();
+  if (!renewal || /更新(許可)?$/.test(raw.normalize("NFKC"))) return raw;
+  const base = visaLabelOf(raw);
+  return base ? `${base}更新` : raw;
 }
 
 // 在留期間の文字（6月・1年・1年6月・3年）を月数にする。読めなければ null
