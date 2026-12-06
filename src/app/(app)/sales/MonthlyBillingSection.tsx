@@ -70,6 +70,7 @@ import {
   createSalesNoEntry,
   listWorkerSalesNos,
   setSalesEntryFreeeNo,
+  setSalesEntryFreeeSalesRegistered,
   type WorkerSalesNos,
 } from "@/lib/supabase/queries/sales";
 import {
@@ -904,6 +905,34 @@ export function MonthlyBillingSection({
     } catch (err) {
       setError(errorMessage(err, "売上No.の保存に失敗しました"));
       throw err; // セル側で「未保存」と出し、入力した番号を消さないため
+    }
+  };
+
+  // 許可売上No.・保険No.の「freee売上登録」ボタン（押した日を売上明細に記録。取消で消す）
+  const toggleEntryRegistered = async (
+    workerId: string,
+    key: "permit" | "insurance",
+    entryId: string,
+    next: boolean,
+  ) => {
+    const on = next ? today : null;
+    setError(null);
+    try {
+      await setSalesEntryFreeeSalesRegistered(createClient(), entryId, on);
+      setSalesNos2((prev) => {
+        const cur = prev[workerId];
+        if (!cur?.[key]) return prev;
+        return { ...prev, [workerId]: { ...cur, [key]: { ...cur[key], freeeSalesRegisteredOn: on } } };
+      });
+    } catch (err) {
+      setError(
+        dbErrorMessage(
+          err,
+          "0242_sales_entry_freee_sales_registered.sql",
+          errorMessage(err, "freee売上登録の記録に失敗しました"),
+        ),
+      );
+      throw err;
     }
   };
 
@@ -1948,6 +1977,10 @@ export function MonthlyBillingSection({
                               ここで入れると名簿・外国人詳細にも同じ番号が出る */}
                           <SalesNoCell
                             entry={salesNos2[row.worker.id]?.permit ?? null}
+                            monthNum={monthNum}
+                            onToggleRegistered={(entryId, next) =>
+                              toggleEntryRegistered(row.worker.id, "permit", entryId, next)
+                            }
                             canEdit={canEdit}
                             active
                             placeholder="許可売上No."
@@ -1988,6 +2021,10 @@ export function MonthlyBillingSection({
                           />
                           <SalesNoCell
                             entry={salesNos2[row.worker.id]?.insurance ?? null}
+                            monthNum={monthNum}
+                            onToggleRegistered={(entryId, next) =>
+                              toggleEntryRegistered(row.worker.id, "insurance", entryId, next)
+                            }
                             canEdit={canEdit}
                             active
                             placeholder="保険No."
@@ -3287,6 +3324,10 @@ export function MonthlyBillingSection({
                           {/* 許可売上No.・保険No.（売上明細の伝票番号をその場で直せる） */}
                           <SalesNoCell
                             entry={salesNos2[row.worker.id]?.permit ?? null}
+                            monthNum={monthNum}
+                            onToggleRegistered={(entryId, next) =>
+                              toggleEntryRegistered(row.worker.id, "permit", entryId, next)
+                            }
                             canEdit={canEdit}
                             active={permitInMonth(row.worker.residence_permit_date)}
                             placeholder="許可売上No."
@@ -3303,6 +3344,10 @@ export function MonthlyBillingSection({
                           />
                           <SalesNoCell
                             entry={salesNos2[row.worker.id]?.insurance ?? null}
+                            monthNum={monthNum}
+                            onToggleRegistered={(entryId, next) =>
+                              toggleEntryRegistered(row.worker.id, "insurance", entryId, next)
+                            }
                             canEdit={canEdit}
                             active={permitInMonth(row.worker.residence_permit_date)}
                             placeholder="保険No."
@@ -3698,6 +3743,57 @@ function PermitPremiumNote({ permitOn, expiryOn }: { permitOn: string | null; ex
   );
 }
 
+// 許可売上No.・保険No.の下の「freee売上登録」ボタン。押した日を記録し、登録済みなら日付と取消を出す
+function FreeeSalesRegButton({
+  registeredOn,
+  canEdit,
+  title,
+  onToggle,
+}: {
+  registeredOn: string | null;
+  canEdit: boolean;
+  title: string;
+  onToggle: (next: boolean) => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const run = async (next: boolean) => {
+    setBusy(true);
+    try {
+      await onToggle(next);
+    } catch {
+      // エラーは画面の上に出る
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (registeredOn) {
+    const [, m, d] = registeredOn.split("-");
+    return (
+      <span className="mt-1 flex w-fit items-center gap-1 rounded-full bg-status-approved-bg px-2 py-0.5 text-[10px] font-bold text-status-approved-fg">
+        <Check size={11} />
+        freee登録済み {Number(m)}/{Number(d)}
+        {canEdit && (
+          <button type="button" onClick={() => void run(false)} disabled={busy} className="ml-0.5 underline">
+            取消
+          </button>
+        )}
+      </span>
+    );
+  }
+  if (!canEdit) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => void run(true)}
+      disabled={busy}
+      title={title}
+      className="mt-1 block rounded-lg border border-brand px-2 py-1 text-[10px] font-bold text-brand disabled:opacity-50"
+    >
+      freee売上登録
+    </button>
+  );
+}
+
 // 許可売上No.・保険No.の1マス。売上明細の行があればその場で直せる。
 // 明細がまだ無い人（更新申請などで売上登録を通していない人）も、
 // ここに番号を入れればその時点で明細を作るので、更新でも入力できる。
@@ -3714,8 +3810,10 @@ function SalesNoCell({
   disabledTitle,
   onSave,
   footer = null,
+  monthNum,
+  onToggleRegistered,
 }: {
-  entry: { entryId: string; freeeNo: string; itemName: string } | null;
+  entry: { entryId: string; freeeNo: string; itemName: string; freeeSalesRegisteredOn?: string | null } | null;
   canEdit: boolean;
   // 対象月に許可（新規・更新・変更）が下りた人だけ入力できる。
   // それ以外の人は保存済みの番号の表示のみ（無ければ —）
@@ -3725,6 +3823,9 @@ function SalesNoCell({
   disabledTitle?: string;
   onSave: (value: string, entryId: string) => Promise<void>;
   footer?: ReactNode; // 番号の下に出す補足（保険の有効期限など）。番号が発生しない（❌）ときは出さない
+  monthNum?: number; // 何月分の請求書か（ボタンの説明に使う）
+  // 「freee売上登録」ボタン（番号が入っているときに出す）。next = true で登録、false で取消
+  onToggleRegistered?: (entryId: string, next: boolean) => Promise<void>;
 }) {
   const saved = entry?.freeeNo ?? "";
   const [value, setValue] = useState(saved);
@@ -3759,6 +3860,17 @@ function SalesNoCell({
     }
   };
 
+  // 番号が入っていれば、その下に「freee売上登録」ボタン（登録済みなら日付と取消）を出す
+  const regBox =
+    onToggleRegistered && entry?.freeeNo ? (
+      <FreeeSalesRegButton
+        registeredOn={entry.freeeSalesRegisteredOn ?? null}
+        canEdit={canEdit}
+        title={`freeeに${monthNum ? `${monthNum}月分の` : ""}${placeholder.replace(/No\.$/, "")}（${entry.freeeNo}）の売上を登録したら押して記録します`}
+        onToggle={(next) => onToggleRegistered(entry.entryId, next)}
+      />
+    ) : null;
+
   if (disabledText) {
     return (
       <td className="py-1.5 pr-2 text-muted" title={disabledTitle}>
@@ -3773,6 +3885,7 @@ function SalesNoCell({
         title="対象月に許可が下りた人だけ入力できます"
       >
         {entry?.freeeNo || "—"}
+        {regBox}
         {footer}
       </td>
     );
@@ -3780,7 +3893,8 @@ function SalesNoCell({
   if (!entry && !canEdit) {
     return (
       <td className="py-1.5 pr-2 text-muted" title="売上明細がまだありません（申請詳細の売上登録で作られます）">
-        —{footer}
+        —{regBox}
+        {footer}
       </td>
     );
   }
@@ -3788,6 +3902,7 @@ function SalesNoCell({
     return (
       <td className="py-1.5 pr-2 tabular-nums">
         {entry?.freeeNo || "—"}
+        {regBox}
         {footer}
       </td>
     );
@@ -3833,7 +3948,8 @@ function SalesNoCell({
       {!busy && !failed && dirty && (
         <span className="ml-1 text-[10px] text-muted">未確定</span>
       )}
-      {footer}
+      {regBox}
+        {footer}
     </td>
   );
 }
