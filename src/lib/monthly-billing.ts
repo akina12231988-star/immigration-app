@@ -58,6 +58,9 @@ export type BillingWorker = Pick<
 > & {
   // 所属機関の社員コード（0240。在籍名簿に出す。未適用のDBでは undefined）
   employee_code?: string;
+  // 特定技能総合保険の解約金（返戻金）と解約売上No.（0147。名簿の「保険解約No.」に出す）
+  ssw_insurance_refund_amount?: number | null;
+  ssw_insurance_refund_sales_no?: string;
   // 在留許可日が対象月より後でも、その月にはすでに同じ在留資格で在籍していたと
   // 分かっている場合に立てる印（あとから下りた更新許可から割り出す）。
   // 在留許可日は実際の値のまま表示し、請求の判定だけこの印で行う

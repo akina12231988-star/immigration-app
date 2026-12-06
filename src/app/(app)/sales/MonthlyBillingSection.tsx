@@ -3124,6 +3124,12 @@ export function MonthlyBillingSection({
                           </button>
                         </th>
                         <th className="py-1.5 pr-2 font-bold">保険No.</th>
+                        <th
+                          className="py-1.5 pr-2 font-bold"
+                          title="特定技能総合保険の解約金（返戻金）の解約売上No.。TODO ＞ 特定技能総合保険の「解約済み・返戻金」で入れます"
+                        >
+                          保険解約No.
+                        </th>
                         <th className="py-1.5 pr-2 font-bold">紹介手数料No.</th>
                         <th className="py-1.5 pr-2 text-right font-bold">支援代（月額）</th>
                         <th className="py-1.5 pr-2 font-bold">支援費算定期間</th>
@@ -3382,6 +3388,10 @@ export function MonthlyBillingSection({
                               />
                             }
                           />
+                          {/* 保険解約No.（特定技能総合保険の解約金の売上No.）。入力は特定技能総合保険の画面で行う */}
+                          <td className="py-1.5 pr-2">
+                            <InsuranceRefundNo worker={row.worker} />
+                          </td>
                           {/* 紹介手数料No.（紹介手数料台帳の行とつながっていて、入金も記録できる）。
                               手数料・あっせんの有無は「この機関の分」だけを見る */}
                           <ReferralNoCell
@@ -3481,8 +3491,8 @@ export function MonthlyBillingSection({
                         </tr>
                       ))}
                       <tr>
-                        {/* 雇用開始日の列を足したぶん、合計の位置も1つ右へ */}
-                        <td colSpan={11} className="py-1.5 pr-2 text-right font-bold">
+                        {/* 雇用開始日・保険解約No.の列を足したぶん、合計の位置も右へ */}
+                        <td colSpan={12} className="py-1.5 pr-2 text-right font-bold">
                           合計
                         </td>
                         <td className="py-1.5 pr-2 text-right font-bold tabular-nums text-brand">
@@ -3741,6 +3751,36 @@ function PermitPremiumNote({ permitOn, expiryOn }: { permitOn: string | null; ex
       {months === 12 && <span className="block font-normal text-seal">＊料金は１年以上になる</span>}
     </span>
   );
+}
+
+// 名簿の「保険解約No.」: 解約売上No.があれば番号（コピーできる）、返戻金があるのに未入力なら赤字で知らせる
+function InsuranceRefundNo({
+  worker,
+}: {
+  worker: { name: string; ssw_insurance_refund_amount?: number | null; ssw_insurance_refund_sales_no?: string };
+}) {
+  const no = (worker.ssw_insurance_refund_sales_no ?? "").trim();
+  const amount = worker.ssw_insurance_refund_amount ?? null;
+  if (no) {
+    return (
+      <span className="inline-flex items-center gap-1 text-xs tabular-nums">
+        {no}
+        <CopyButton value={no} label={`${worker.name}の保険解約No.をコピー`} size={12} />
+      </span>
+    );
+  }
+  if (amount && amount > 0) {
+    return (
+      <Link
+        href="/todos/ssw-insurance"
+        className="text-[11px] font-bold text-seal underline-offset-2 hover:underline"
+        title="返戻金はあるが、解約売上No.がまだです。特定技能総合保険の「解約済み・返戻金」で入れてください"
+      >
+        返戻金 {amount.toLocaleString("ja-JP")}円・未入力
+      </Link>
+    );
+  }
+  return <span className="text-muted">—</span>;
 }
 
 // 伝票番号として入っているか（「なし」「-」「—」などの書き込みは番号ではない）
