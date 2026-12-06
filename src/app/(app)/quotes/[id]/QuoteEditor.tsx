@@ -9,7 +9,7 @@ import { createClient } from "@/lib/supabase/client";
 import { deleteQuote, updateQuote } from "@/lib/supabase/queries/quotes";
 import { dbErrorMessage } from "@/lib/errors";
 import { parseAmount } from "@/lib/organization-intake";
-import { estimateDateText, estimateYen, STAMP_FEE_BANDS } from "@/lib/estimate";
+import { estimateDateText, estimateYen, placementLicenseLine, STAMP_FEE_BANDS } from "@/lib/estimate";
 import type { CustodianInfo } from "@/lib/custody";
 import {
   defaultQuoteItems,
@@ -470,6 +470,7 @@ export function QuoteEditor({
                 <p>TEL {custodian.tel}</p>
                 <p>登録番号 {custodian.registrationNo}</p>
                 <p>登録番号（インボイス） {custodian.invoiceRegistrationNo}</p>
+                {placementLicenseLine(custodian) && <p>{placementLicenseLine(custodian)}</p>}
               </div>
               <div className="quote-stamp shrink-0">
                 {/* 角印（帳票内のため next/image は使わない） */}

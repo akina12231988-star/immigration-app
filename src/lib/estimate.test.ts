@@ -16,6 +16,7 @@ import {
   sswInsuranceIncluded,
   usesRevisedStampFee,
   type EstimateInput,
+  placementLicenseLine,
 } from "./estimate";
 
 const base: EstimateInput = {
@@ -252,5 +253,17 @@ describe("許可のときの収入印紙代の目安", () => {
     expect(approvalStampFeeSuggestion({ content: "在留認定許可申請", method: "オンライン", receivedOn: "2026-10-05", period: null })?.amount).toBe(0);
     expect(approvalStampFeeSuggestion({ content: "在留期間の更新許可", method: "オンライン", receivedOn: "2026-09-20", period: null })?.amount).toBe(5500);
     expect(approvalStampFeeSuggestion({ content: "在留期間の更新許可", method: "オンライン", receivedOn: "2026-10-05", period: null })).toBeNull();
+  });
+});
+
+describe("placementLicenseLine（見積書の職業紹介事業の許可番号）", () => {
+  it("区分と番号から行を作る。番号が無ければ空", () => {
+    expect(placementLicenseLine({ placementLicenseNo: "43-ユ-300259", placementKind: "有料職業紹介事業者" })).toBe(
+      "有料職業紹介事業 許可番号 43-ユ-300259",
+    );
+    expect(placementLicenseLine({ placementLicenseNo: "43-ユ-300259", placementKind: "" })).toBe(
+      "有料職業紹介事業 許可番号 43-ユ-300259",
+    );
+    expect(placementLicenseLine({ placementLicenseNo: " " })).toBe("");
   });
 });

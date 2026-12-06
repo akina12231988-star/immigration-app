@@ -220,7 +220,14 @@ export interface Estimate {
   issuedOn: string; // 見積日（YYYY-MM-DD）
   number: string; // 見積書番号（TODO番号から。'' = 番号なし）
   addressee: { address: string; orgLine: string; repLine: string }; // 宛先（住所・機関名＋御中/様・代表者 様）
-  issuer: { name: string; address: string; tel: string; registrationNo: string; invoiceRegistrationNo: string };
+  issuer: {
+    name: string;
+    address: string;
+    tel: string;
+    registrationNo: string;
+    invoiceRegistrationNo: string;
+    placementLicense: string; // 職業紹介事業の許可番号の行（例: 有料職業紹介事業 許可番号 43-ユ-300259。無ければ ''）
+  };
   subject: string; // 件名
   items: EstimateItem[];
   subtotalTaxable: number; // 10%対象（税抜）
@@ -346,6 +353,7 @@ export function buildEstimate(input: EstimateInput): Estimate {
       tel: input.custodian.tel,
       registrationNo: input.custodian.registrationNo,
       invoiceRegistrationNo: input.custodian.invoiceRegistrationNo,
+      placementLicense: placementLicenseLine(input.custodian),
     },
     subject,
     items,
@@ -402,3 +410,12 @@ export function approvalStampFeeSuggestion(p: {
   return { amount: stampFeeAmount(key, method, true), label: `${method}・許可期間 ${p.period}（${key}）` };
 }
 
+
+// 見積書に書く職業紹介事業の許可番号の行（登録支援機関の情報の「許可・届出受理番号」と区分から作る）。
+// 例: 「有料職業紹介事業 許可番号 43-ユ-300259」。番号が無ければ ''
+export function placementLicenseLine(c: { placementLicenseNo?: string; placementKind?: string }): string {
+  const no = (c.placementLicenseNo ?? "").trim();
+  if (!no) return "";
+  const kind = (c.placementKind ?? "").trim().replace(/者$/, "") || "有料職業紹介事業";
+  return `${kind} 許可番号 ${no}`;
+}
