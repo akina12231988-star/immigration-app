@@ -4,6 +4,8 @@ import { effectiveResidencePeriod } from "@/lib/residence-card";
 import { listSupportEnds } from "@/lib/supabase/queries/support-end";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
+import { buildMailTable, mailFeeForWorker, type MailTableRow } from "@/lib/immigration-mail-table";
+import { listMailsForTable } from "@/lib/supabase/queries/mail-notifications";
 import {
   AlertTriangle,
   ArrowDown,
@@ -830,6 +832,22 @@ export function MonthlyBillingSection({
         : Object.fromEntries(Object.entries(permitStampApps).map(([k, v]) => [k, v.amount])),
     [permitStampApps],
   );
+  // 入管メール通知を申請ごとにまとめた表（手数料＝収入印紙代を当月許可者リストに出すため）。
+  // 読めなくても名簿は使える（手数料が出ないだけ）
+  const [mailRows, setMailRows] = useState<MailTableRow[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.resolve().then(() =>
+      listMailsForTable(createClient())
+        .then((mails) => {
+          if (!cancelled) setMailRows(buildMailTable(mails));
+        })
+        .catch(() => undefined),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   // 当月許可者リストで入れた収入印紙代を、許可の申請に保存する（申請詳細の「許可後の印紙代」と同じ欄）
   const saveStampFee = async (workerId: string, amount: number | null) => {
     const app = permitStampApps?.[workerId];
@@ -2000,6 +2018,8 @@ export function MonthlyBillingSection({
                           {/* 収入印紙代（ここで入れて保存できる）と、誰の負担か（本人負担・会社負担・会社立替） */}
                           <StampFeeCell
                             app={permitStampApps?.[row.worker.id] ?? null}
+                            workerId={row.worker.id}
+                            mailFee={mailFeeForWorker(mailRows, row.worker.id, permitStampApps?.[row.worker.id]?.appId)}
                             columnReady={permitStampApps !== null}
                             payer={permitInvoiceOf(row, org).stamp.payer}
                             billed={permitInvoiceOf(row, org).stamp.billed}
@@ -4552,6 +4572,8 @@ function PeriodPrintLinks({
 // 当月許可者リストの「収入印紙代・負担」の1マス。金額はここで入れて保存できる（申請の「許可後の印紙代」と同じ欄）
 function StampFeeCell({
   app,
+  workerId,
+  mailFee,
   columnReady,
   payer,
   billed,
@@ -4559,6 +4581,8 @@ function StampFeeCell({
   onSave,
 }: {
   app: PermitStampApp | null;
+  workerId: string;
+  mailFee: number | null; // 入管メール通知に書かれた手数料（無ければ null）
   columnReady: boolean; // 印紙代の列（0213）が読めたか
   payer: string; // 本人負担 / 会社負担 / 会社立替（未設定は ''）
   billed: boolean; // 会社への請求に入れるか
@@ -4597,10 +4621,31 @@ function StampFeeCell({
         />
         <span className="text-[11px] text-muted">円</span>
       </label>
+      {mailFee != null && (
+        <p className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-muted">
+          <Link href="/notifications" className="hover:underline" title="入管メール通知を開く">
+            入管メール: <span className="font-bold tabular-nums text-foreground">{mailFee.toLocaleString("ja-JP")}円</span>
+          </Link>
+          {canEdit && app.amount !== mailFee && (
+            <button
+              type="button"
+              onClick={() => onSave(mailFee)}
+              className="rounded border border-brand/40 px-1 font-bold text-brand hover:bg-brand/10"
+            >
+              この金額を入れる
+            </button>
+          )}
+        </p>
+      )}
       <p className="mt-0.5 flex flex-wrap items-center gap-1">
-        <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${payerClass}`}>
+        {/* 負担は申請準備の詳細で選ぶ。押すと申請準備を開く */}
+        <Link
+          href={`/workers/${workerId}/application-prep`}
+          title="申請準備を開く（収入印紙代の負担はここで選びます）"
+          className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold hover:underline ${payerClass}`}
+        >
           {payer ? stampFeePayerLabel(payer as Parameters<typeof stampFeePayerLabel>[0]) : "負担が未設定"}
-        </span>
+        </Link>
         {app.amount != null && app.amount > 0 && (
           <span className="text-[10px] text-muted">{billed ? "会社へ請求" : "請求しない"}</span>
         )}

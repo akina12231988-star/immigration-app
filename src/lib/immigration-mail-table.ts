@@ -325,3 +325,18 @@ export function displayStatus(row: Pick<MailTableRow, "autoStatus" | "statusUpda
   if (ov.updatedAt >= row.statusUpdatedAt) return ov.status;
   return statusRank(row.autoStatus) > statusRank(ov.status) ? row.autoStatus : ov.status;
 }
+
+// 入管メール（手数料の決済メール）に書かれた手数料（＝収入印紙代）を外国人ごとに引く（2026-12-06）。
+// 請求書作成の当月許可者リストで、許可の印紙代の参考に出す。
+// その許可の申請（appId）にひもづいた行を優先し、無ければ手数料のある行のうち最新のもの。無ければ null
+export function mailFeeForWorker(
+  rows: Pick<MailTableRow, "workerId" | "applicationId" | "fee" | "updatedAt">[],
+  workerId: string,
+  appId?: string | null,
+): number | null {
+  const withFee = rows.filter((r) => r.workerId === workerId && Number(r.fee) > 0);
+  if (withFee.length === 0) return null;
+  const byApp = appId ? withFee.find((r) => r.applicationId === appId) : undefined;
+  const pick = byApp ?? [...withFee].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))[0];
+  return Number(pick.fee);
+}
