@@ -131,17 +131,30 @@ export async function listPrepChecklistBriefs(
   supabase: SupabaseClient,
 ): Promise<Record<string, PrepChecklistBrief[]>> {
   const base = "worker_id, todo_no, app_content, app_type, stamp_fee_payer, updated_at, planned_app_on";
+  // 1回で読める行数には上限（1000行）があるため、ページに分けて全件読む（2026-12-06）。
+  // 上限で切れると、古い準備リストの印紙代の負担が請求書作成で「未設定」に見えていた
+  const PAGE = 1000;
+  const readAll = async (cols: string) => {
+    const rows: Partial<PrepChecklistBrief>[] = [];
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await supabase
+        .from("application_prep_checklists")
+        .select(cols)
+        .order("updated_at", { ascending: false })
+        .order("id", { ascending: true })
+        .range(from, from + PAGE - 1);
+      if (error) return { rows, error };
+      const page = (data as unknown as Partial<PrepChecklistBrief>[] | null) ?? [];
+      rows.push(...page);
+      if (page.length < PAGE) return { rows, error: null };
+    }
+  };
   // 0214（明細の登録）が未適用でも、ほかの項目は読めるようにする
-  const first = await supabase
-    .from("application_prep_checklists")
-    .select(`${base}, estimate_items`)
-    .order("updated_at", { ascending: false });
-  const { data, error } = first.error
-    ? await supabase.from("application_prep_checklists").select(base).order("updated_at", { ascending: false })
-    : first;
+  const first = await readAll(`${base}, estimate_items`);
+  const { rows: data, error } = first.error ? await readAll(base) : first;
   if (error) throw error;
   const map: Record<string, PrepChecklistBrief[]> = {};
-  for (const r of ((data as Partial<PrepChecklistBrief>[] | null) ?? [])) {
+  for (const r of data) {
     if (!r.worker_id) continue;
     (map[r.worker_id] ??= []).push({
       worker_id: r.worker_id,
