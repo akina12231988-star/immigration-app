@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowDown, ArrowUp, GripVertical, Plus, Trash2, Type } from "lucide-react";
+import { ArrowDown, ArrowUp, Copy, GripVertical, Plus, Trash2, Type } from "lucide-react";
 import { parseAmount } from "@/lib/organization-intake";
 import { moveListItem, newQuoteItemRow, newQuoteTextRow, QUOTE_UNITS, type QuoteItem } from "@/lib/quote";
 
@@ -34,7 +34,7 @@ export function QuoteItemsEditor({ items, onChange }: { items: QuoteItem[]; onCh
       <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
         <span>
           左のチェックが付いた行だけ見積書に入ります（{onCount}/{items.length}行）。金額を空欄にすると「—」と印字します（実費・ご相談など）。
-          左端の ⋮⋮ をつかんでドラッグすると、行を並べ替えられます。
+          左端の ⋮⋮ をつかんでドラッグすると、行を並べ替えられます。右の複製ボタンで、同じ行をすぐ下に入れられます。
         </span>
         <button type="button" onClick={() => onChange(items.map((i) => ({ ...i, on: true })))} className="font-bold text-brand">
           全部入れる
@@ -103,6 +103,16 @@ export function QuoteItemsEditor({ items, onChange }: { items: QuoteItem[]; onCh
             </button>
             <button type="button" onClick={() => move(i, 1)} aria-label={`行${i + 1}を下へ`} className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface">
               <ArrowDown size={14} />
+            </button>
+            {/* 複製: この行の写しをすぐ下に入れる（金額・単位・備考もそのまま） */}
+            <button
+              type="button"
+              onClick={() => onChange([...items.slice(0, i + 1), { ...it }, ...items.slice(i + 1)])}
+              aria-label={`行${i + 1}を複製`}
+              title="この行を複製（すぐ下に同じ行を入れます）"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-brand hover:bg-brand/10"
+            >
+              <Copy size={14} />
             </button>
             <button
               type="button"
