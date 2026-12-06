@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Copy, Plus, Printer, Save, Trash2 } from "lucide-react";
 import { BackButton } from "@/components/BackButton";
@@ -177,6 +177,27 @@ export function QuoteEditor({
     window.print();
   };
 
+  // 「保存」を押したら、保存して見積書の一覧へ戻る（一覧でその見積書を確かめられるように。2026-12-06）
+  const saveAndBack = async () => {
+    if (await save()) router.push("/quotes");
+  };
+
+  // 一覧の「印刷・PDF保存」から開いたとき（?print=1）は、別紙を読み込み終えたら印刷の画面を自動で出す
+  const autoPrintDone = useRef(false);
+  const sawAttachLoading = useRef(false);
+  const attachCount = q.attachment_ids.filter((id) => library.some((a) => a.id === id)).length;
+  useEffect(() => {
+    if (attachLoading) sawAttachLoading.current = true;
+    if (autoPrintDone.current) return;
+    if (new URLSearchParams(window.location.search).get("print") !== "1") return;
+    if (attachLoading || (attachCount > 0 && !sawAttachLoading.current)) return;
+    autoPrintDone.current = true;
+    // 次に開き直したときに印刷の画面が出ないよう、?print=1 を外しておく
+    window.history.replaceState(null, "", window.location.pathname);
+    const t = window.setTimeout(() => window.print(), 400); // 画像（角印・別紙）の描画を待つ
+    return () => window.clearTimeout(t);
+  }, [attachLoading, attachCount]);
+
   const selectOrg = (id: string) => {
     const o = organizations.find((x) => x.id === id);
     if (!o) {
@@ -220,7 +241,7 @@ export function QuoteEditor({
             {canEdit && (
               <button
                 type="button"
-                onClick={save}
+                onClick={() => void saveAndBack()}
                 disabled={busy || !dirty}
                 className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-brand bg-background px-5 text-sm font-bold text-brand disabled:opacity-50"
               >
@@ -510,16 +531,17 @@ export function QuoteEditor({
             <thead>
               <tr className="bg-neutral-100">
                 <th className="border border-black px-2 py-1.5 text-left font-bold">項目</th>
-                <th className="w-[28mm] border border-black px-2 py-1.5 font-bold">金額（税抜）</th>
+                <th className="w-[26mm] border border-black px-2 py-1.5 font-bold">金額（税抜）</th>
+                <th className="w-[14mm] border border-black px-1 py-1.5 font-bold">課税</th>
                 <th className="w-[22mm] border border-black px-2 py-1.5 font-bold">単位</th>
-                <th className="w-[52mm] border border-black px-2 py-1.5 font-bold">備考</th>
+                <th className="w-[44mm] border border-black px-2 py-1.5 font-bold">備考</th>
               </tr>
             </thead>
             <tbody>
               {printed.map((it, i) =>
                 it.kind === "text" ? (
                   <tr key={i}>
-                    <td colSpan={4} className="border border-black bg-neutral-50 px-2 py-1.5 font-bold">
+                    <td colSpan={5} className="border border-black bg-neutral-50 px-2 py-1.5 font-bold">
                       {it.name}
                     </td>
                   </tr>
@@ -527,9 +549,10 @@ export function QuoteEditor({
                   <tr key={i}>
                     <td className="border border-black px-2 py-1.5">
                       {it.name}
-                      {it.taxFree && <span className="ml-1 text-[9px] text-neutral-600">（非課税）</span>}
                     </td>
                     <td className="border border-black px-2 py-1.5 text-right tabular-nums">{quotePriceText(it.price)}</td>
+                    {/* 金額の横に課税・非課税を書く（2026-12-06） */}
+                    <td className="border border-black px-1 py-1.5 text-center text-[10px]">{it.taxFree ? "非課税" : "課税"}</td>
                     <td className="border border-black px-2 py-1.5 text-center">{it.unit}</td>
                     <td className="border border-black px-2 py-1.5 text-[10px]">{it.note}</td>
                   </tr>
@@ -539,6 +562,7 @@ export function QuoteEditor({
                 <tr key={`blank-${i}`}>
                   <td className="border border-black px-2 py-1.5">&nbsp;</td>
                   <td className="border border-black px-2 py-1.5" />
+                  <td className="border border-black px-1 py-1.5" />
                   <td className="border border-black px-2 py-1.5" />
                   <td className="border border-black px-2 py-1.5" />
                 </tr>
