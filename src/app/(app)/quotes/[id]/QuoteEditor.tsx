@@ -15,6 +15,7 @@ import {
   defaultQuoteItems,
   QUOTE_EVENT_KINDS,
   QUOTE_CUSTOMER_NOTE_MIGRATION,
+  QUOTE_FIELD_MIGRATION,
   QUOTE_MIGRATION,
   QUOTE_STATUSES,
   onlineFeeWithCharge,
@@ -25,7 +26,7 @@ import {
   type QuoteItem,
   type QuoteRow,
 } from "@/lib/quote";
-import { HonorificPicker, QuoteStatusBadge } from "../QuotesClient";
+import { HonorificPicker, QuoteFieldPicker, QuoteStatusBadge } from "../QuotesClient";
 import { QuoteItemsEditor } from "../QuoteItemsEditor";
 import { QuoteAttachmentsPanel, QuoteAttachmentPages } from "./QuoteAttachments";
 import type { QuoteAttachment } from "@/lib/supabase/queries/quotes";
@@ -62,6 +63,8 @@ export function QuoteEditor({
   const [q, setQ] = useState<QuoteRow>(initial);
   // 保存済みの「どんなお客様か」（変えたときだけ送る。0241 未適用でもほかの項目を保存できるように）
   const [savedNote, setSavedNote] = useState(initial.customer_note);
+  // 保存済みの分野（変えたときだけ送る。0243 未適用でもほかの項目を保存できるように）
+  const [savedField, setSavedField] = useState(initial.field);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
@@ -95,8 +98,10 @@ export function QuoteEditor({
         online_fee: q.online_fee,
         attachment_ids: q.attachment_ids,
         ...(q.customer_note !== savedNote ? { customer_note: q.customer_note } : {}),
+        ...(q.field !== savedField ? { field: q.field } : {}),
       });
       setSavedNote(q.customer_note);
+      setSavedField(q.field);
       setDirty(false);
       setMessage({ ok: true, text: "保存しました" });
       router.refresh();
@@ -106,7 +111,11 @@ export function QuoteEditor({
         ok: false,
         text: dbErrorMessage(
           e,
-          q.customer_note !== savedNote ? QUOTE_CUSTOMER_NOTE_MIGRATION : QUOTE_MIGRATION,
+          q.field !== savedField
+            ? QUOTE_FIELD_MIGRATION
+            : q.customer_note !== savedNote
+              ? QUOTE_CUSTOMER_NOTE_MIGRATION
+              : QUOTE_MIGRATION,
           "保存できませんでした",
         ),
       });
@@ -429,6 +438,7 @@ export function QuoteEditor({
               </label>
               <div className="flex flex-wrap items-end gap-3 sm:col-span-2">
                 <HonorificPicker value={q.honorific} onChange={(honorific) => patch({ honorific })} />
+                <QuoteFieldPicker value={q.field} onChange={(field) => patch({ field })} disabled={!canEdit} />
                 <p className="pb-3 text-xs text-muted">
                   宛名の印字: <b className="text-foreground">{addressee.orgLine}</b>
                   {addressee.personLine && <b className="ml-2 text-foreground">{addressee.personLine}</b>}
@@ -455,7 +465,7 @@ export function QuoteEditor({
             {/* 項目 */}
             <section className="rounded-2xl border border-border bg-surface p-4">
               <h2 className="mb-2 text-sm font-bold">項目（金額は税抜）</h2>
-              <QuoteItemsEditor items={q.items} onChange={(items) => patch({ items })} />
+              <QuoteItemsEditor items={q.items} onChange={(items) => patch({ items })} field={q.field} canEdit={canEdit} />
               <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3">
                 <button
                   type="button"

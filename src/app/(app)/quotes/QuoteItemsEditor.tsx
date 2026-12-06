@@ -1,16 +1,94 @@
 "use client";
 
-import { useState } from "react";
-import { ArrowDown, ArrowUp, Copy, GripVertical, Plus, Trash2, Type } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { ArrowDown, ArrowUp, BookmarkPlus, Copy, GripVertical, PackagePlus, Plus, Trash2, Type } from "lucide-react";
 import { parseAmount } from "@/lib/organization-intake";
-import { moveListItem, newQuoteItemRow, newQuoteTextRow, QUOTE_UNITS, type QuoteItem } from "@/lib/quote";
+import {
+  moveListItem,
+  newQuoteItemRow,
+  newQuoteTextRow,
+  QUOTE_FIELD_MIGRATION,
+  QUOTE_UNITS,
+  quoteItemFromProduct,
+  quoteProductLabel,
+  sortQuoteProducts,
+  type QuoteItem,
+  type QuoteProduct,
+} from "@/lib/quote";
+import { createClient } from "@/lib/supabase/client";
+import { insertQuoteProduct, listQuoteProducts } from "@/lib/supabase/queries/quotes";
+import { dbErrorMessage } from "@/lib/errors";
 
 const input = "min-h-[40px] rounded-lg border border-border bg-background px-2 text-sm";
 
 // 見積書の項目の編集（新しく作るときと、作ったあとの両方で使う）。
 // すべての項目を1行ずつ見せ、左のチェックで「見積書に入れる／入れない」を選ぶ。
 // 項目名・金額（税抜）・単位・補足はその場で直せる。文字だけの行（見出し・説明）も足せる
-export function QuoteItemsEditor({ items, onChange }: { items: QuoteItem[]; onChange: (items: QuoteItem[]) => void }) {
+export function QuoteItemsEditor({
+  items,
+  onChange,
+  field = "",
+  canEdit = true,
+}: {
+  items: QuoteItem[];
+  onChange: (items: QuoteItem[]) => void;
+  field?: string; // 見積書の分野（その分野の商品項目を先に出す）
+  canEdit?: boolean;
+}) {
+  // 商品項目（別画面で登録した項目）。読めないとき（0243 未適用など）は選べないだけ
+  const [products, setProducts] = useState<QuoteProduct[] | null>(null);
+  const [productMsg, setProductMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.resolve().then(() =>
+      listQuoteProducts(createClient())
+        .then((list) => {
+          if (!cancelled) setProducts(list);
+        })
+        .catch(() => {
+          if (!cancelled) setProducts(null);
+        }),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const addProduct = (id: string) => {
+    const p = products?.find((x) => x.id === id);
+    if (p) onChange([...items, quoteItemFromProduct(p)]);
+  };
+  // この行を商品項目に登録する（同じ項目名・金額・単位・非課税・備考のものがあれば登録しない）
+  const saveAsProduct = async (it: QuoteItem) => {
+    setProductMsg(null);
+    if (!it.name.trim()) {
+      setProductMsg({ ok: false, text: "項目名を入れてから登録してください" });
+      return;
+    }
+    const same = products?.find(
+      (p) => p.name === it.name.trim() && p.price === it.price && p.unit === it.unit && p.taxFree === it.taxFree && p.note === it.note,
+    );
+    if (same) {
+      setProductMsg({ ok: true, text: `「${it.name}」は同じ内容で登録済みです` });
+      return;
+    }
+    try {
+      const created = await insertQuoteProduct(createClient(), {
+        name: it.name.trim(),
+        price: it.price,
+        unit: it.unit,
+        taxFree: it.taxFree,
+        note: it.note,
+        field,
+        sortOrder: (products?.length ?? 0) + 1,
+      });
+      setProducts((prev) => [...(prev ?? []), created]);
+      setProductMsg({ ok: true, text: `「${it.name}」を商品項目に登録しました${field ? `（${field}）` : ""}` });
+    } catch (e) {
+      setProductMsg({ ok: false, text: dbErrorMessage(e, QUOTE_FIELD_MIGRATION, "商品項目に登録できませんでした") });
+    }
+  };
+
   const patchItem = (i: number, p: Partial<QuoteItem>) => onChange(items.map((it, idx) => (idx === i ? { ...it, ...p } : it)));
   const move = (i: number, d: -1 | 1) => {
     const j = i + d;
@@ -34,7 +112,7 @@ export function QuoteItemsEditor({ items, onChange }: { items: QuoteItem[]; onCh
       <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
         <span>
           左のチェックが付いた行だけ見積書に入ります（{onCount}/{items.length}行）。金額を空欄にすると「—」と印字します（実費・ご相談など）。
-          左端の ⋮⋮ をつかんでドラッグすると、行を並べ替えられます。右の複製ボタンで、同じ行をすぐ下に入れられます。
+          左端の ⋮⋮ をつかんでドラッグすると、行を並べ替えられます。右の複製ボタンで同じ行をすぐ下に、しおりのボタンでその行を商品項目に登録できます。
         </span>
         <button type="button" onClick={() => onChange(items.map((i) => ({ ...i, on: true })))} className="font-bold text-brand">
           全部入れる
@@ -104,6 +182,17 @@ export function QuoteItemsEditor({ items, onChange }: { items: QuoteItem[]; onCh
             <button type="button" onClick={() => move(i, 1)} aria-label={`行${i + 1}を下へ`} className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface">
               <ArrowDown size={14} />
             </button>
+            {it.kind === "item" && canEdit && (
+              <button
+                type="button"
+                onClick={() => void saveAsProduct(it)}
+                aria-label={`行${i + 1}を商品項目に登録`}
+                title="この行を商品項目に登録（ほかの見積書でも同じ内容で入れられます）"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-brand hover:bg-brand/10"
+              >
+                <BookmarkPlus size={14} />
+              </button>
+            )}
             {/* 複製: この行の写しをすぐ下に入れる（金額・単位・備考もそのまま） */}
             <button
               type="button"
@@ -164,7 +253,30 @@ export function QuoteItemsEditor({ items, onChange }: { items: QuoteItem[]; onCh
           <option key={u} value={u} />
         ))}
       </datalist>
-      <div className="flex flex-wrap gap-2">
+      {productMsg && (
+        <p role={productMsg.ok ? "status" : "alert"} className={`text-xs font-bold ${productMsg.ok ? "text-emerald-700" : "text-seal"}`}>
+          {productMsg.text}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {products && products.length > 0 && (
+          <label className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-brand bg-background pl-2 text-xs font-bold text-brand">
+            <PackagePlus size={14} />
+            <select
+              value=""
+              onChange={(e) => addProduct(e.target.value)}
+              aria-label="商品項目から行を追加"
+              className="min-h-[34px] max-w-[420px] bg-transparent pr-2 text-xs font-bold text-brand outline-none"
+            >
+              <option value="">商品項目から追加…</option>
+              {sortQuoteProducts(products, field).map((p) => (
+                <option key={p.id} value={p.id}>
+                  {quoteProductLabel(p)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <button
           type="button"
           onClick={() => onChange([...items, newQuoteItemRow()])}
@@ -181,6 +293,9 @@ export function QuoteItemsEditor({ items, onChange }: { items: QuoteItem[]; onCh
           <Type size={14} />
           文字の行を追加
         </button>
+        <Link href="/quotes/products" className="text-xs font-bold text-brand underline">
+          商品項目の登録・編集
+        </Link>
       </div>
     </div>
   );

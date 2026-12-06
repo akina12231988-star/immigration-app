@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { FilePlus2, Printer, Search } from "lucide-react";
+import { FilePlus2, Package, Printer, Search } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { insertQuote } from "@/lib/supabase/queries/quotes";
 import { parseAmount } from "@/lib/organization-intake";
 import { dbErrorMessage } from "@/lib/errors";
 import { estimateDateText } from "@/lib/estimate";
 import { QuoteItemsEditor } from "./QuoteItemsEditor";
+import { ONLINE_INDUSTRY_FIELDS } from "@/lib/application-copy";
 import {
   defaultQuoteItems,
   latestOnlineFee,
@@ -21,6 +22,7 @@ import {
   QUOTE_DEFAULT_NOTES,
   QUOTE_DEFAULT_SUBJECT,
   QUOTE_CUSTOMER_NOTE_MIGRATION,
+  QUOTE_FIELD_MIGRATION,
   QUOTE_MIGRATION,
   QUOTE_STATUSES,
   quoteMatches,
@@ -72,6 +74,30 @@ export function HonorificPicker({ value, onChange }: { value: string; onChange: 
   );
 }
 
+// 見積書の分野（特定技能の特定産業分野。農業・建設など）。見積書には印字しない（一覧で分野ごとに見返すため）
+export function QuoteFieldPicker({ value, onChange, disabled }: { value: string; onChange: (v: string) => void; disabled?: boolean }) {
+  const options: string[] = [...ONLINE_INDUSTRY_FIELDS];
+  if (value && !options.includes(value)) options.unshift(value);
+  return (
+    <label className="flex flex-col gap-1 text-xs font-bold text-muted">
+      分野（見積書には印字しません）
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        disabled={disabled}
+        className="min-h-[44px] rounded-xl border border-border bg-background px-3 text-sm font-normal text-foreground"
+      >
+        <option value="">未設定</option>
+        {options.map((f) => (
+          <option key={f} value={f}>
+            {f}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 export function QuoteStatusBadge({ status }: { status: string }) {
   return (
     <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold ${STATUS_STYLE[status] ?? STATUS_STYLE["作成中"]}`}>
@@ -109,6 +135,8 @@ export function QuotesClient({
   const [honorific, setHonorific] = useState("");
   // どんなお客様か（会社名がまだ分からないときの手がかり。見積書には印字しない）
   const [customerNote, setCustomerNote] = useState("");
+  const [field, setField] = useState("");
+  const [fieldFilter, setFieldFilter] = useState("");
   const [copyFrom, setCopyFrom] = useState("");
   const [items, setItems] = useState<QuoteItem[]>(() => withSupportFee(defaultQuoteItems(), organizations.find((o) => o.id === initialOrgId)));
   const [busy, setBusy] = useState(false);
@@ -118,9 +146,13 @@ export function QuotesClient({
   const shown = useMemo(
     () =>
       initialQuotes.filter(
-        (q) => (!status || q.status === status) && (!orgFilter || q.organization_id === orgFilter) && quoteMatches(q, query),
+        (q) =>
+          (!status || q.status === status) &&
+          (!orgFilter || q.organization_id === orgFilter) &&
+          (!fieldFilter || q.field === fieldFilter) &&
+          quoteMatches(q, query),
       ),
-    [initialQuotes, status, orgFilter, query],
+    [initialQuotes, status, orgFilter, fieldFilter, query],
   );
 
   const selectedOrg = mode === "org" ? organizations.find((o) => o.id === orgId) : undefined;
@@ -170,13 +202,14 @@ export function QuotesClient({
         online_fee: src?.online_fee ?? latestOnlineFee(initialQuotes),
         attachment_ids: src?.attachment_ids ?? [],
         ...(customerNote.trim() ? { customer_note: customerNote.trim() } : {}),
+        ...(field ? { field } : {}),
       });
       router.push(`/quotes/${row.id}`);
     } catch (e) {
       setError(
         dbErrorMessage(
           e,
-          customerNote.trim() ? QUOTE_CUSTOMER_NOTE_MIGRATION : QUOTE_MIGRATION,
+          field ? QUOTE_FIELD_MIGRATION : customerNote.trim() ? QUOTE_CUSTOMER_NOTE_MIGRATION : QUOTE_MIGRATION,
           "見積書を作れませんでした",
         ),
       );
@@ -257,6 +290,7 @@ export function QuotesClient({
                 />
               </label>
               <HonorificPicker value={honorific} onChange={setHonorific} />
+              <QuoteFieldPicker value={field} onChange={setField} />
             </div>
             <label className="flex flex-col gap-1 text-xs font-bold text-muted">
               どんなお客様か（見積書には印字しません）
@@ -288,12 +322,13 @@ export function QuotesClient({
                   <option value="">既定の項目</option>
                   {initialQuotes.map((q) => (
                     <option key={q.id} value={q.id}>
-                      {q.addressee_name}の見積書から複製（{q.issued_on ? estimateDateText(q.issued_on) : "日付なし"}）
+                      {q.addressee_name || "（会社名未定）"}
+                      {q.field ? `【${q.field}】` : ""}の見積書から複製（{q.issued_on ? estimateDateText(q.issued_on) : "日付なし"}）
                     </option>
                   ))}
                 </select>
               </label>
-              <QuoteItemsEditor items={items} onChange={setItems} />
+              <QuoteItemsEditor items={items} onChange={setItems} field={field} />
             </div>
             {error && (
               <p role="alert" className="text-xs font-bold text-seal">
@@ -316,16 +351,33 @@ export function QuotesClient({
       <section className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-sm font-bold">発行した見積書（{shown.length}件）</h2>
+          <Link href="/quotes/products" className="inline-flex items-center gap-1 text-xs font-bold text-brand underline">
+            <Package size={13} />
+            商品項目の登録・編集
+          </Link>
           <label className="ml-auto flex min-h-[40px] items-center gap-2 rounded-xl border border-border bg-background px-3">
             <Search size={14} className="text-muted" />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="会社名・やりとりで検索"
+              placeholder="会社名・件名・やりとりで検索"
               aria-label="見積書を検索"
               className="w-44 bg-transparent text-sm outline-none"
             />
           </label>
+          <select
+            value={fieldFilter}
+            onChange={(e) => setFieldFilter(e.target.value)}
+            aria-label="分野で絞り込む"
+            className="min-h-[40px] rounded-xl border border-border bg-background px-2 text-sm"
+          >
+            <option value="">すべての分野</option>
+            {ONLINE_INDUSTRY_FIELDS.map((f) => (
+              <option key={f} value={f}>
+                {f}
+              </option>
+            ))}
+          </select>
           <select
             value={status}
             onChange={(e) => setStatus(e.target.value)}
@@ -375,10 +427,14 @@ export function QuotesClient({
                       <QuoteStatusBadge status={q.status} />
                       <span className="text-sm font-bold">{q.addressee_name || "（会社名未定）"}</span>
                       {!q.organization_id && <span className="text-[11px] text-muted">未登録の会社</span>}
+                      {q.field && (
+                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">{q.field}</span>
+                      )}
                       <span className="ml-auto text-xs text-muted">
                         {q.issued_on ? estimateDateText(q.issued_on) : ""} {q.number}
                       </span>
                     </div>
+                    {q.subject && <p className="text-xs text-foreground">件名: {q.subject}</p>}
                     {q.customer_note && (
                       <p className="line-clamp-2 text-xs text-foreground">お客様: {q.customer_note}</p>
                     )}

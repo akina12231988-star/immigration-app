@@ -14,6 +14,10 @@ import {
   quoteAddressee,
   quoteMatches,
   quotePriceText,
+  quoteItemFromProduct,
+  quoteProductLabel,
+  sortQuoteProducts,
+  type QuoteProduct,
 } from "./quote";
 
 describe("見積書（新規のお客様）", () => {
@@ -103,5 +107,43 @@ describe("moveListItem（ドラッグで並べ替え）", () => {
     expect(moveListItem(["a", "b", "c", "d"], 3, 0)).toEqual(["d", "a", "b", "c"]);
     expect(moveListItem(["a", "b"], 1, 1)).toEqual(["a", "b"]);
     expect(moveListItem(["a", "b"], 0, 5)).toEqual(["a", "b"]);
+  });
+});
+
+describe("商品項目（quote_products）", () => {
+  const p = (o: Partial<QuoteProduct>): QuoteProduct => ({
+    id: "x",
+    name: "項目",
+    price: 1000,
+    unit: "1人あたり",
+    taxFree: false,
+    note: "",
+    field: "",
+    sortOrder: 0,
+    ...o,
+  });
+  it("見積書の項目の行にする", () => {
+    expect(quoteItemFromProduct(p({ name: "特定技能総合保険", price: 8820, unit: "1人・1年", taxFree: true, note: "会社負担のとき" }))).toEqual({
+      kind: "item",
+      on: true,
+      name: "特定技能総合保険",
+      price: 8820,
+      unit: "1人・1年",
+      taxFree: true,
+      note: "会社負担のとき",
+    });
+  });
+  it("分野が合うものを先に、分野なし、ほかの分野の順。中は並び順", () => {
+    const list = [p({ id: "a", field: "建設", sortOrder: 1 }), p({ id: "b", sortOrder: 2 }), p({ id: "c", field: "農業", sortOrder: 3 }), p({ id: "d", sortOrder: 1 })];
+    expect(sortQuoteProducts(list, "農業").map((x) => x.id)).toEqual(["c", "d", "b", "a"]);
+  });
+  it("備考のパターンが見分けられる見出し", () => {
+    expect(quoteProductLabel(p({ name: "保険", price: null, unit: "実費", taxFree: true, note: "本人負担のとき", field: "農業" }))).toBe(
+      "保険・—・実費・非課税・備考: 本人負担のとき・【農業】",
+    );
+  });
+  it("見積書の分野を読む（列が無ければ空）", () => {
+    expect(normalizeQuoteRow({ id: "1", field: "農業" }).field).toBe("農業");
+    expect(normalizeQuoteRow({ id: "1" }).field).toBe("");
   });
 });

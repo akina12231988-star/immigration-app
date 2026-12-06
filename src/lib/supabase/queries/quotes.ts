@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { normalizeQuoteRow, type QuoteEvent, type QuoteItem, type QuoteRow } from "@/lib/quote";
+import { normalizeQuoteProduct, normalizeQuoteRow, type QuoteEvent, type QuoteItem, type QuoteProduct, type QuoteRow } from "@/lib/quote";
 
 // 見積書（0235_quotes.sql）
 
@@ -34,6 +34,8 @@ export interface QuoteInput {
   attachment_ids: string[];
   // どんなお客様か（0241）。未適用のDBでも見積書を作れるよう、書いたときだけ送る
   customer_note?: string;
+  // 分野（0243）。未適用のDBでも見積書を作れるよう、選んだときだけ送る
+  field?: string;
 }
 
 // 見積書の別紙（0235 の quote_attachments）
@@ -69,5 +71,44 @@ export async function updateQuote(
 
 export async function deleteQuote(supabase: SupabaseClient, id: string): Promise<void> {
   const { error } = await supabase.from("quotes").delete().eq("id", id);
+  if (error) throw error;
+}
+
+// ---- 商品項目（0243 の quote_products）----
+export async function listQuoteProducts(supabase: SupabaseClient): Promise<QuoteProduct[]> {
+  const { data, error } = await supabase
+    .from("quote_products")
+    .select("*")
+    .order("sort_order", { ascending: true })
+    .order("name", { ascending: true });
+  if (error) throw error;
+  return ((data as Record<string, unknown>[] | null) ?? []).map(normalizeQuoteProduct);
+}
+
+function productRow(p: Omit<QuoteProduct, "id">) {
+  return {
+    name: p.name,
+    price: p.price,
+    unit: p.unit,
+    tax_free: p.taxFree,
+    note: p.note,
+    field: p.field,
+    sort_order: p.sortOrder,
+  };
+}
+
+export async function insertQuoteProduct(supabase: SupabaseClient, p: Omit<QuoteProduct, "id">): Promise<QuoteProduct> {
+  const { data, error } = await supabase.from("quote_products").insert(productRow(p)).select("*").single();
+  if (error) throw error;
+  return normalizeQuoteProduct(data as Record<string, unknown>);
+}
+
+export async function updateQuoteProduct(supabase: SupabaseClient, id: string, p: Omit<QuoteProduct, "id">): Promise<void> {
+  const { error } = await supabase.from("quote_products").update(productRow(p)).eq("id", id);
+  if (error) throw error;
+}
+
+export async function deleteQuoteProduct(supabase: SupabaseClient, id: string): Promise<void> {
+  const { error } = await supabase.from("quote_products").delete().eq("id", id);
   if (error) throw error;
 }

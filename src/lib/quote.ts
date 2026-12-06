@@ -19,6 +19,8 @@ import { parseAmount } from "@/lib/organization-intake";
 export const QUOTE_MIGRATION = "0235_quotes.sql";
 // 「どんなお客様か」のメモの列（0241）
 export const QUOTE_CUSTOMER_NOTE_MIGRATION = "0241_quote_customer_note.sql";
+// 見積書の分野・商品項目（0243）
+export const QUOTE_FIELD_MIGRATION = "0243_quote_field_products.sql";
 
 // 見積書の状況
 export const QUOTE_STATUSES = ["作成中", "送付済", "検討中", "受注", "見送り"] as const;
@@ -69,6 +71,7 @@ export interface QuoteRow {
   online_fee: number | null; // オンライン申請の決済手数料（印紙代の表のオンラインの金額に足す）
   attachment_ids: string[]; // 一緒に印刷する別紙
   customer_note: string; // どんなお客様か（業種・人数・紹介元など。印字しない。0241 未適用なら ''）
+  field: string; // 分野（農業・建設など。印字しない。0243 未適用なら ''）
   created_at: string;
   updated_at: string;
 }
@@ -156,6 +159,7 @@ export function normalizeQuoteRow(raw: Record<string, unknown>): QuoteRow {
     online_fee: typeof raw.online_fee === "number" && raw.online_fee > 0 ? Math.round(raw.online_fee) : null,
     attachment_ids: Array.isArray(raw.attachment_ids) ? raw.attachment_ids.filter((x): x is string => typeof x === "string") : [],
     customer_note: str(raw.customer_note),
+    field: str(raw.field),
     created_at: str(raw.created_at),
     updated_at: str(raw.updated_at),
   };
@@ -223,7 +227,7 @@ export function nextQuoteNumber(issuedOn: string, existing: string[]): string {
 export function quoteMatches(q: QuoteRow, query: string): boolean {
   const s = query.trim().toLowerCase();
   if (!s) return true;
-  return [q.addressee_name, q.addressee_person, q.subject, q.number, q.customer_note, ...q.events.map((e) => e.body)]
+  return [q.addressee_name, q.addressee_person, q.subject, q.number, q.customer_note, q.field, ...q.events.map((e) => e.body)]
     .join("\n")
     .toLowerCase()
     .includes(s);
@@ -241,4 +245,52 @@ export function moveListItem<T>(list: readonly T[], from: number, to: number): T
   const [moved] = next.splice(from, 1);
   next.splice(to, 0, moved);
   return next;
+}
+
+// ---- 商品項目（0243 の quote_products）----
+// 見積書の項目を登録しておき、どの見積書にも同じ内容（金額・単位・非課税・備考）で入れられるようにする。
+// 同じ項目名でも備考が違うもの（備考のパターン）は別の商品項目として登録する
+export interface QuoteProduct {
+  id: string;
+  name: string;
+  price: number | null;
+  unit: string;
+  taxFree: boolean;
+  note: string;
+  field: string; // どの分野向けか（'' = すべての分野）
+  sortOrder: number;
+}
+
+export function normalizeQuoteProduct(raw: Record<string, unknown>): QuoteProduct {
+  return {
+    id: str(raw.id),
+    name: str(raw.name),
+    price: typeof raw.price === "number" ? raw.price : null,
+    unit: str(raw.unit),
+    taxFree: raw.tax_free === true,
+    note: str(raw.note),
+    field: str(raw.field),
+    sortOrder: typeof raw.sort_order === "number" ? raw.sort_order : 0,
+  };
+}
+
+// 商品項目を見積書の項目の行にする
+export function quoteItemFromProduct(p: QuoteProduct): QuoteItem {
+  return { kind: "item", on: true, name: p.name, price: p.price, unit: p.unit, taxFree: p.taxFree, note: p.note };
+}
+
+// 選ぶときの見出し（項目名・金額・備考で、備考のパターンが見分けられるように）
+export function quoteProductLabel(p: QuoteProduct): string {
+  const price = p.price == null ? "—" : `${p.price.toLocaleString("ja-JP")}円`;
+  return [p.name || "（項目名なし）", price, p.unit, p.taxFree ? "非課税" : "", p.note ? `備考: ${p.note}` : "", p.field ? `【${p.field}】` : ""]
+    .filter(Boolean)
+    .join("・");
+}
+
+// 分野が合う商品項目を先に、その中は並び順・項目名の順で並べる（分野が '' のものはどの分野にも出す）
+export function sortQuoteProducts(list: QuoteProduct[], field = ""): QuoteProduct[] {
+  const rank = (p: QuoteProduct) => (field && p.field === field ? 0 : p.field ? 2 : 1);
+  return [...list].sort(
+    (a, b) => rank(a) - rank(b) || a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, "ja") || a.note.localeCompare(b.note, "ja"),
+  );
 }
