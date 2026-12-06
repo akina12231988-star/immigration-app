@@ -176,12 +176,15 @@ export interface OrgSalesItem {
 export type OrgSalesItems = Record<string, OrgSalesItem[]>;
 
 // 支援委託の状況。「支援委託中」と「特定技能1号の許可後に支援委託開始」は、
-// 委託を受けている特定技能所属機関としてカウントする（支援責任者の必要人数に影響する）
+// 委託を受けている特定技能所属機関としてカウントする（支援責任者の必要人数に影響する）。
+// 「見積書のみで終了」は見積書を出しただけで委託に至らなかった会社（記録として残す。委託には数えない）
+export const SUPPORT_CONTRACT_ESTIMATE_ONLY = "見積書のみで終了（委託に至らず）";
 export const SUPPORT_CONTRACT_STATUSES = [
   "支援委託前",
   "特定技能1号の許可後に支援委託開始",
   "支援委託中",
   "支援委託終了",
+  SUPPORT_CONTRACT_ESTIMATE_ONLY,
 ] as const;
 export type SupportContractStatus = (typeof SUPPORT_CONTRACT_STATUSES)[number];
 

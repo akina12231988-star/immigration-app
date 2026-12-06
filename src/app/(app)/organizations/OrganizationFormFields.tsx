@@ -787,7 +787,7 @@ export function OrganizationFormBody({
           value={intake.support_contract_status}
           onChange={(v) => setIntake({ support_contract_status: v })}
           options={[...SUPPORT_CONTRACT_STATUSES]}
-          hint="「支援委託中」「特定技能1号の許可後に支援委託開始」を選ぶと、委託を受けている機関として数えます（支援責任者1人当たり10機関未満）。所属機関の一覧からも切り替えられます。"
+          hint="「支援委託中」「特定技能1号の許可後に支援委託開始」を選ぶと、委託を受けている機関として数えます（支援責任者1人当たり10機関未満）。見積書を出しただけで委託に至らなかった会社は「見積書のみで終了（委託に至らず）」にしてください（委託の数には入りません）。所属機関の一覧からも切り替えられます。"
           locked={locks.intake("support_contract_status")}
         />
         <p className="text-xs leading-relaxed text-muted">
