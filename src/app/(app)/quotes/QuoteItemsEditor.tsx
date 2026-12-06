@@ -1,8 +1,9 @@
 "use client";
 
-import { ArrowDown, ArrowUp, Plus, Trash2, Type } from "lucide-react";
+import { useState } from "react";
+import { ArrowDown, ArrowUp, GripVertical, Plus, Trash2, Type } from "lucide-react";
 import { parseAmount } from "@/lib/organization-intake";
-import { newQuoteItemRow, newQuoteTextRow, QUOTE_UNITS, type QuoteItem } from "@/lib/quote";
+import { moveListItem, newQuoteItemRow, newQuoteTextRow, QUOTE_UNITS, type QuoteItem } from "@/lib/quote";
 
 const input = "min-h-[40px] rounded-lg border border-border bg-background px-2 text-sm";
 
@@ -19,12 +20,21 @@ export function QuoteItemsEditor({ items, onChange }: { items: QuoteItem[]; onCh
     onChange(next);
   };
   const onCount = items.filter((i) => i.on).length;
+  // ドラッグで並べ替える（左の ⋮⋮ をつかんで、置きたい行の上で離す）。
+  // 入力欄の文字を選べるよう、行全体ではなく つまみだけをドラッグできるようにする
+  const [dragFrom, setDragFrom] = useState<number | null>(null);
+  const [dragOver, setDragOver] = useState<number | null>(null);
+  const endDrag = () => {
+    setDragFrom(null);
+    setDragOver(null);
+  };
 
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
         <span>
           左のチェックが付いた行だけ見積書に入ります（{onCount}/{items.length}行）。金額を空欄にすると「—」と印字します（実費・ご相談など）。
+          左端の ⋮⋮ をつかんでドラッグすると、行を並べ替えられます。
         </span>
         <button type="button" onClick={() => onChange(items.map((i) => ({ ...i, on: true })))} className="font-bold text-brand">
           全部入れる
@@ -36,9 +46,39 @@ export function QuoteItemsEditor({ items, onChange }: { items: QuoteItem[]; onCh
       {items.map((it, i) => (
         <div
           key={i}
-          className={`flex flex-col gap-1.5 rounded-xl border p-2 ${it.on ? "border-brand/40 bg-background" : "border-border bg-surface opacity-60"}`}
+          onDragOver={(e) => {
+            if (dragFrom === null) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "move";
+            if (dragOver !== i) setDragOver(i);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            if (dragFrom !== null && dragFrom !== i) onChange(moveListItem(items, dragFrom, i));
+            endDrag();
+          }}
+          className={`flex flex-col gap-1.5 rounded-xl border p-2 ${it.on ? "border-brand/40 bg-background" : "border-border bg-surface opacity-60"} ${
+            dragFrom === i ? "opacity-40" : ""
+          } ${dragOver === i && dragFrom !== null && dragFrom !== i ? (dragFrom < i ? "border-b-4 border-b-brand" : "border-t-4 border-t-brand") : ""}`}
         >
           <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              draggable
+              onDragStart={(e) => {
+                setDragFrom(i);
+                e.dataTransfer.effectAllowed = "move";
+                e.dataTransfer.setData("text/plain", String(i));
+                // つまみではなく行全体の形をドラッグ中の影にする
+                const card = e.currentTarget.closest("div.rounded-xl");
+                if (card instanceof HTMLElement) e.dataTransfer.setDragImage(card, 16, 16);
+              }}
+              onDragEnd={endDrag}
+              title="ドラッグして並べ替え"
+              aria-label={`行${i + 1}をドラッグして並べ替え`}
+              className="inline-flex h-9 w-6 cursor-grab items-center justify-center rounded text-muted hover:bg-surface active:cursor-grabbing"
+            >
+              <GripVertical size={16} />
+            </span>
             <label className="flex min-h-[40px] items-center gap-1 pr-1 text-xs font-bold">
               <input
                 type="checkbox"
