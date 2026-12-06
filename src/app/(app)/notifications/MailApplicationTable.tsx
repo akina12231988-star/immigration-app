@@ -72,7 +72,8 @@ export function MailApplicationTable({ gmailAccount, canEdit }: { gmailAccount: 
       const briefs = await listPrepChecklistBriefs(createClient());
       const map: Record<string, StampFeePayer | ""> = {};
       for (const [workerId, list] of Object.entries(briefs)) {
-        const v = (list[0]?.stamp_fee_payer ?? "").trim(); // 新しい順の先頭
+        // 新しい順で、負担を選んである最初の準備リスト（請求書作成と同じ選び方）
+        const v = list.map((l) => (l.stamp_fee_payer ?? "").trim()).find((x) => isStampFeePayer(x)) ?? "";
         map[workerId] = isStampFeePayer(v) ? v : "";
       }
       setStampPayers(map);
