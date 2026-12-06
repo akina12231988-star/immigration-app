@@ -10,6 +10,7 @@ import {
   invoiceBilledOn,
   invoiceDueOn,
   referralBilledOnPatch,
+  referralPaidOnFromInvoices,
   isBilledInMonth,
   isBillableResidence,
   isMonthStr,
@@ -837,5 +838,33 @@ describe("支援委託終了の記録（終了年月日までの支援代）", (
     expect(summarizeMonthlyBilling([noStart], orgs, MONTH).orgs[0].rows[0]).toMatchObject({ periodFrom: "2026-07-01", amount: 12000 });
     // 2号の更新は対象外
     expect(isBilledInMonth({ ...w, residence_status: "特定技能2号更新" }, MONTH)).toBe(false);
+  });
+});
+
+describe("referralPaidOnFromInvoices（紹介手数料の入金日を請求・入金の記録から引く）", () => {
+  const inv = (o: Partial<import("./monthly-billing").PaidInvoiceLike>) => ({
+    organization_id: "org1",
+    month: "2026-10",
+    billed_on: "2026-11-01",
+    amount: 321853,
+    paid: 321853,
+    paid_on: "2026-11-27",
+    ...o,
+  });
+  it("同じ機関・同じ請求日の請求が全額入金済みなら、その入金日を返す", () => {
+    const fees = {
+      "w1|org1": { billedOn: "2026-11-01", paidOn: null },
+      "w2|org1": { billedOn: "2026-06-01", paidOn: "2026-06-15" }, // 入金済みは対象外
+      "w3|org2": { billedOn: "2026-11-01", paidOn: null }, // 別の機関
+      "w4|": { billedOn: "2026-11-01", paidOn: null }, // 機関が分からない
+      "w5|org1": { billedOn: null, paidOn: null }, // 請求年月日が空
+    };
+    expect(referralPaidOnFromInvoices(fees, [inv({})])).toEqual({ "w1|org1": "2026-11-27" });
+  });
+  it("一部入金・請求日が違う請求では入れない。請求日が空の記録は対象月の翌月1日で照合する", () => {
+    const fees = { "w1|org1": { billedOn: "2026-11-01", paidOn: null } };
+    expect(referralPaidOnFromInvoices(fees, [inv({ paid: 100000 })])).toEqual({});
+    expect(referralPaidOnFromInvoices(fees, [inv({ billed_on: "2026-10-01", month: "2026-09" })])).toEqual({});
+    expect(referralPaidOnFromInvoices(fees, [inv({ billed_on: null })])).toEqual({ "w1|org1": "2026-11-27" });
   });
 });
