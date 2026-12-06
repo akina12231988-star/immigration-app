@@ -20,6 +20,7 @@ import {
   type QuoteProduct,
   productCandidatesFromQuotes,
   type QuoteItem,
+  productsForQuote,
 } from "./quote";
 
 describe("見積書（新規のお客様）", () => {
@@ -121,6 +122,7 @@ describe("商品項目（quote_products）", () => {
     taxFree: false,
     note: "",
     field: "",
+    customer: "",
     sortOrder: 0,
     ...o,
   });
@@ -152,7 +154,7 @@ describe("商品項目（quote_products）", () => {
 
 describe("商品項目に登録した項目だけを見積書に出す", () => {
   const item = (name: string, note = ""): QuoteItem => ({ kind: "item", on: true, name, price: 1000, unit: "1人あたり", taxFree: false, note });
-  const prod = (name: string, note = ""): QuoteProduct => ({ id: name + note, name, price: 1000, unit: "1人あたり", taxFree: false, note, field: "", sortOrder: 0 });
+  const prod = (name: string, note = ""): QuoteProduct => ({ id: name + note, name, price: 1000, unit: "1人あたり", taxFree: false, note, field: "", customer: "", sortOrder: 0 });
   it("登録していない項目の行は外し、文字の行は残す。商品項目が読めないときは外さない", () => {
     const items: QuoteItem[] = [newQuoteTextRow("見出し"), item("A"), item("B"), item("A", "別の備考")];
     expect(printedQuoteItems(items, [prod("A")]).map((i) => i.name + i.note)).toEqual(["見出し", "A"]);
@@ -167,5 +169,32 @@ describe("商品項目に登録した項目だけを見積書に出す", () => {
       "B||農業",
       "C|更新のとき|",
     ]);
+  });
+});
+
+describe("会社ごとの商品項目（0244）", () => {
+  const prod = (id: string, price: number, customer = ""): QuoteProduct => ({
+    id,
+    name: "更新の取次費",
+    price,
+    unit: "1人あたり",
+    taxFree: false,
+    note: "",
+    field: "",
+    customer,
+    sortOrder: 0,
+  });
+  const list = [prod("all", 18000), prod("a", 15000, "株式会社Ａ"), prod("b", 12000, "株式会社B")];
+  it("その会社向けとすべての会社向けだけを使える（全角半角・空白の違いは同じ会社）", () => {
+    expect(productsForQuote(list, "株式会社A").map((p) => p.id)).toEqual(["all", "a"]);
+    expect(productsForQuote(list, "").map((p) => p.id)).toEqual(["all"]);
+  });
+  it("その会社向けの金額の行は、その会社の見積書でだけ印字される", () => {
+    const items: QuoteItem[] = [{ kind: "item", on: true, name: "更新の取次費", price: 15000, unit: "1人あたり", taxFree: false, note: "" }];
+    expect(printedQuoteItems(items, productsForQuote(list, "株式会社A"))).toHaveLength(1);
+    expect(printedQuoteItems(items, productsForQuote(list, "株式会社B"))).toHaveLength(0);
+  });
+  it("その会社向けを先に並べる", () => {
+    expect(sortQuoteProducts(productsForQuote(list, "株式会社A"), "", "株式会社A").map((p) => p.id)).toEqual(["a", "all"]);
   });
 });

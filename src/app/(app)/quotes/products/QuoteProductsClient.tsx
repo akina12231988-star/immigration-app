@@ -7,12 +7,21 @@ import { deleteQuoteProduct, insertQuoteProduct, updateQuoteProduct } from "@/li
 import { dbErrorMessage } from "@/lib/errors";
 import { parseAmount } from "@/lib/organization-intake";
 import { ONLINE_INDUSTRY_FIELDS } from "@/lib/application-copy";
-import { QUOTE_FIELD_MIGRATION, QUOTE_UNITS, quoteItemKey, quoteProductLabel, sortQuoteProducts, type QuoteProduct } from "@/lib/quote";
+import {
+  QUOTE_FIELD_MIGRATION,
+  QUOTE_PRODUCT_CUSTOMER_MIGRATION,
+  QUOTE_UNITS,
+  quoteItemKey,
+  quoteProductLabel,
+  sameQuoteCustomer,
+  sortQuoteProducts,
+  type QuoteProduct,
+} from "@/lib/quote";
 
 const input = "min-h-[40px] rounded-lg border border-border bg-background px-2 text-sm";
 
 type Draft = Omit<QuoteProduct, "id">;
-const emptyDraft = (field = ""): Draft => ({ name: "", price: null, unit: "1人あたり", taxFree: false, note: "", field, sortOrder: 0 });
+const emptyDraft = (field = ""): Draft => ({ name: "", price: null, unit: "1人あたり", taxFree: false, note: "", field, customer: "", sortOrder: 0 });
 
 // 商品項目の一覧と登録・編集。
 // 同じ項目名でも備考（いつかかるか・どのお客様向けか など）が違うものは、別の商品項目として登録する（備考のパターン）。
@@ -20,9 +29,11 @@ const emptyDraft = (field = ""): Draft => ({ name: "", price: null, unit: "1人�
 export function QuoteProductsClient({
   initial,
   candidates,
+  customerNames,
   loadError,
   canEdit,
 }: {
+  customerNames: string[]; // 会社の候補（所属機関名・見積書の宛先）
   initial: QuoteProduct[];
   candidates: Omit<QuoteProduct, "id" | "sortOrder">[]; // 保存済みの見積書にあって、まだ登録していない項目
   loadError: string | null;
@@ -32,6 +43,11 @@ export function QuoteProductsClient({
   const [dirtyIds, setDirtyIds] = useState<Set<string>>(new Set());
   const [draft, setDraft] = useState<Draft>(emptyDraft());
   const [fieldFilter, setFieldFilter] = useState("");
+  const [customerFilter, setCustomerFilter] = useState("");
+  // 保存済みの会社（会社を変えたときだけ送る。0244 未適用でも、ほかの項目は保存できるように）
+  const [savedCustomer, setSavedCustomer] = useState<Record<string, string>>(() =>
+    Object.fromEntries(initial.map((r) => [r.id, r.customer])),
+  );
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   // 保存済みの見積書からの取り込み（はじめは全部選んでおく）
@@ -48,7 +64,8 @@ export function QuoteProductsClient({
     try {
       for (const { c } of list) {
         order += 1;
-        added.push(await insertQuoteProduct(createClient(), { ...c, sortOrder: order }));
+        const created = await insertQuoteProduct(createClient(), { ...c, sortOrder: order });
+        added.push(created);
       }
       setMessage({ ok: true, text: `${added.length}件を商品項目に登録しました` });
     } catch (e) {
@@ -60,8 +77,19 @@ export function QuoteProductsClient({
   };
 
   const shown = useMemo(
-    () => sortQuoteProducts(rows, fieldFilter).filter((p) => !fieldFilter || !p.field || p.field === fieldFilter),
-    [rows, fieldFilter],
+    () =>
+      // 同じ項目名のもの（会社ごとの金額のパターン）が並ぶように、項目名 → 会社 の順に並べる
+      sortQuoteProducts(rows, fieldFilter)
+        .filter((p) => !fieldFilter || !p.field || p.field === fieldFilter)
+        .filter((p) => !customerFilter || (customerFilter === "-" ? !p.customer : sameQuoteCustomer(p.customer, customerFilter)))
+        .sort(
+          (a, b) =>
+            a.name.localeCompare(b.name, "ja") ||
+            (a.customer ? 1 : 0) - (b.customer ? 1 : 0) ||
+            a.customer.localeCompare(b.customer, "ja") ||
+            a.sortOrder - b.sortOrder,
+        ),
+    [rows, fieldFilter, customerFilter],
   );
 
   const patchRow = (id: string, p: Partial<QuoteProduct>) => {
@@ -74,7 +102,13 @@ export function QuoteProductsClient({
     setBusy(true);
     try {
       const { id, ...rest } = r;
-      await updateQuoteProduct(createClient(), id, rest);
+      const customerChanged = (savedCustomer[id] ?? "") !== r.customer;
+      try {
+        await updateQuoteProduct(createClient(), id, rest, customerChanged);
+      } catch (e) {
+        throw customerChanged ? Object.assign(e as object, { __customer: true }) : e;
+      }
+      setSavedCustomer((prev) => ({ ...prev, [id]: r.customer }));
       setDirtyIds((prev) => {
         const next = new Set(prev);
         next.delete(id);
@@ -82,7 +116,14 @@ export function QuoteProductsClient({
       });
       setMessage({ ok: true, text: `「${r.name}」を保存しました` });
     } catch (e) {
-      setMessage({ ok: false, text: dbErrorMessage(e, QUOTE_FIELD_MIGRATION, "保存できませんでした") });
+      setMessage({
+        ok: false,
+        text: dbErrorMessage(
+          e,
+          (e as { __customer?: boolean }).__customer ? QUOTE_PRODUCT_CUSTOMER_MIGRATION : QUOTE_FIELD_MIGRATION,
+          "保存できませんでした",
+        ),
+      });
     } finally {
       setBusy(false);
     }
@@ -114,10 +155,14 @@ export function QuoteProductsClient({
         sortOrder: rows.reduce((m, r) => Math.max(m, r.sortOrder), 0) + 1,
       });
       setRows((prev) => [...prev, created]);
+      setSavedCustomer((prev) => ({ ...prev, [created.id]: created.customer }));
       setDraft(emptyDraft(draft.field));
-      setMessage({ ok: true, text: `「${created.name}」を登録しました` });
+      setMessage({ ok: true, text: `「${created.name}」を${created.customer ? `${created.customer}向けに` : ""}登録しました` });
     } catch (e) {
-      setMessage({ ok: false, text: dbErrorMessage(e, QUOTE_FIELD_MIGRATION, "登録できませんでした") });
+      setMessage({
+        ok: false,
+        text: dbErrorMessage(e, draft.customer ? QUOTE_PRODUCT_CUSTOMER_MIGRATION : QUOTE_FIELD_MIGRATION, "登録できませんでした"),
+      });
     } finally {
       setBusy(false);
     }
@@ -165,6 +210,16 @@ export function QuoteProductsClient({
         aria-label="備考"
         className={`${input} min-w-[220px] flex-1 text-xs`}
       />
+      <input
+        value={v.customer}
+        onChange={(e) => set({ customer: e.target.value })}
+        disabled={!canEdit}
+        list="quote-product-customers"
+        placeholder="会社（空欄＝すべての会社）"
+        aria-label="どの会社向けか"
+        title="会社によって金額を変えるときは、同じ項目名でその会社向けの行を登録します（空欄はすべての会社向け）"
+        className={`${input} w-52 text-xs ${v.customer ? "border-brand bg-brand/5 font-bold" : ""}`}
+      />
       <select
         value={v.field}
         onChange={(e) => set({ field: e.target.value })}
@@ -189,6 +244,7 @@ export function QuoteProductsClient({
         見積書には、ここに登録した商品項目だけが出ます。項目を、金額・単位・非課税・備考まで登録しておけます。見積書の項目の編集で「商品項目から追加」を選ぶと、その内容がそのまま入ります。
         同じ項目名でも備考が違うもの（例: 特定技能総合保険の「会社負担のとき」「本人負担のとき」）は、別の行として登録してください。
         分野を選んだ商品項目は、その分野の見積書で先に出ます。
+        会社によって金額を変えるときは、同じ項目名で「会社」を入れた行を登録してください（その会社あての見積書でだけ選べ、印字されます）。
       </p>
       {loadError && (
         <p role="alert" className="rounded-xl bg-seal/10 px-4 py-3 text-sm font-bold text-seal">
@@ -270,10 +326,24 @@ export function QuoteProductsClient({
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-sm font-bold">登録済みの商品項目（{shown.length}件）</h2>
           <select
+            value={customerFilter}
+            onChange={(e) => setCustomerFilter(e.target.value)}
+            aria-label="会社で絞り込む"
+            className="ml-auto min-h-[40px] max-w-[240px] rounded-xl border border-border bg-background px-2 text-sm"
+          >
+            <option value="">すべての会社の行</option>
+            <option value="-">すべての会社向け（会社の指定なし）だけ</option>
+            {[...new Set(rows.map((r) => r.customer).filter(Boolean))].map((n) => (
+              <option key={n} value={n}>
+                {n}向け
+              </option>
+            ))}
+          </select>
+          <select
             value={fieldFilter}
             onChange={(e) => setFieldFilter(e.target.value)}
             aria-label="分野で絞り込む"
-            className="ml-auto min-h-[40px] rounded-xl border border-border bg-background px-2 text-sm"
+            className="min-h-[40px] rounded-xl border border-border bg-background px-2 text-sm"
           >
             <option value="">すべての分野</option>
             {ONLINE_INDUSTRY_FIELDS.map((f) => (
@@ -317,6 +387,11 @@ export function QuoteProductsClient({
           ))
         )}
       </section>
+      <datalist id="quote-product-customers">
+        {customerNames.map((n) => (
+          <option key={n} value={n} />
+        ))}
+      </datalist>
       <datalist id="quote-product-units">
         {QUOTE_UNITS.map((u) => (
           <option key={u} value={u} />

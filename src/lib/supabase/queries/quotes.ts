@@ -85,7 +85,9 @@ export async function listQuoteProducts(supabase: SupabaseClient): Promise<Quote
   return ((data as Record<string, unknown>[] | null) ?? []).map(normalizeQuoteProduct);
 }
 
-function productRow(p: Omit<QuoteProduct, "id">) {
+// 会社（customer_name。0244）は入っているときだけ送る（未適用のDBでも、すべての会社向けの商品項目は登録できるように）。
+// 書き換えのときは withCustomer で空にすることもできる
+function productRow(p: Omit<QuoteProduct, "id">, withCustomer = false) {
   return {
     name: p.name,
     price: p.price,
@@ -94,6 +96,7 @@ function productRow(p: Omit<QuoteProduct, "id">) {
     note: p.note,
     field: p.field,
     sort_order: p.sortOrder,
+    ...(withCustomer || p.customer ? { customer_name: p.customer } : {}),
   };
 }
 
@@ -103,8 +106,13 @@ export async function insertQuoteProduct(supabase: SupabaseClient, p: Omit<Quote
   return normalizeQuoteProduct(data as Record<string, unknown>);
 }
 
-export async function updateQuoteProduct(supabase: SupabaseClient, id: string, p: Omit<QuoteProduct, "id">): Promise<void> {
-  const { error } = await supabase.from("quote_products").update(productRow(p)).eq("id", id);
+export async function updateQuoteProduct(
+  supabase: SupabaseClient,
+  id: string,
+  p: Omit<QuoteProduct, "id">,
+  customerChanged = false,
+): Promise<void> {
+  const { error } = await supabase.from("quote_products").update(productRow(p, customerChanged)).eq("id", id);
   if (error) throw error;
 }
 

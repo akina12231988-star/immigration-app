@@ -9,6 +9,8 @@ import {
   newQuoteItemRow,
   newQuoteTextRow,
   QUOTE_FIELD_MIGRATION,
+  QUOTE_PRODUCT_CUSTOMER_MIGRATION,
+  productsForQuote,
   QUOTE_UNITS,
   quoteItemFromProduct,
   quoteItemKey,
@@ -32,6 +34,7 @@ export function QuoteItemsEditor({
   products,
   onProductsChange,
   field = "",
+  customer = "",
   canEdit = true,
 }: {
   items: QuoteItem[];
@@ -40,15 +43,18 @@ export function QuoteItemsEditor({
   products: QuoteProduct[] | null;
   onProductsChange: (products: QuoteProduct[]) => void;
   field?: string; // 見積書の分野（その分野の商品項目を先に出す）
+  customer?: string; // 見積書の宛先の会社名（その会社向けの商品項目を選べる・ほかの会社向けは選べない）
   canEdit?: boolean;
 }) {
   const [productMsg, setProductMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const productKeys = products ? new Set(products.map(quoteItemKey)) : null;
+  // この見積書で使える商品項目（すべての会社向け＋この会社向け）
+  const usable = products ? productsForQuote(products, customer) : null;
+  const productKeys = usable ? new Set(usable.map(quoteItemKey)) : null;
   // 商品項目に登録していない項目の行（見積書には出ない）
   const isUnregistered = (it: QuoteItem) => !!productKeys && it.kind === "item" && !productKeys.has(quoteItemKey(it));
   const unregisteredCount = items.filter((it) => it.on && isUnregistered(it)).length;
   const addProduct = (id: string) => {
-    const p = products?.find((x) => x.id === id);
+    const p = usable?.find((x) => x.id === id);
     if (p) onChange([...items, quoteItemFromProduct(p)]);
   };
   // この行を商品項目に登録する（同じ項目名・金額・単位・非課税・備考のものがあれば登録しない）
@@ -58,11 +64,14 @@ export function QuoteItemsEditor({
       setProductMsg({ ok: false, text: "項目名を入れてから登録してください" });
       return;
     }
-    const same = products?.find((p) => quoteItemKey(p) === quoteItemKey(it));
+    const same = usable?.find((p) => quoteItemKey(p) === quoteItemKey(it));
     if (same) {
       setProductMsg({ ok: true, text: `「${it.name}」は同じ内容で登録済みです` });
       return;
     }
+    // 同じ項目名の商品項目がもうあれば（金額などを変えた＝この会社だけの内容）、この会社向けとして登録する。
+    // 無ければ、すべての会社向けとして登録する
+    const forCustomer = !!customer.trim() && !!products?.some((p) => p.name === it.name.trim());
     try {
       const created = await insertQuoteProduct(createClient(), {
         name: it.name.trim(),
@@ -71,12 +80,19 @@ export function QuoteItemsEditor({
         taxFree: it.taxFree,
         note: it.note.trim(),
         field,
+        customer: forCustomer ? customer.trim() : "",
         sortOrder: (products?.length ?? 0) + 1,
       });
       onProductsChange([...(products ?? []), created]);
-      setProductMsg({ ok: true, text: `「${it.name}」を商品項目に登録しました${field ? `（${field}）` : ""}` });
+      setProductMsg({
+        ok: true,
+        text: `「${it.name}」を${forCustomer ? `${customer.trim()}向けの` : ""}商品項目に登録しました${field ? `（${field}）` : ""}`,
+      });
     } catch (e) {
-      setProductMsg({ ok: false, text: dbErrorMessage(e, QUOTE_FIELD_MIGRATION, "商品項目に登録できませんでした") });
+      setProductMsg({
+        ok: false,
+        text: dbErrorMessage(e, forCustomer ? QUOTE_PRODUCT_CUSTOMER_MIGRATION : QUOTE_FIELD_MIGRATION, "商品項目に登録できませんでした"),
+      });
     }
   };
 
@@ -263,7 +279,7 @@ export function QuoteItemsEditor({
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        {products && products.length > 0 && (
+        {usable && usable.length > 0 && (
           <label className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-brand bg-background pl-2 text-xs font-bold text-brand">
             <PackagePlus size={14} />
             <select
@@ -273,7 +289,7 @@ export function QuoteItemsEditor({
               className="min-h-[34px] max-w-[420px] bg-transparent pr-2 text-xs font-bold text-brand outline-none"
             >
               <option value="">商品項目から追加…</option>
-              {sortQuoteProducts(products, field).map((p) => (
+              {sortQuoteProducts(usable, field, customer).map((p) => (
                 <option key={p.id} value={p.id}>
                   {quoteProductLabel(p)}
                 </option>

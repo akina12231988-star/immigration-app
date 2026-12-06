@@ -20,6 +20,7 @@ import {
   QUOTE_STATUSES,
   onlineFeeWithCharge,
   printedQuoteItems,
+  productsForQuote,
   quoteAddressee,
   quotePriceText,
   type QuoteEvent,
@@ -227,7 +228,8 @@ export function QuoteEditor({
 
   const addressee = quoteAddressee(q.addressee_name, q.addressee_person, q.honorific);
   // 商品項目に登録していない項目の行は見積書に出さない
-  const printed = printedQuoteItems(q.items, products);
+  // （すべての会社向け＋この会社向けの商品項目だけを見る）
+  const printed = printedQuoteItems(q.items, products ? productsForQuote(products, q.addressee_name) : null);
   const hasStampItem = printed.some((i) => i.kind === "item" && /収入印紙/.test(i.name));
   const showStampTable = q.show_stamp_table && hasStampItem;
 
@@ -475,6 +477,7 @@ export function QuoteEditor({
                 products={products}
                 onProductsChange={setProducts}
                 field={q.field}
+                customer={q.addressee_name}
                 canEdit={canEdit}
               />
               <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3">

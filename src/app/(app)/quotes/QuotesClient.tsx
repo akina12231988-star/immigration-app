@@ -332,7 +332,14 @@ export function QuotesClient({
                   ))}
                 </select>
               </label>
-              <QuoteItemsEditor items={items} onChange={setItems} products={products} onProductsChange={setProducts} field={field} />
+              <QuoteItemsEditor
+                items={items}
+                onChange={setItems}
+                products={products}
+                onProductsChange={setProducts}
+                field={field}
+                customer={selectedOrg ? selectedOrg.name : name}
+              />
             </div>
             {error && (
               <p role="alert" className="text-xs font-bold text-seal">

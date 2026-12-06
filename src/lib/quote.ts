@@ -21,6 +21,8 @@ export const QUOTE_MIGRATION = "0235_quotes.sql";
 export const QUOTE_CUSTOMER_NOTE_MIGRATION = "0241_quote_customer_note.sql";
 // 見積書の分野・商品項目（0243）
 export const QUOTE_FIELD_MIGRATION = "0243_quote_field_products.sql";
+// 商品項目の会社ごとの登録（0244）
+export const QUOTE_PRODUCT_CUSTOMER_MIGRATION = "0244_quote_product_customer.sql";
 
 // 見積書の状況
 export const QUOTE_STATUSES = ["作成中", "送付済", "検討中", "受注", "見送り"] as const;
@@ -209,13 +211,22 @@ export function productCandidatesFromQuotes(
 ): Omit<QuoteProduct, "id" | "sortOrder">[] {
   const seen = new Set(products.map(quoteItemKey));
   const out: Omit<QuoteProduct, "id" | "sortOrder">[] = [];
+  // 取り込むときは「すべての会社」向け。会社ごとの金額にしたいものは、取り込んだあとに会社を入れる
   for (const q of quotes) {
     for (const i of q.items) {
       if (i.kind !== "item" || !i.name.trim()) continue;
       const key = quoteItemKey(i);
       if (seen.has(key)) continue;
       seen.add(key);
-      out.push({ name: i.name.trim(), price: i.price, unit: i.unit.trim(), taxFree: !!i.taxFree, note: i.note.trim(), field: q.field ?? "" });
+      out.push({
+        name: i.name.trim(),
+        price: i.price,
+        unit: i.unit.trim(),
+        taxFree: !!i.taxFree,
+        note: i.note.trim(),
+        field: q.field ?? "",
+        customer: "",
+      });
     }
   }
   return out;
@@ -288,6 +299,7 @@ export interface QuoteProduct {
   taxFree: boolean;
   note: string;
   field: string; // どの分野向けか（'' = すべての分野）
+  customer: string; // どの会社向けか（所属機関名・宛先の会社名。'' = すべての会社。0244）
   sortOrder: number;
 }
 
@@ -300,6 +312,7 @@ export function normalizeQuoteProduct(raw: Record<string, unknown>): QuoteProduc
     taxFree: raw.tax_free === true,
     note: str(raw.note),
     field: str(raw.field),
+    customer: str(raw.customer_name),
     sortOrder: typeof raw.sort_order === "number" ? raw.sort_order : 0,
   };
 }
@@ -312,15 +325,41 @@ export function quoteItemFromProduct(p: QuoteProduct): QuoteItem {
 // 選ぶときの見出し（項目名・金額・備考で、備考のパターンが見分けられるように）
 export function quoteProductLabel(p: QuoteProduct): string {
   const price = p.price == null ? "—" : `${p.price.toLocaleString("ja-JP")}円`;
-  return [p.name || "（項目名なし）", price, p.unit, p.taxFree ? "非課税" : "", p.note ? `備考: ${p.note}` : "", p.field ? `【${p.field}】` : ""]
+  return [
+    p.name || "（項目名なし）",
+    price,
+    p.unit,
+    p.taxFree ? "非課税" : "",
+    p.note ? `備考: ${p.note}` : "",
+    p.field ? `【${p.field}】` : "",
+    p.customer ? `〔${p.customer}向け〕` : "",
+  ]
     .filter(Boolean)
     .join("・");
 }
 
-// 分野が合う商品項目を先に、その中は並び順・項目名の順で並べる（分野が '' のものはどの分野にも出す）
-export function sortQuoteProducts(list: QuoteProduct[], field = ""): QuoteProduct[] {
+// 並べる順: その会社向け → 分野が合うもの → 分野なし → ほかの分野。中は並び順・項目名の順
+export function sortQuoteProducts(list: QuoteProduct[], field = "", customer = ""): QuoteProduct[] {
+  const cust = (p: QuoteProduct) => (customer && p.customer && sameQuoteCustomer(p.customer, customer) ? 0 : 1);
   const rank = (p: QuoteProduct) => (field && p.field === field ? 0 : p.field ? 2 : 1);
   return [...list].sort(
-    (a, b) => rank(a) - rank(b) || a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, "ja") || a.note.localeCompare(b.note, "ja"),
+    (a, b) =>
+      cust(a) - cust(b) ||
+      rank(a) - rank(b) ||
+      a.sortOrder - b.sortOrder ||
+      a.name.localeCompare(b.name, "ja") ||
+      a.note.localeCompare(b.note, "ja"),
   );
+}
+
+// 会社名が同じか（全角半角・空白の違いは同じ扱い）
+export function sameQuoteCustomer(a: string, b: string): boolean {
+  const n = (s: string) => s.normalize("NFKC").replace(/[\s　]/g, "");
+  return !!n(a) && n(a) === n(b);
+}
+
+// その見積書（宛先の会社）で使える商品項目: すべての会社向け ＋ その会社向け。
+// ほかの会社向けの商品項目は選べず、印字もしない（会社ごとに金額を変えるため。2026-12-06）
+export function productsForQuote(products: QuoteProduct[], customer: string): QuoteProduct[] {
+  return products.filter((p) => !p.customer || sameQuoteCustomer(p.customer, customer));
 }
