@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Copy, Plus, Printer, Save, Trash2 } from "lucide-react";
 import { BackButton } from "@/components/BackButton";
@@ -217,6 +217,127 @@ export function QuoteEditor({
   const hasStampItem = printed.some((i) => i.kind === "item" && /収入印紙/.test(i.name));
   const showStampTable = q.show_stamp_table && hasStampItem;
   const blankRows = Math.max(0, 6 - printed.length);
+
+  // 1枚（A4）に収まらないときは、収まらない行から2枚目に送る（2026-12-06）。
+  // まず1枚にすべて並べた形で行の位置を測り、1枚目の下（「2枚目に続きます」の分を空ける）を
+  // はみ出す最初の行を split にする。行は収まって備考だけがはみ出すときは、備考を2枚目に送る（split = 行数）。
+  // 内容が変わったら（layoutKey）測り直す
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const layoutKey = JSON.stringify([printed, q.notes, showStampTable, q.subject, q.addressee_name, q.addressee_person, q.addressee_address, q.online_fee]);
+  const [measured, setMeasured] = useState<{ key: string; split: number | null }>({ key: "", split: null });
+  const split = measured.key === layoutKey ? measured.split : null;
+  useLayoutEffect(() => {
+    if (measured.key === layoutKey) return;
+    const sheet = sheetRef.current;
+    if (!sheet) return;
+    const mm = 96 / 25.4; // 1mm の px
+    const top = sheet.getBoundingClientRect().top;
+    const limit = top + (297 - 14 - 10) * mm; // 下の余白14mm＋「2枚目に続きます」の行10mm
+    let at: number | null = null;
+    for (const tr of Array.from(sheet.querySelectorAll<HTMLElement>("tr[data-quote-row]"))) {
+      if (tr.getBoundingClientRect().bottom > limit) {
+        at = Number(tr.dataset.quoteRow);
+        break;
+      }
+    }
+    if (at === null) {
+      const notes = sheet.querySelector<HTMLElement>("[data-quote-notes]");
+      if (notes && notes.getBoundingClientRect().bottom > top + (297 - 14) * mm) at = printed.length;
+    }
+    setMeasured({ key: layoutKey, split: at });
+  }, [measured.key, layoutKey, printed.length]);
+  const page1Rows = split === null ? printed : printed.slice(0, split);
+
+  // 表（項目）の印刷。rows は printed の一部、offset はその先頭の番号（1枚目と2枚目で同じ番号を data-quote-row に付ける）
+  const renderItemsTable = (rows: QuoteItem[], offset: number, blanks: number) => (
+          <table className="quote-items mt-5 w-full border-collapse text-[11px]">
+            <thead>
+              <tr className="bg-neutral-100">
+                <th className="border border-black px-2 py-1.5 text-left font-bold">項目</th>
+                <th className="w-[26mm] border border-black px-2 py-1.5 font-bold">金額（税抜）</th>
+                <th className="w-[14mm] border border-black px-1 py-1.5 font-bold">課税</th>
+                <th className="w-[22mm] border border-black px-2 py-1.5 font-bold">単位</th>
+                <th className="w-[44mm] border border-black px-2 py-1.5 font-bold">備考</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((it, ri) => {
+                const i = offset + ri;
+                return it.kind === "text" ? (
+                  <tr key={i} data-quote-row={i}>
+                    <td colSpan={5} className="border border-black bg-neutral-50 px-2 py-1.5 font-bold">
+                      {it.name}
+                    </td>
+                  </tr>
+                ) : (
+                  <tr key={i} data-quote-row={i}>
+                    <td className="border border-black px-2 py-1.5">
+                      {it.name}
+                    </td>
+                    <td className="border border-black px-2 py-1.5 text-right tabular-nums">{quotePriceText(it.price)}</td>
+                    {/* 金額の横に課税・非課税を書く（2026-12-06） */}
+                    <td className="border border-black px-1 py-1.5 text-center text-[10px]">{it.taxFree ? "非課税" : "課税"}</td>
+                    <td className="border border-black px-2 py-1.5 text-center">{it.unit}</td>
+                    <td className="border border-black px-2 py-1.5 text-[10px]">{it.note}</td>
+                  </tr>
+                );
+              })}
+              {Array.from({ length: blanks }).map((_, i) => (
+                <tr key={`blank-${i}`}>
+                  <td className="border border-black px-2 py-1.5">&nbsp;</td>
+                  <td className="border border-black px-2 py-1.5" />
+                  <td className="border border-black px-1 py-1.5" />
+                  <td className="border border-black px-2 py-1.5" />
+                  <td className="border border-black px-2 py-1.5" />
+                </tr>
+              ))}
+            </tbody>
+          </table>
+  );
+  const notesBlock = (
+          <div data-quote-notes className="mt-5 border border-black px-3 py-2 text-[10.5px] leading-relaxed">
+            <p className="font-bold">備考</p>
+            <ul className="mt-1 list-disc space-y-1 pl-4">
+              {q.notes
+                .split("\n")
+                .map((l) => l.trim())
+                .filter(Boolean)
+                .map((l, i) => (
+                  <li key={i}>{l}</li>
+                ))}
+            </ul>
+            {showStampTable && (
+              <div className="mt-2">
+                <p className="font-bold">申請手数料（収入印紙代）の額：許可される在留期間ごと（2026年10月1日改定）</p>
+                <table className="quote-stamp-table mt-1 w-full border-collapse text-center text-[10px]">
+                  <thead>
+                    <tr className="bg-neutral-100">
+                      <th className="border border-black px-1 py-0.5">許可される在留期間</th>
+                      <th className="border border-black px-1 py-0.5">窓口（収入印紙）</th>
+                      <th className="border border-black px-1 py-0.5">
+                        {q.online_fee ? `オンライン（決済手数料${q.online_fee.toLocaleString("ja-JP")}円込み）` : "オンライン"}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {STAMP_FEE_BANDS.map((b) => (
+                      <tr key={b.key}>
+                        <td className="border border-black px-1 py-0.5">{b.key}</td>
+                        <td className="border border-black px-1 py-0.5">{estimateYen(b.counter)}</td>
+                        <td className="border border-black px-1 py-0.5">{estimateYen(onlineFeeWithCharge(b.online, q.online_fee))}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <p className="mt-1 text-[9.5px] text-neutral-700">
+                  {q.online_fee
+                    ? `※収入印紙代は非課税・実費です。オンライン申請はコンビニ決済・銀行決済での納付のみで、オンラインの金額は決済手数料（${q.online_fee.toLocaleString("ja-JP")}円）を含みます。`
+                    : "※収入印紙代は非課税・実費です。オンライン申請はコンビニ決済・銀行決済での納付のみで、別途決済手数料がかかります。"}
+                </p>
+              </div>
+            )}
+          </div>
+  );
 
   return (
     <>
@@ -477,7 +598,10 @@ export function QuoteEditor({
 
       {/* 印刷するA4縦1枚 */}
       <div className="print-root">
-        <div className="quote-sheet mx-auto mb-6 max-w-[210mm] border border-border bg-white px-[16mm] py-[14mm] text-black print:mb-0 print:border-0">
+        <div
+          ref={sheetRef}
+          className="quote-sheet relative mx-auto mb-6 max-w-[210mm] border border-border bg-white px-[16mm] py-[14mm] text-black print:mb-0 print:border-0"
+        >
           <div className="flex items-start justify-between gap-6 text-[11px] leading-relaxed">
             <div className="min-w-0">
               {q.addressee_address && <p>{q.addressee_address}</p>}
@@ -527,92 +651,29 @@ export function QuoteEditor({
             </table>
           </div>
 
-          <table className="quote-items mt-5 w-full border-collapse text-[11px]">
-            <thead>
-              <tr className="bg-neutral-100">
-                <th className="border border-black px-2 py-1.5 text-left font-bold">項目</th>
-                <th className="w-[26mm] border border-black px-2 py-1.5 font-bold">金額（税抜）</th>
-                <th className="w-[14mm] border border-black px-1 py-1.5 font-bold">課税</th>
-                <th className="w-[22mm] border border-black px-2 py-1.5 font-bold">単位</th>
-                <th className="w-[44mm] border border-black px-2 py-1.5 font-bold">備考</th>
-              </tr>
-            </thead>
-            <tbody>
-              {printed.map((it, i) =>
-                it.kind === "text" ? (
-                  <tr key={i}>
-                    <td colSpan={5} className="border border-black bg-neutral-50 px-2 py-1.5 font-bold">
-                      {it.name}
-                    </td>
-                  </tr>
-                ) : (
-                  <tr key={i}>
-                    <td className="border border-black px-2 py-1.5">
-                      {it.name}
-                    </td>
-                    <td className="border border-black px-2 py-1.5 text-right tabular-nums">{quotePriceText(it.price)}</td>
-                    {/* 金額の横に課税・非課税を書く（2026-12-06） */}
-                    <td className="border border-black px-1 py-1.5 text-center text-[10px]">{it.taxFree ? "非課税" : "課税"}</td>
-                    <td className="border border-black px-2 py-1.5 text-center">{it.unit}</td>
-                    <td className="border border-black px-2 py-1.5 text-[10px]">{it.note}</td>
-                  </tr>
-                ),
-              )}
-              {Array.from({ length: blankRows }).map((_, i) => (
-                <tr key={`blank-${i}`}>
-                  <td className="border border-black px-2 py-1.5">&nbsp;</td>
-                  <td className="border border-black px-2 py-1.5" />
-                  <td className="border border-black px-1 py-1.5" />
-                  <td className="border border-black px-2 py-1.5" />
-                  <td className="border border-black px-2 py-1.5" />
-                </tr>
-              ))}
-            </tbody>
-          </table>
-
-          <div className="mt-5 border border-black px-3 py-2 text-[10.5px] leading-relaxed">
-            <p className="font-bold">備考</p>
-            <ul className="mt-1 list-disc space-y-1 pl-4">
-              {q.notes
-                .split("\n")
-                .map((l) => l.trim())
-                .filter(Boolean)
-                .map((l, i) => (
-                  <li key={i}>{l}</li>
-                ))}
-            </ul>
-            {showStampTable && (
-              <div className="mt-2">
-                <p className="font-bold">申請手数料（収入印紙代）の額：許可される在留期間ごと（2026年10月1日改定）</p>
-                <table className="quote-stamp-table mt-1 w-full border-collapse text-center text-[10px]">
-                  <thead>
-                    <tr className="bg-neutral-100">
-                      <th className="border border-black px-1 py-0.5">許可される在留期間</th>
-                      <th className="border border-black px-1 py-0.5">窓口（収入印紙）</th>
-                      <th className="border border-black px-1 py-0.5">
-                        {q.online_fee ? `オンライン（決済手数料${q.online_fee.toLocaleString("ja-JP")}円込み）` : "オンライン"}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {STAMP_FEE_BANDS.map((b) => (
-                      <tr key={b.key}>
-                        <td className="border border-black px-1 py-0.5">{b.key}</td>
-                        <td className="border border-black px-1 py-0.5">{estimateYen(b.counter)}</td>
-                        <td className="border border-black px-1 py-0.5">{estimateYen(onlineFeeWithCharge(b.online, q.online_fee))}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <p className="mt-1 text-[9.5px] text-neutral-700">
-                  {q.online_fee
-                    ? `※収入印紙代は非課税・実費です。オンライン申請はコンビニ決済・銀行決済での納付のみで、オンラインの金額は決済手数料（${q.online_fee.toLocaleString("ja-JP")}円）を含みます。`
-                    : "※収入印紙代は非課税・実費です。オンライン申請はコンビニ決済・銀行決済での納付のみで、別途決済手数料がかかります。"}
-                </p>
-              </div>
-            )}
-          </div>
+          {renderItemsTable(page1Rows, 0, split === null ? blankRows : 0)}
+          {split === null ? notesBlock : null}
+          {split !== null && (
+            // 1枚に収まらないときは、1枚目の下に2枚目があることを書く
+            <p className="quote-continued absolute bottom-[8mm] left-0 right-0 text-center text-[11px] font-bold">
+              （2枚目に続きます）　1／2
+            </p>
+          )}
         </div>
+        {split !== null && (
+          <div className="quote-sheet quote-sheet-2 relative mx-auto mb-6 max-w-[210mm] border border-border bg-white px-[16mm] py-[14mm] text-black print:mb-0 print:border-0">
+            <div className="flex items-baseline justify-between gap-4 border-b border-black pb-1 text-[11px]">
+              <span className="text-sm font-bold">御見積書（つづき）</span>
+              <span>
+                {addressee.orgLine}
+                {q.number ? `　見積書番号 ${q.number}` : ""}
+              </span>
+            </div>
+            {split < printed.length && renderItemsTable(printed.slice(split), split, 0)}
+            {notesBlock}
+            <p className="absolute bottom-[8mm] left-0 right-0 text-center text-[11px]">2／2</p>
+          </div>
+        )}
         <QuoteAttachmentPages
           attachments={q.attachment_ids
             .map((id) => library.find((a) => a.id === id))
@@ -650,6 +711,9 @@ export function QuoteEditor({
           max-width: 100%;
           max-height: 100%;
           object-fit: contain;
+        }
+        .quote-sheet-2 {
+          break-before: page;
         }
         @media print {
           .quote-sheet {
