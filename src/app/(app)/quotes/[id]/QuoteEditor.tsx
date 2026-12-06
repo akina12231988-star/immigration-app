@@ -14,6 +14,7 @@ import type { CustodianInfo } from "@/lib/custody";
 import {
   defaultQuoteItems,
   QUOTE_EVENT_KINDS,
+  QUOTE_CUSTOMER_NOTE_MIGRATION,
   QUOTE_MIGRATION,
   QUOTE_STATUSES,
   onlineFeeWithCharge,
@@ -59,6 +60,8 @@ export function QuoteEditor({
 }) {
   const router = useRouter();
   const [q, setQ] = useState<QuoteRow>(initial);
+  // 保存済みの「どんなお客様か」（変えたときだけ送る。0241 未適用でもほかの項目を保存できるように）
+  const [savedNote, setSavedNote] = useState(initial.customer_note);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
@@ -91,13 +94,22 @@ export function QuoteEditor({
         honorific: q.honorific,
         online_fee: q.online_fee,
         attachment_ids: q.attachment_ids,
+        ...(q.customer_note !== savedNote ? { customer_note: q.customer_note } : {}),
       });
+      setSavedNote(q.customer_note);
       setDirty(false);
       setMessage({ ok: true, text: "保存しました" });
       router.refresh();
       return true;
     } catch (e) {
-      setMessage({ ok: false, text: dbErrorMessage(e, QUOTE_MIGRATION, "保存できませんでした") });
+      setMessage({
+        ok: false,
+        text: dbErrorMessage(
+          e,
+          q.customer_note !== savedNote ? QUOTE_CUSTOMER_NOTE_MIGRATION : QUOTE_MIGRATION,
+          "保存できませんでした",
+        ),
+      });
       return false;
     } finally {
       setBusy(false);
@@ -190,7 +202,7 @@ export function QuoteEditor({
       <div className="print:hidden">
         <div className="sticky top-0 z-20 flex items-center gap-3 border-b border-border bg-brand px-4 py-3 text-brand-foreground lg:px-8">
           <BackButton fallbackHref="/quotes" />
-          <h1 className="flex-1 truncate text-lg font-bold">見積書（{q.addressee_name || "宛先なし"}）</h1>
+          <h1 className="flex-1 truncate text-lg font-bold">見積書（{q.addressee_name || "会社名未定"}）</h1>
           <QuoteStatusBadge status={q.status} />
         </div>
 
@@ -256,12 +268,22 @@ export function QuoteEditor({
                 </select>
               </label>
               <label className="flex flex-col gap-1 text-xs font-bold text-muted">
-                宛先の会社名
+                宛先の会社名（まだ分からなければ空欄でよい）
                 <input value={q.addressee_name} onChange={(e) => patch({ addressee_name: e.target.value })} className={input} />
               </label>
               <label className="flex flex-col gap-1 text-xs font-bold text-muted">
                 担当者・代表者（例: 代表取締役 山田太郎）
                 <input value={q.addressee_person} onChange={(e) => patch({ addressee_person: e.target.value })} className={input} />
+              </label>
+              <label className="flex flex-col gap-1 text-xs font-bold text-muted sm:col-span-2">
+                どんなお客様か（見積書には印字しません）
+                <textarea
+                  value={q.customer_note}
+                  onChange={(e) => patch({ customer_note: e.target.value })}
+                  rows={3}
+                  placeholder="例: 熊本の農業法人。ベトナム人を3名受け入れ予定。〇〇さんの紹介。電話で問い合わせ"
+                  className={`${input} py-2`}
+                />
               </label>
               <div className="flex flex-wrap items-end gap-3 sm:col-span-2">
                 <HonorificPicker value={q.honorific} onChange={(honorific) => patch({ honorific })} />
