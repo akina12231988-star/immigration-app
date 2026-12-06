@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildMailTable, displayStatus, parseImmigrationMail, receiptKey, type TableMail } from "./immigration-mail-table";
+import { buildMailTable, displayStatus, mailFeeForWorker, parseImmigrationMail, receiptKey, type TableMail } from "./immigration-mail-table";
 
 const prov = [
   "（本メールは、在留申請オンラインシステムから自動的に送信しております。）",
@@ -101,5 +101,26 @@ describe("buildMailTable", () => {
     expect(displayStatus(row, { key: "k", status: "完了", memo: "", updatedAt: "2026-11-12T00:00:00Z" })).toBe("完了");
     expect(displayStatus(row, { key: "k", status: "審査中", memo: "", updatedAt: "2026-11-10T00:00:00Z" })).toBe("納付待ち");
     expect(displayStatus(row, null)).toBe("納付待ち");
+  });
+});
+
+describe("mailFeeForWorker（入管メールの手数料を外国人ごとに引く）", () => {
+  const row = (o: Partial<{ workerId: string | null; applicationId: string | null; fee: string; updatedAt: string }>) => ({
+    workerId: "w1",
+    applicationId: null,
+    fee: "27330",
+    updatedAt: "2026-11-30T00:00:00Z",
+    ...o,
+  });
+  it("その申請にひもづいた行を優先し、無ければ最新の行の手数料", () => {
+    const rows = [
+      row({ applicationId: "a1", fee: "6000", updatedAt: "2026-01-01T00:00:00Z" }),
+      row({ fee: "27330", updatedAt: "2026-11-30T00:00:00Z" }),
+      row({ workerId: "w2", fee: "4000" }),
+      row({ fee: "", updatedAt: "2026-12-01T00:00:00Z" }),
+    ];
+    expect(mailFeeForWorker(rows, "w1", "a1")).toBe(6000);
+    expect(mailFeeForWorker(rows, "w1", "zz")).toBe(27330);
+    expect(mailFeeForWorker(rows, "w3")).toBeNull();
   });
 });
