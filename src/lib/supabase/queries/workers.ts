@@ -92,8 +92,12 @@ export async function listWorkersForBilling(
       "ssw_insurance_expiry_date";
   const select = (cols: string) =>
     supabase.from("workers").select(cols).order("name", { ascending: true });
-  // 在籍名簿に出す社員コード（0240）。列が無い古いDBでも請求書作成は開けるよう、無ければ外して読み直す
-  let { data, error } = await select(`${columns}, employee_code`);
+  // 在籍名簿に出す社員コード（0240）と、保険解約No.の列に出す返戻金・解約売上No.（0147）。
+  // 列が無い古いDBでも請求書作成は開けるよう、無ければ外して読み直す
+  let { data, error } = await select(
+    `${columns}, employee_code, ssw_insurance_refund_amount, ssw_insurance_refund_sales_no`,
+  );
+  if (error) ({ data, error } = await select(`${columns}, employee_code`));
   if (error) ({ data, error } = await select(columns));
   if (error) throw error;
   return (data as unknown as BillingWorker[]) ?? [];
