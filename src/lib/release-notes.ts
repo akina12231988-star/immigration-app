@@ -23,6 +23,13 @@ export interface ReleaseNote {
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
     date: "2026-12-06",
+    title: "見積書の表の下の空白の行をなくしました",
+    where: "見積書（新規のお客様）＞ 印刷",
+    href: "/quotes",
+    items: ["項目が少ないときに表の下に足していた空白の行を出さないようにしました。表は入れた項目の行だけになります。"],
+  },
+  {
+    date: "2026-12-06",
     title: "見積書に分野と商品項目を足し、一覧に件名を出しました",
     where: "見積書（新規のお客様）／見積書の商品項目",
     href: "/quotes",

@@ -225,7 +225,6 @@ export function QuoteEditor({
   const printed = printedQuoteItems(q.items);
   const hasStampItem = printed.some((i) => i.kind === "item" && /収入印紙/.test(i.name));
   const showStampTable = q.show_stamp_table && hasStampItem;
-  const blankRows = Math.max(0, 6 - printed.length);
 
   // 1枚（A4）に収まらないときは、収まらない行から2枚目に送る（2026-12-06）。
   // まず1枚にすべて並べた形で行の位置を測り、1枚目の下（「2枚目に続きます」の分を空ける）を
@@ -661,7 +660,7 @@ export function QuoteEditor({
             </table>
           </div>
 
-          {renderItemsTable(page1Rows, 0, split === null ? blankRows : 0)}
+          {renderItemsTable(page1Rows, 0, 0)}
           {split === null ? notesBlock : null}
           {split !== null && (
             // 1枚に収まらないときは、1枚目の下に2枚目があることを書く
