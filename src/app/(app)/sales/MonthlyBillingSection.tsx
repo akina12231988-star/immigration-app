@@ -964,16 +964,24 @@ export function MonthlyBillingSection({
   const [referralBusyKey, setReferralBusyKey] = useState<string | null>(null);
   // 申請準備のリストの要点（外国人ID → 新しい順）。収入印紙代の負担が決まっている人に見積書のリンクを出す
   const [prepBriefs, setPrepBriefs] = useState<Record<string, PrepChecklistBrief[]>>({});
+  const [prepBriefsError, setPrepBriefsError] = useState("");
   useEffect(() => {
     let cancelled = false;
     void Promise.resolve().then(() =>
       listPrepChecklistBriefs(createClient())
         .then((map) => {
-          if (!cancelled) setPrepBriefs(map);
+          if (!cancelled) {
+            setPrepBriefs(map);
+            setPrepBriefsError("");
+          }
         })
-        .catch(() => {
-          // 読めなくても名簿は使えるようにする（リンクが出ないだけ）
-          if (!cancelled) setPrepBriefs({});
+        .catch((err) => {
+          // 読めなくても名簿は使えるようにする（リンクが出ないだけ）。
+          // ただし印紙代の負担が「未設定」に見えてしまうので、読めなかった理由は当月許可者リストに出す
+          if (!cancelled) {
+            setPrepBriefs({});
+            setPrepBriefsError(errorMessage(err, "申請準備のリストを読めませんでした"));
+          }
         }),
     );
     return () => {
@@ -2031,6 +2039,8 @@ export function MonthlyBillingSection({
                           <PermitInvoiceCell
                             workerId={row.worker.id}
                             workerName={row.worker.name}
+                            prepCount={(prepBriefs[row.worker.id] ?? []).length}
+                            prepLoadError={prepBriefsError}
                             stampColumnReady={permitStampFees !== null}
                             invoice={buildPermitInvoice({
                               briefs: prepBriefs[row.worker.id] ?? [],

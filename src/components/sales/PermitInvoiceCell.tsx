@@ -16,9 +16,14 @@ export function PermitInvoiceCell({
   workerName,
   invoice: inv,
   stampColumnReady,
+  prepCount,
+  prepLoadError,
 }: {
   workerId: string;
   workerName: string;
+  prepCount?: number; // この外国人の申請準備のリストの数（読めたとき）
+  prepLoadError?: string; // 申請準備のリストを読めなかったときの理由
+
   invoice: PermitInvoice;
   stampColumnReady: boolean; // 印紙代の列（0213）が読めたか
 }) {
@@ -29,6 +34,14 @@ export function PermitInvoiceCell({
         <Link href={prepDetailHref(workerId)} className="ml-1 font-bold text-brand underline">
           申請準備へ
         </Link>
+        {/* なぜ明細・印紙代の負担が出ないのかを分かるようにする（2026-12-06） */}
+        {prepLoadError ? (
+          <p className="mt-0.5 text-seal">申請準備のリストを読めませんでした: {prepLoadError}</p>
+        ) : prepCount === 0 ? (
+          <p className="mt-0.5 text-seal">この外国人の登録に申請準備がありません（別の登録にひもづいているかもしれません）</p>
+        ) : prepCount ? (
+          <p className="mt-0.5">申請準備 {prepCount}件（申請種別が未選択）</p>
+        ) : null}
       </td>
     );
   }
