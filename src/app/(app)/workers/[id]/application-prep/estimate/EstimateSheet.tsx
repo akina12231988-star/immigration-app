@@ -234,6 +234,7 @@ export function EstimateSheet({
                 <p>TEL {est.issuer.tel}</p>
                 <p>登録番号 {est.issuer.registrationNo}</p>
                 <p>登録番号（インボイス） {est.issuer.invoiceRegistrationNo}</p>
+                {est.issuer.placementLicense && <p>{est.issuer.placementLicense}</p>}
               </div>
               <div className="estimate-stamp shrink-0">
                 {/* 角印（帳票内のため next/image は使わない） */}

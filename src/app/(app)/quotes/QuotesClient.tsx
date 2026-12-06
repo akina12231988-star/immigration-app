@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { FilePlus2, Search } from "lucide-react";
+import { FilePlus2, Printer, Search } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { insertQuote } from "@/lib/supabase/queries/quotes";
 import { parseAmount } from "@/lib/organization-intake";
@@ -358,10 +358,18 @@ export function QuotesClient({
             {shown.map((q) => {
               const ev = latestQuoteEvent(q);
               return (
-                <li key={q.id}>
+                <li key={q.id} className="relative">
+                  {/* 開かずに印刷・PDF保存（見積書を開いて、そのまま印刷の画面を出す） */}
+                  <Link
+                    href={`/quotes/${q.id}?print=1`}
+                    className="absolute bottom-2 right-3 z-10 inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-brand bg-background px-2.5 text-xs font-bold text-brand hover:bg-brand/5"
+                  >
+                    <Printer size={13} />
+                    印刷・PDF保存
+                  </Link>
                   <Link
                     href={`/quotes/${q.id}`}
-                    className="flex flex-col gap-1 rounded-xl border border-border bg-background px-4 py-3 hover:bg-surface"
+                    className="flex flex-col gap-1 rounded-xl border border-border bg-background px-4 py-3 pr-36 hover:bg-surface"
                   >
                     <div className="flex flex-wrap items-center gap-2">
                       <QuoteStatusBadge status={q.status} />
