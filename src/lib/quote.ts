@@ -186,9 +186,39 @@ export function onlineFeeWithCharge(online: number, charge: number | null): numb
   return online + (charge && charge > 0 ? charge : 0);
 }
 
-// 見積書に印字する行（入れない行を外す）
-export function printedQuoteItems(items: QuoteItem[]): QuoteItem[] {
-  return items.filter((i) => i.on && (i.kind === "text" ? i.name.trim() !== "" : true));
+// 見積書に印字する行（入れない行を外す）。
+// products（商品項目）を渡したときは、商品項目に登録していない項目の行も外す（2026-12-06。
+// 商品項目に登録した項目だけを見積書に出す流れにするため）。null（0243 未適用・読めない）なら外さない
+export function printedQuoteItems(items: QuoteItem[], products?: QuoteProduct[] | null): QuoteItem[] {
+  const keys = products ? new Set(products.map(quoteItemKey)) : null;
+  return items.filter(
+    (i) => i.on && (i.kind === "text" ? i.name.trim() !== "" : !keys || keys.has(quoteItemKey(i))),
+  );
+}
+
+// 項目の行と商品項目を見比べる鍵（項目名・金額・単位・非課税・備考がすべて同じなら同じ商品項目）
+export function quoteItemKey(i: Pick<QuoteItem, "name" | "price" | "unit" | "taxFree" | "note">): string {
+  return JSON.stringify([i.name.trim(), i.price ?? null, i.unit.trim(), !!i.taxFree, i.note.trim()]);
+}
+
+// 保存済みの見積書の項目のうち、まだ商品項目に登録していないもの（同じ内容は1つにまとめる）。
+// 商品項目の画面の「保存済みの見積書から取り込む」で使う。分野はその項目が最初に出てきた見積書の分野
+export function productCandidatesFromQuotes(
+  quotes: Pick<QuoteRow, "items" | "field">[],
+  products: QuoteProduct[],
+): Omit<QuoteProduct, "id" | "sortOrder">[] {
+  const seen = new Set(products.map(quoteItemKey));
+  const out: Omit<QuoteProduct, "id" | "sortOrder">[] = [];
+  for (const q of quotes) {
+    for (const i of q.items) {
+      if (i.kind !== "item" || !i.name.trim()) continue;
+      const key = quoteItemKey(i);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ name: i.name.trim(), price: i.price, unit: i.unit.trim(), taxFree: !!i.taxFree, note: i.note.trim(), field: q.field ?? "" });
+    }
+  }
+  return out;
 }
 
 // 文字だけの行を新しく作る

@@ -27,6 +27,7 @@ import {
   QUOTE_STATUSES,
   quoteMatches,
   type QuoteItem,
+  type QuoteProduct,
   type QuoteRow,
 } from "@/lib/quote";
 
@@ -109,6 +110,7 @@ export function QuoteStatusBadge({ status }: { status: string }) {
 // 見積書の一覧と、新しい見積書の作成（宛先は登録済みの所属機関か手入力。項目はほかの見積書から複製できる）
 export function QuotesClient({
   initialQuotes,
+  initialProducts,
   loadError,
   organizations,
   initialOrgId,
@@ -116,6 +118,7 @@ export function QuotesClient({
   today,
 }: {
   initialQuotes: QuoteRow[];
+  initialProducts: QuoteProduct[] | null;
   loadError: string | null;
   organizations: QuoteOrgOption[];
   initialOrgId: string;
@@ -136,6 +139,7 @@ export function QuotesClient({
   // どんなお客様か（会社名がまだ分からないときの手がかり。見積書には印字しない）
   const [customerNote, setCustomerNote] = useState("");
   const [field, setField] = useState("");
+  const [products, setProducts] = useState<QuoteProduct[] | null>(initialProducts);
   const [fieldFilter, setFieldFilter] = useState("");
   const [copyFrom, setCopyFrom] = useState("");
   const [items, setItems] = useState<QuoteItem[]>(() => withSupportFee(defaultQuoteItems(), organizations.find((o) => o.id === initialOrgId)));
@@ -328,7 +332,7 @@ export function QuotesClient({
                   ))}
                 </select>
               </label>
-              <QuoteItemsEditor items={items} onChange={setItems} field={field} />
+              <QuoteItemsEditor items={items} onChange={setItems} products={products} onProductsChange={setProducts} field={field} />
             </div>
             {error && (
               <p role="alert" className="text-xs font-bold text-seal">

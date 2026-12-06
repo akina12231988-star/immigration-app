@@ -1,13 +1,13 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Plus, Save, Trash2 } from "lucide-react";
+import { Download, Plus, Save, Trash2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { deleteQuoteProduct, insertQuoteProduct, updateQuoteProduct } from "@/lib/supabase/queries/quotes";
 import { dbErrorMessage } from "@/lib/errors";
 import { parseAmount } from "@/lib/organization-intake";
 import { ONLINE_INDUSTRY_FIELDS } from "@/lib/application-copy";
-import { QUOTE_FIELD_MIGRATION, QUOTE_UNITS, sortQuoteProducts, type QuoteProduct } from "@/lib/quote";
+import { QUOTE_FIELD_MIGRATION, QUOTE_UNITS, quoteItemKey, quoteProductLabel, sortQuoteProducts, type QuoteProduct } from "@/lib/quote";
 
 const input = "min-h-[40px] rounded-lg border border-border bg-background px-2 text-sm";
 
@@ -19,10 +19,12 @@ const emptyDraft = (field = ""): Draft => ({ name: "", price: null, unit: "1人�
 // 見積書の項目の編集で「商品項目から追加」を選ぶと、ここで登録した内容がそのまま入る
 export function QuoteProductsClient({
   initial,
+  candidates,
   loadError,
   canEdit,
 }: {
   initial: QuoteProduct[];
+  candidates: Omit<QuoteProduct, "id" | "sortOrder">[]; // 保存済みの見積書にあって、まだ登録していない項目
   loadError: string | null;
   canEdit: boolean;
 }) {
@@ -32,6 +34,30 @@ export function QuoteProductsClient({
   const [fieldFilter, setFieldFilter] = useState("");
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  // 保存済みの見積書からの取り込み（はじめは全部選んでおく）
+  const [picked, setPicked] = useState<Set<number>>(() => new Set(candidates.map((_, i) => i)));
+  const registeredKeys = useMemo(() => new Set(rows.map(quoteItemKey)), [rows]);
+  const pending = candidates.map((c, i) => ({ c, i })).filter(({ c }) => !registeredKeys.has(quoteItemKey(c)));
+  const importPicked = async () => {
+    const list = pending.filter(({ i }) => picked.has(i));
+    if (list.length === 0) return;
+    setBusy(true);
+    setMessage(null);
+    let order = rows.reduce((m, r) => Math.max(m, r.sortOrder), 0);
+    const added: QuoteProduct[] = [];
+    try {
+      for (const { c } of list) {
+        order += 1;
+        added.push(await insertQuoteProduct(createClient(), { ...c, sortOrder: order }));
+      }
+      setMessage({ ok: true, text: `${added.length}件を商品項目に登録しました` });
+    } catch (e) {
+      setMessage({ ok: false, text: dbErrorMessage(e, QUOTE_FIELD_MIGRATION, "取り込みの途中で登録できませんでした") });
+    } finally {
+      setRows((prev) => [...prev, ...added]);
+      setBusy(false);
+    }
+  };
 
   const shown = useMemo(
     () => sortQuoteProducts(rows, fieldFilter).filter((p) => !fieldFilter || !p.field || p.field === fieldFilter),
@@ -160,7 +186,7 @@ export function QuoteProductsClient({
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-4 px-4 py-5 lg:px-8">
       <p className="text-xs text-muted">
-        見積書の項目を、金額・単位・非課税・備考まで登録しておけます。見積書の項目の編集で「商品項目から追加」を選ぶと、その内容がそのまま入ります。
+        見積書には、ここに登録した商品項目だけが出ます。項目を、金額・単位・非課税・備考まで登録しておけます。見積書の項目の編集で「商品項目から追加」を選ぶと、その内容がそのまま入ります。
         同じ項目名でも備考が違うもの（例: 特定技能総合保険の「会社負担のとき」「本人負担のとき」）は、別の行として登録してください。
         分野を選んだ商品項目は、その分野の見積書で先に出ます。
       </p>
@@ -173,6 +199,55 @@ export function QuoteProductsClient({
         <p role={message.ok ? "status" : "alert"} className={`text-xs font-bold ${message.ok ? "text-emerald-700" : "text-seal"}`}>
           {message.text}
         </p>
+      )}
+
+      {canEdit && pending.length > 0 && (
+        <section className="flex flex-col gap-2 rounded-2xl border border-brand/40 bg-brand/5 p-4">
+          <h2 className="text-sm font-bold">保存済みの見積書から取り込む（{pending.length}件）</h2>
+          <p className="text-xs text-muted">
+            これまでに保存した見積書（と新しい見積書の既定の項目）にあって、まだ商品項目に登録していない項目です。
+            商品項目に登録した項目だけが見積書に出るので、使うものにチェックを付けて登録してください。分野は、その項目が入っていた見積書の分野です。
+          </p>
+          <div className="flex gap-3 text-xs">
+            <button type="button" onClick={() => setPicked(new Set(pending.map(({ i }) => i)))} className="font-bold text-brand">
+              全部選ぶ
+            </button>
+            <button type="button" onClick={() => setPicked(new Set())} className="font-bold text-brand">
+              全部外す
+            </button>
+          </div>
+          <ul className="flex max-h-[360px] flex-col gap-1 overflow-y-auto">
+            {pending.map(({ c, i }) => (
+              <li key={i}>
+                <label className="flex items-start gap-2 rounded-lg bg-background px-2 py-1.5 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={picked.has(i)}
+                    onChange={(e) =>
+                      setPicked((prev) => {
+                        const next = new Set(prev);
+                        if (e.target.checked) next.add(i);
+                        else next.delete(i);
+                        return next;
+                      })
+                    }
+                    className="mt-0.5 h-4 w-4"
+                  />
+                  <span>{quoteProductLabel({ ...c, id: "", sortOrder: 0 })}</span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          <button
+            type="button"
+            onClick={() => void importPicked()}
+            disabled={busy || pending.every(({ i }) => !picked.has(i))}
+            className="inline-flex min-h-[40px] items-center gap-1 self-start rounded-xl bg-brand px-4 text-sm font-bold text-brand-foreground disabled:opacity-60"
+          >
+            <Download size={16} />
+            選んだ項目を商品項目に登録する
+          </button>
+        </section>
       )}
 
       {canEdit && (

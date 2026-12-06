@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ArrowDown, ArrowUp, BookmarkPlus, Copy, GripVertical, PackagePlus, Plus, Trash2, Type } from "lucide-react";
 import { parseAmount } from "@/lib/organization-intake";
 import {
@@ -11,13 +11,14 @@ import {
   QUOTE_FIELD_MIGRATION,
   QUOTE_UNITS,
   quoteItemFromProduct,
+  quoteItemKey,
   quoteProductLabel,
   sortQuoteProducts,
   type QuoteItem,
   type QuoteProduct,
 } from "@/lib/quote";
 import { createClient } from "@/lib/supabase/client";
-import { insertQuoteProduct, listQuoteProducts } from "@/lib/supabase/queries/quotes";
+import { insertQuoteProduct } from "@/lib/supabase/queries/quotes";
 import { dbErrorMessage } from "@/lib/errors";
 
 const input = "min-h-[40px] rounded-lg border border-border bg-background px-2 text-sm";
@@ -28,32 +29,24 @@ const input = "min-h-[40px] rounded-lg border border-border bg-background px-2 t
 export function QuoteItemsEditor({
   items,
   onChange,
+  products,
+  onProductsChange,
   field = "",
   canEdit = true,
 }: {
   items: QuoteItem[];
   onChange: (items: QuoteItem[]) => void;
+  // 商品項目（別画面で登録した項目）。null = 読めない（0243 未適用など）→ 選べず、未登録の印も出さない
+  products: QuoteProduct[] | null;
+  onProductsChange: (products: QuoteProduct[]) => void;
   field?: string; // 見積書の分野（その分野の商品項目を先に出す）
   canEdit?: boolean;
 }) {
-  // 商品項目（別画面で登録した項目）。読めないとき（0243 未適用など）は選べないだけ
-  const [products, setProducts] = useState<QuoteProduct[] | null>(null);
   const [productMsg, setProductMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    void Promise.resolve().then(() =>
-      listQuoteProducts(createClient())
-        .then((list) => {
-          if (!cancelled) setProducts(list);
-        })
-        .catch(() => {
-          if (!cancelled) setProducts(null);
-        }),
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const productKeys = products ? new Set(products.map(quoteItemKey)) : null;
+  // 商品項目に登録していない項目の行（見積書には出ない）
+  const isUnregistered = (it: QuoteItem) => !!productKeys && it.kind === "item" && !productKeys.has(quoteItemKey(it));
+  const unregisteredCount = items.filter((it) => it.on && isUnregistered(it)).length;
   const addProduct = (id: string) => {
     const p = products?.find((x) => x.id === id);
     if (p) onChange([...items, quoteItemFromProduct(p)]);
@@ -65,9 +58,7 @@ export function QuoteItemsEditor({
       setProductMsg({ ok: false, text: "項目名を入れてから登録してください" });
       return;
     }
-    const same = products?.find(
-      (p) => p.name === it.name.trim() && p.price === it.price && p.unit === it.unit && p.taxFree === it.taxFree && p.note === it.note,
-    );
+    const same = products?.find((p) => quoteItemKey(p) === quoteItemKey(it));
     if (same) {
       setProductMsg({ ok: true, text: `「${it.name}」は同じ内容で登録済みです` });
       return;
@@ -76,13 +67,13 @@ export function QuoteItemsEditor({
       const created = await insertQuoteProduct(createClient(), {
         name: it.name.trim(),
         price: it.price,
-        unit: it.unit,
+        unit: it.unit.trim(),
         taxFree: it.taxFree,
-        note: it.note,
+        note: it.note.trim(),
         field,
         sortOrder: (products?.length ?? 0) + 1,
       });
-      setProducts((prev) => [...(prev ?? []), created]);
+      onProductsChange([...(products ?? []), created]);
       setProductMsg({ ok: true, text: `「${it.name}」を商品項目に登録しました${field ? `（${field}）` : ""}` });
     } catch (e) {
       setProductMsg({ ok: false, text: dbErrorMessage(e, QUOTE_FIELD_MIGRATION, "商品項目に登録できませんでした") });
@@ -114,6 +105,11 @@ export function QuoteItemsEditor({
           左のチェックが付いた行だけ見積書に入ります（{onCount}/{items.length}行）。金額を空欄にすると「—」と印字します（実費・ご相談など）。
           左端の ⋮⋮ をつかんでドラッグすると、行を並べ替えられます。右の複製ボタンで同じ行をすぐ下に、しおりのボタンでその行を商品項目に登録できます。
         </span>
+        {unregisteredCount > 0 && (
+          <span className="w-full font-bold text-seal">
+            商品項目に登録していない項目が {unregisteredCount} 行あります（赤い行）。商品項目に登録した項目だけが見積書に出ます。
+          </span>
+        )}
         <button type="button" onClick={() => onChange(items.map((i) => ({ ...i, on: true })))} className="font-bold text-brand">
           全部入れる
         </button>
@@ -135,7 +131,9 @@ export function QuoteItemsEditor({
             if (dragFrom !== null && dragFrom !== i) onChange(moveListItem(items, dragFrom, i));
             endDrag();
           }}
-          className={`flex flex-col gap-1.5 rounded-xl border p-2 ${it.on ? "border-brand/40 bg-background" : "border-border bg-surface opacity-60"} ${
+          className={`flex flex-col gap-1.5 rounded-xl border p-2 ${
+            it.on ? (isUnregistered(it) ? "border-seal/60 bg-seal/5" : "border-brand/40 bg-background") : "border-border bg-surface opacity-60"
+          } ${
             dragFrom === i ? "opacity-40" : ""
           } ${dragOver === i && dragFrom !== null && dragFrom !== i ? (dragFrom < i ? "border-b-4 border-b-brand" : "border-t-4 border-t-brand") : ""}`}
         >
@@ -212,6 +210,12 @@ export function QuoteItemsEditor({
               <Trash2 size={14} />
             </button>
           </div>
+          {isUnregistered(it) && (
+            <p className="pl-7 text-[11px] font-bold text-seal">
+              商品項目に登録していないため、見積書には出ません。
+              {canEdit ? "右のしおりのボタンで登録するか、「商品項目から追加」で選び直してください。" : ""}
+            </p>
+          )}
           {it.kind === "item" && (
             <div className="flex flex-wrap items-center gap-1.5 pl-7">
               <input

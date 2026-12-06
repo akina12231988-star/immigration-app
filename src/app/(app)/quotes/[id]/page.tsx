@@ -1,7 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getMyProfile } from "@/lib/supabase/queries/profiles";
-import { getQuote, listQuoteAttachments, listQuotes } from "@/lib/supabase/queries/quotes";
+import { getQuote, listQuoteAttachments, listQuoteProducts, listQuotes } from "@/lib/supabase/queries/quotes";
 import { listOrganizations } from "@/lib/supabase/queries/organizations";
 import { getAppSetting } from "@/lib/supabase/queries/app-settings";
 import { CUSTODIAN_SETTING_KEY, mergeCustodianInfo } from "@/lib/custody";
@@ -20,11 +20,13 @@ export default async function QuotePage({ params }: { params: Promise<{ id: stri
 
   const quote = await getQuote(supabase, id).catch(() => null);
   if (!quote) notFound();
-  const [others, organizations, custodianSetting, attachments] = await Promise.all([
+  const [others, organizations, custodianSetting, attachments, products] = await Promise.all([
     listQuotes(supabase).catch(() => []),
     listOrganizations(supabase).catch(() => []),
     getAppSetting<Record<string, unknown>>(supabase, CUSTODIAN_SETTING_KEY).catch(() => null),
     listQuoteAttachments(supabase).catch(() => []),
+    // 商品項目（0243 未適用なら null。そのときは登録の有無で行を外さない）
+    listQuoteProducts(supabase).catch(() => null),
   ]);
 
   return (
@@ -40,6 +42,7 @@ export default async function QuotePage({ params }: { params: Promise<{ id: stri
         repName: normalizeOrganizationIntake(o.intake).rep_name,
       }))}
       attachmentLibrary={attachments}
+      initialProducts={products}
       custodian={mergeCustodianInfo(custodianSetting)}
       canEdit={me.role !== "viewer"}
       today={todayStr()}

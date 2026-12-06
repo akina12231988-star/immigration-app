@@ -18,6 +18,8 @@ import {
   quoteProductLabel,
   sortQuoteProducts,
   type QuoteProduct,
+  productCandidatesFromQuotes,
+  type QuoteItem,
 } from "./quote";
 
 describe("見積書（新規のお客様）", () => {
@@ -145,5 +147,25 @@ describe("商品項目（quote_products）", () => {
   it("見積書の分野を読む（列が無ければ空）", () => {
     expect(normalizeQuoteRow({ id: "1", field: "農業" }).field).toBe("農業");
     expect(normalizeQuoteRow({ id: "1" }).field).toBe("");
+  });
+});
+
+describe("商品項目に登録した項目だけを見積書に出す", () => {
+  const item = (name: string, note = ""): QuoteItem => ({ kind: "item", on: true, name, price: 1000, unit: "1人あたり", taxFree: false, note });
+  const prod = (name: string, note = ""): QuoteProduct => ({ id: name + note, name, price: 1000, unit: "1人あたり", taxFree: false, note, field: "", sortOrder: 0 });
+  it("登録していない項目の行は外し、文字の行は残す。商品項目が読めないときは外さない", () => {
+    const items: QuoteItem[] = [newQuoteTextRow("見出し"), item("A"), item("B"), item("A", "別の備考")];
+    expect(printedQuoteItems(items, [prod("A")]).map((i) => i.name + i.note)).toEqual(["見出し", "A"]);
+    expect(printedQuoteItems(items, null)).toHaveLength(4);
+  });
+  it("保存済みの見積書から、未登録の項目を重ねずに集める", () => {
+    const quotes = [
+      { items: [item("A"), item("B"), newQuoteTextRow("見出し")], field: "農業" },
+      { items: [item("B"), item("C", "更新のとき")], field: "" },
+    ];
+    expect(productCandidatesFromQuotes(quotes, [prod("A")]).map((c) => `${c.name}|${c.note}|${c.field}`)).toEqual([
+      "B||農業",
+      "C|更新のとき|",
+    ]);
   });
 });
