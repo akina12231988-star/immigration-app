@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  moveListItem,
   defaultQuoteItems,
   latestOnlineFee,
   newQuoteItemRow,
@@ -93,5 +94,14 @@ describe("見積書（新規のお客様）", () => {
     expect(quoteMatches(q, "株式会社B")).toBe(false);
     expect(q.status).toBe("作成中");
     expect(q.show_stamp_table).toBe(true);
+  });
+});
+
+describe("moveListItem（ドラッグで並べ替え）", () => {
+  it("下へ・上へ動かせる。範囲外や同じ位置はそのまま", () => {
+    expect(moveListItem(["a", "b", "c", "d"], 0, 2)).toEqual(["b", "c", "a", "d"]);
+    expect(moveListItem(["a", "b", "c", "d"], 3, 0)).toEqual(["d", "a", "b", "c"]);
+    expect(moveListItem(["a", "b"], 1, 1)).toEqual(["a", "b"]);
+    expect(moveListItem(["a", "b"], 0, 5)).toEqual(["a", "b"]);
   });
 });
