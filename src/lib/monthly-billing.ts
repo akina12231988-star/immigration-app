@@ -154,6 +154,41 @@ export function referralBilledOnPatch(
   return invoiceBilledOn(month) || null;
 }
 
+// 紹介手数料の入金日を、所属機関の請求・入金の記録（org_invoices）から自動で引く（2026-12-06）。
+// 紹介手数料は所属機関への月々の請求書にまとめて請求しているため、
+// 紹介手数料の請求年月日と同じ請求日の、その機関の請求が全額入金済みなら、その入金日を入金年月日にする。
+// fees は「外国人|所属機関」の鍵（referralWorkerOrgKey）→ 紹介手数料。
+// 返すのは 鍵 → 入金日（入金済み・請求年月日が空・機関が分からない手数料は対象外）
+export interface PaidInvoiceLike {
+  organization_id: string;
+  month: string;
+  billed_on: string | null;
+  amount: number;
+  paid: number;
+  paid_on: string | null;
+}
+export function referralPaidOnFromInvoices(
+  fees: Record<string, { billedOn: string | null; paidOn: string | null }>,
+  invoices: PaidInvoiceLike[],
+): Record<string, string> {
+  const paidByOrgBilled = new Map<string, string>();
+  for (const inv of invoices) {
+    if (!inv.paid_on || !(inv.amount > 0) || inv.paid < inv.amount) continue;
+    const billed = inv.billed_on || invoiceBilledOn(inv.month);
+    if (!billed) continue;
+    paidByOrgBilled.set(`${inv.organization_id}|${billed}`, inv.paid_on);
+  }
+  const out: Record<string, string> = {};
+  for (const [key, fee] of Object.entries(fees)) {
+    if (fee.paidOn || !fee.billedOn) continue;
+    const orgId = key.slice(key.indexOf("|") + 1);
+    if (!orgId) continue;
+    const paidOn = paidByOrgBilled.get(`${orgId}|${fee.billedOn}`);
+    if (paidOn) out[key] = paidOn;
+  }
+  return out;
+}
+
 // 支払期限は請求日と同じ月の末日。例: 対象月 2026-06 → 支払期限 2026-07-31
 export function invoiceDueOn(month: string): string {
   const billed = invoiceBilledOn(month);

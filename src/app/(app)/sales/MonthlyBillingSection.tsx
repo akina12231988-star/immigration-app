@@ -2,7 +2,7 @@
 
 import { effectiveResidencePeriod } from "@/lib/residence-card";
 import { listSupportEnds } from "@/lib/supabase/queries/support-end";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -94,6 +94,7 @@ import {
   listOrgInvoices,
   listOrgInvoicesByMonth,
   listUnpaidInvoiceOrgIds,
+  listPaidOrgInvoices,
   stampOrgInvoice,
   updateOrgInvoice,
   upsertOrgInvoice,
@@ -123,6 +124,7 @@ import {
   daysText,
   invoiceBilledOn,
   referralBilledOnPatch,
+  referralPaidOnFromInvoices,
   invoiceDueOn,
   isMonthStr,
   leftThisMonthRows,
@@ -1095,6 +1097,46 @@ export function MonthlyBillingSection({
     }
   };
 
+  // 紹介手数料の請求年月日と同じ請求日の、その機関の請求（請求・入金の記録）が全額入金済みなら、
+  // その入金日を紹介手数料の入金年月日として自動で記録する（2026-12-06）。
+  // 入金を記録したら（unpaidReloadKey）読み込み直す
+  const [paidInvoices, setPaidInvoices] = useState<Awaited<ReturnType<typeof listPaidOrgInvoices>> | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.resolve().then(() =>
+      listPaidOrgInvoices(createClient())
+        .then((rows) => {
+          if (!cancelled) setPaidInvoices(rows);
+        })
+        .catch(() => undefined), // 読めなくても名簿は使える（自動で入らないだけ）
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [unpaidReloadKey]);
+  const autoPaidTried = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!paidInvoices) return;
+    const matches = Object.entries(referralPaidOnFromInvoices(referralFees, paidInvoices)).filter(
+      ([key, paidOn]) => !autoPaidTried.current.has(`${key}|${paidOn}`),
+    );
+    if (matches.length === 0) return;
+    for (const [key, paidOn] of matches) autoPaidTried.current.add(`${key}|${paidOn}`); // 失敗しても繰り返さない
+    setReferralFees((prev) => {
+      const next = { ...prev };
+      for (const [key, paidOn] of matches) if (next[key]) next[key] = { ...next[key], paidOn };
+      return next;
+    });
+    for (const [key, paidOn] of matches) {
+      const fee = referralFees[key];
+      if (!fee) continue;
+      void updateReferralFee(createClient(), fee.feeId, { paid_on: paidOn }).catch((err) => {
+        setReferralFees((prev) => ({ ...prev, [key]: fee })); // 失敗したら戻す
+        setError(errorMessage(err, "紹介手数料の入金の自動記録に失敗しました"));
+      });
+    }
+  }, [paidInvoices, referralFees]);
+
   const [regBusyId, setRegBusyId] = useState<string | null>(null);
 
   // メモ（請求しない理由）だけを取り出したもの（worker_id → メモ）。請求書PDFの照合で使う
@@ -1444,7 +1486,8 @@ export function MonthlyBillingSection({
     try {
       await updateOrgInvoice(createClient(), id, patch);
       // 入金や金額を書き換えたら「未入金あり」の表示も読み込み直す
-      if (patch.paid !== undefined || patch.amount !== undefined) {
+      // （入金日を変えたときも、紹介手数料の入金日の自動記録のために読み込み直す）
+      if (patch.paid !== undefined || patch.amount !== undefined || patch.paid_on !== undefined) {
         setUnpaidReloadKey((k) => k + 1);
       }
     } catch (err) {

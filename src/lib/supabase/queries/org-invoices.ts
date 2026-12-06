@@ -18,6 +18,18 @@ export async function listOrgInvoices(
   return (data as OrgInvoice[]) ?? [];
 }
 
+// 入金日が入っている請求の記録（全機関）。紹介手数料の入金日を自動で入れるために使う
+export async function listPaidOrgInvoices(
+  supabase: SupabaseClient,
+): Promise<Pick<OrgInvoice, "organization_id" | "month" | "billed_on" | "amount" | "paid" | "paid_on">[]> {
+  const { data, error } = await supabase
+    .from("org_invoices")
+    .select("organization_id, month, billed_on, amount, paid, paid_on")
+    .not("paid_on", "is", null);
+  if (error) throw error;
+  return (data as Pick<OrgInvoice, "organization_id" | "month" | "billed_on" | "amount" | "paid" | "paid_on">[]) ?? [];
+}
+
 // ---- 請求書を作成したか・督促状を発行したか（月末の作業の進み具合の確認用） ----
 
 // 一覧に出すのは進み具合の判断に要る列だけ（機関が多いので軽く保つ）
