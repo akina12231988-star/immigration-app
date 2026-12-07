@@ -394,6 +394,11 @@ describe("支援区分が理由で名簿に載らない人", () => {
     expect(isSupportScopeMissing(base, MONTH)).toBe(false);
     expect(isSupportScopeMissing({ ...w, residence_permit_date: "2026-08-01" }, MONTH)).toBe(false);
     expect(isSupportScopeMissing({ ...w, residence_status: "特定技能2号" }, MONTH)).toBe(false);
+    // 所属機関が未設定・雇用開始日が対象月より後の人は、まだ雇用開始前なので挙げない（理由の一覧には出る）
+    expect(isSupportScopeMissing({ ...w, current_organization_id: null }, MONTH)).toBe(false);
+    expect(billingExclusionReason({ ...w, current_organization_id: null }, MONTH)).not.toBeNull();
+    expect(isSupportScopeMissing({ ...w, employment_start_on: "2026-08-01" }, MONTH)).toBe(false);
+    expect(isSupportScopeMissing({ ...w, employment_start_on: "2026-07-31" }, MONTH)).toBe(true);
   });
 
   it("支援対象外も同じように出す（変え忘れを拾うため）", () => {
