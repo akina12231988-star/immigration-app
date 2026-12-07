@@ -498,7 +498,9 @@ export function MonthlyBillingSection({
     [merged, month, orgNameById],
   );
   const [showExcluded, setShowExcluded] = useState(false);
-  // 支援区分（申請準備中の状態）の変え忘れで名簿に載っていない人。請求漏れになるので、たたまずに出す
+  // 変え忘れの一覧はふだん閉じておき、見出し（人数）だけ出す
+  const [showSupportMissing, setShowSupportMissing] = useState(false);
+  // 支援区分（申請準備中の状態）の変え忘れで名簿に載っていない人。請求漏れになるので目立つ枠で出す（一覧は開閉できる）
   const supportMissing = useMemo(
     () => excluded.filter(({ worker }) => isSupportScopeMissing(worker, month)),
     [excluded, month],
@@ -1865,36 +1867,45 @@ export function MonthlyBillingSection({
             在留資格・許可日は名簿に載る条件を満たしているので、請求漏れにならないよう目立たせてその場で直せるようにする */}
         {supportMissing.length > 0 && (
           <div className="mt-3 rounded-xl border border-status-notice-fg/30 bg-status-notice-bg p-3 text-xs text-status-notice-fg">
-            <p className="font-bold">
+            <button
+              type="button"
+              onClick={() => setShowSupportMissing((v) => !v)}
+              aria-expanded={showSupportMissing}
+              className="flex w-full items-center gap-1 text-left font-bold"
+            >
+              {showSupportMissing ? <ChevronDown size={14} className="shrink-0" /> : <ChevronRight size={14} className="shrink-0" />}
               ⚠ 状態・支援区分の変え忘れで名簿に載っていない人が {supportMissing.length}名います（{monthLabel(month)}に在留していて、請求の対象になる在留資格の人です）
-            </p>
-            <ul className="mt-2 space-y-1.5">
-              {supportMissing.map(({ worker, reason }) => (
-                <li key={worker.id} className="flex flex-wrap items-center gap-2">
-                  <Link
-                    href={`/workers/${worker.id}`}
-                    className="font-bold underline-offset-2 hover:underline"
-                  >
-                    {worker.name}
-                  </Link>
-                  <span>
-                    （{orgNameById.get(worker.current_organization_id ?? "") ?? "所属機関未設定"}）… {reason}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={supportFixBusy === worker.id}
-                    onClick={() => void fixSupportScope(worker)}
-                    className="rounded-lg border border-current px-2 py-0.5 font-bold disabled:opacity-50"
-                  >
-                    {supportFixBusy === worker.id
-                      ? "保存中…"
-                      : worker.status === "申請準備中"
-                        ? "在籍中・支援対象にする"
-                        : "支援対象にする"}
-                  </button>
-                </li>
-              ))}
-            </ul>
+              <span className="ml-auto shrink-0 font-normal underline">{showSupportMissing ? "閉じる" : "開く"}</span>
+            </button>
+            {showSupportMissing && (
+              <ul className="mt-2 space-y-1.5">
+                {supportMissing.map(({ worker, reason }) => (
+                  <li key={worker.id} className="flex flex-wrap items-center gap-2">
+                    <Link
+                      href={`/workers/${worker.id}`}
+                      className="font-bold underline-offset-2 hover:underline"
+                    >
+                      {worker.name}
+                    </Link>
+                    <span>
+                      （{orgNameById.get(worker.current_organization_id ?? "") ?? "所属機関未設定"}）… {reason}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={supportFixBusy === worker.id}
+                      onClick={() => void fixSupportScope(worker)}
+                      className="rounded-lg border border-current px-2 py-0.5 font-bold disabled:opacity-50"
+                    >
+                      {supportFixBusy === worker.id
+                        ? "保存中…"
+                        : worker.status === "申請準備中"
+                          ? "在籍中・支援対象にする"
+                          : "支援対象にする"}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
 
