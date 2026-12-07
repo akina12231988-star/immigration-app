@@ -55,7 +55,7 @@ import { stampFeePayerLabel } from "@/lib/stamp-fee";
 import { normalizeOrganizationIntake } from "@/lib/organization-intake";
 import { Button } from "@/components/ui/Button";
 import { createClient } from "@/lib/supabase/client";
-import { setWorkerRecurringSalesNo } from "@/lib/supabase/queries/workers";
+import { setWorkerRecurringSalesNo, updateWorker } from "@/lib/supabase/queries/workers";
 import { updateOrganization } from "@/lib/supabase/queries/organizations";
 import {
   listGrantedPermits,
@@ -122,6 +122,8 @@ import {
 import { reminderTotal, type ReminderInvoiceRow } from "@/lib/reminder-letter";
 import {
   billingExclusionReason,
+  isSupportScopeMissing,
+  supportScopeFixPatch,
   currentMonth,
   daysText,
   invoiceBilledOn,
@@ -397,10 +399,15 @@ export function MonthlyBillingSection({
     };
   }, []);
 
+  // 支援区分の変え忘れをこの画面で直した人（保存した内容を名簿にすぐ反映する）
+  const [supportFixes, setSupportFixes] = useState<Record<string, ReturnType<typeof supportScopeFixPatch>>>({});
+  const [supportFixBusy, setSupportFixBusy] = useState<string | null>(null);
+
   // 定期売上No. は画面で編集した内容を優先して集計に反映する
   const merged = useMemo(
     () =>
-      workers.map((w) => {
+      workers.map((w0) => {
+        const w = supportFixes[w0.id] ? { ...w0, ...supportFixes[w0.id] } : w0;
         const withNo =
           salesNos[w.id] === undefined ? w : { ...w, recurring_sales_no: salesNos[w.id] };
         const next = supportEndedOn[w.id] ? { ...withNo, support_ended_on: supportEndedOn[w.id] } : withNo;
@@ -430,7 +437,7 @@ export function MonthlyBillingSection({
           residence_status: asOf.visa || next.residence_status,
         });
       }),
-    [workers, salesNos, permitHistory, month, supportEndedOn],
+    [workers, supportFixes, salesNos, permitHistory, month, supportEndedOn],
   );
   // 支援代（月額）もこのページで登録した内容を優先して集計に反映する
   const mergedOrgs = useMemo(
@@ -491,6 +498,25 @@ export function MonthlyBillingSection({
     [merged, month, orgNameById],
   );
   const [showExcluded, setShowExcluded] = useState(false);
+  // 支援区分（申請準備中の状態）の変え忘れで名簿に載っていない人。請求漏れになるので、たたまずに出す
+  const supportMissing = useMemo(
+    () => excluded.filter(({ worker }) => isSupportScopeMissing(worker, month)),
+    [excluded, month],
+  );
+  async function fixSupportScope(worker: BillingWorker) {
+    const patch = supportScopeFixPatch(worker);
+    const what = patch.status ? "状態を「在籍中」・支援区分を「支援対象」" : "支援区分を「支援対象」";
+    if (!window.confirm(`${worker.name} さんの${what}にします。よろしいですか？`)) return;
+    setSupportFixBusy(worker.id);
+    try {
+      await updateWorker(createClient(), worker.id, patch);
+      setSupportFixes((prev) => ({ ...prev, [worker.id]: patch }));
+    } catch (err) {
+      setError(errorMessage(err, "状態・支援区分の保存に失敗しました"));
+    } finally {
+      setSupportFixBusy(null);
+    }
+  }
 
   // 当月に在留許可が下りた人・当月に退職した人（所属機関をまたいだ一覧）。
   // エクセルの「当月許可者」「当月退職者」シートと同じ中身を画面でも見られるようにする
@@ -1833,6 +1859,43 @@ export function MonthlyBillingSection({
               {billing.unpriced.length > 5 && " ほか"}）。 所属機関の情報に支援代を登録してください。
             </span>
           </p>
+        )}
+
+        {/* 支援区分の変え忘れ（申請準備中・支援開始前のまま）で名簿に載っていない人。
+            在留資格・許可日は名簿に載る条件を満たしているので、請求漏れにならないよう目立たせてその場で直せるようにする */}
+        {supportMissing.length > 0 && (
+          <div className="mt-3 rounded-xl border border-status-notice-fg/30 bg-status-notice-bg p-3 text-xs text-status-notice-fg">
+            <p className="font-bold">
+              ⚠ 状態・支援区分の変え忘れで名簿に載っていない人が {supportMissing.length}名います（{monthLabel(month)}に在留していて、請求の対象になる在留資格の人です）
+            </p>
+            <ul className="mt-2 space-y-1.5">
+              {supportMissing.map(({ worker, reason }) => (
+                <li key={worker.id} className="flex flex-wrap items-center gap-2">
+                  <Link
+                    href={`/workers/${worker.id}`}
+                    className="font-bold underline-offset-2 hover:underline"
+                  >
+                    {worker.name}
+                  </Link>
+                  <span>
+                    （{orgNameById.get(worker.current_organization_id ?? "") ?? "所属機関未設定"}）… {reason}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={supportFixBusy === worker.id}
+                    onClick={() => void fixSupportScope(worker)}
+                    className="rounded-lg border border-current px-2 py-0.5 font-bold disabled:opacity-50"
+                  >
+                    {supportFixBusy === worker.id
+                      ? "保存中…"
+                      : worker.status === "申請準備中"
+                        ? "在籍中・支援対象にする"
+                        : "支援対象にする"}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
 
         {/* 支援対象なのに名簿に載っていない人（理由つき）。「なぜ出てこない？」の確認用 */}
