@@ -87,15 +87,33 @@ export function isWorkerInReview(
   // 審査は終わっているので、前に入れた「審査中」の文字ではバッジを出さない
   latest?: { status: string; applicationDate?: string | null } | null,
 ): boolean {
-  if (hasInReviewApplication) return true;
-  if (isBridgeVisa(worker.residence_status)) return false;
+  return inReviewReason(worker, situationShown, hasInReviewApplication, latest) !== null;
+}
+
+// 「審査中」と判定する理由（審査中でなければ null）。判定は isWorkerInReview と同じ。
+// 外国人詳細で「なぜ在籍中にしていないか」を出すのに使う
+export function inReviewReason(
+  worker: {
+    residence_status?: string | null;
+    residence_permit_date?: string | null;
+    residence_renewal_status?: string | null;
+    current_situation?: string | null;
+  },
+  situationShown: string,
+  hasInReviewApplication: boolean,
+  latest?: { status: string; applicationDate?: string | null } | null,
+): string | null {
+  if (hasInReviewApplication) return "入管申請の記録に審査中（申請済・LINE報告済・通知書到着）の申請があります";
+  if (isBridgeVisa(worker.residence_status)) return null;
   if (latest && (latest.status === "許可済" || latest.status === "在留カード受領")) {
     const p = (worker.residence_permit_date ?? "").trim();
     const d = (latest.applicationDate ?? "").trim();
-    if (!p || !d || p >= d) return false;
+    if (!p || !d || p >= d) return null;
   }
-  if (worker.residence_renewal_status === "審査中") return true;
-  return /審査中/.test(situationShown || worker.current_situation || "");
+  if (worker.residence_renewal_status === "審査中") return "在留更新の対応状況が「審査中」になっています";
+  const situation = situationShown || worker.current_situation || "";
+  if (/審査中/.test(situation)) return `只今の状況が「${situation}」になっています`;
+  return null;
 }
 
 // 外国人詳細の見出しに青い「審査中」を出すか（その人の申請の一覧から判定する）
@@ -110,6 +128,25 @@ export function workerShowsInReview(
   applications: Pick<Application, "status" | "approved" | "withdrawnOn" | "applicationDate">[], // 申請日の新しい順
 ): boolean {
   return isWorkerInReview(
+    worker,
+    situationShown,
+    applications.some((a) => isInReviewApplication(a) && !reviewSettledByPermit(a, worker.residence_permit_date)),
+    applications[0] ?? null,
+  );
+}
+
+// 外国人詳細の「審査中」の理由（workerShowsInReview と同じ判定。審査中でなければ null）
+export function workerInReviewReason(
+  worker: {
+    residence_status?: string | null;
+    residence_permit_date?: string | null;
+    residence_renewal_status?: string | null;
+    current_situation?: string | null;
+  },
+  situationShown: string,
+  applications: Pick<Application, "status" | "approved" | "withdrawnOn" | "applicationDate">[], // 申請日の新しい順
+): string | null {
+  return inReviewReason(
     worker,
     situationShown,
     applications.some((a) => isInReviewApplication(a) && !reviewSettledByPermit(a, worker.residence_permit_date)),

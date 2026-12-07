@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   billingExclusionReason,
+  isSupportScopeMissing,
+  supportScopeFixPatch,
   billingRowFor,
   currentMonth,
   currentOrgLeavingOn,
@@ -378,6 +380,20 @@ describe("支援区分が理由で名簿に載らない人", () => {
     expect(billingExclusionReason({ ...base, support: "支援開始前" }, MONTH)).toBe(
       "支援区分が「支援開始前」のまま（請求するなら「支援対象」に変えてください）",
     );
+  });
+
+  it("申請準備中のまま（特定活動の移行準備で働き始めた人など）は、在籍中にするよう出して、目立たせる対象にする", () => {
+    const w = { ...base, status: "申請準備中" as const, support: "支援開始前" as const, residence_status: "特定活動(特定技能1号移行準備)" };
+    expect(billingExclusionReason(w, MONTH)).toBe(
+      "状態が「申請準備中」・支援区分が「支援開始前」のまま（働き始めているなら「在籍中」・「支援対象」に変えてください）",
+    );
+    expect(isSupportScopeMissing(w, MONTH)).toBe(true);
+    expect(supportScopeFixPatch(w)).toEqual({ status: "在籍中", support: "支援対象" });
+    expect(supportScopeFixPatch({ status: "在籍中" })).toEqual({ support: "支援対象" });
+    // 名簿に載る人・許可日が対象月より後の人・2号の人は対象にしない
+    expect(isSupportScopeMissing(base, MONTH)).toBe(false);
+    expect(isSupportScopeMissing({ ...w, residence_permit_date: "2026-08-01" }, MONTH)).toBe(false);
+    expect(isSupportScopeMissing({ ...w, residence_status: "特定技能2号" }, MONTH)).toBe(false);
   });
 
   it("支援対象外も同じように出す（変え忘れを拾うため）", () => {

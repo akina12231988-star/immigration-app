@@ -92,3 +92,26 @@ export function supportScopeReason(
   }
   return `${s}のため`;
 }
+
+// 「申請準備中」のまま在籍中にしていない理由（外国人詳細に出す）。
+// 働ける在留資格（特定技能・特定活動〔特定技能の移行準備〕）なのに申請準備中の人だけが対象。
+// 技能実習などの人は、これから申請する段階なので出さない（null）。
+// 在籍中にできる条件がそろっているとき（開いたときに自動で在籍中にする）も null
+export function enrollBlockedReasons(input: {
+  status: WorkerStatus | string | null | undefined;
+  residenceStatus: string | null | undefined;
+  hasOrganization: boolean;
+  employmentStart: string; // 今の所属機関での雇用開始日（無ければ ''）
+  today: string;
+  inReviewReason: string | null; // 審査中と判定している理由（審査中でなければ null）
+}): string[] | null {
+  if (input.status !== "申請準備中") return null;
+  const s = (input.residenceStatus ?? "").normalize("NFKC");
+  if (!/特定技能/.test(s)) return null;
+  const reasons: string[] = [];
+  if (!input.hasOrganization) reasons.push("現在の所属機関が未登録です");
+  if (!input.employmentStart) reasons.push("今の所属機関での雇用開始日が未登録です");
+  else if (input.employmentStart > input.today) reasons.push(`雇用開始日（${input.employmentStart}）がまだ先です`);
+  if (input.inReviewReason) reasons.push(`審査中と判定しています（${input.inReviewReason}）`);
+  return reasons.length > 0 ? reasons : null;
+}

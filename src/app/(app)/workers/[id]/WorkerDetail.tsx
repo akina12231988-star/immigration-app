@@ -102,7 +102,7 @@ import {
   WorkerStatusBadge,
   isCanceledWorker,
 } from "@/components/workers/badges";
-import { workerShowsInReview } from "@/lib/renewal-filter";
+import { workerInReviewReason } from "@/lib/renewal-filter";
 import {
   calcDocumentTotal,
   calcSsw,
@@ -139,7 +139,7 @@ import {
   changedFieldCount,
   workerFieldString,
 } from "@/lib/worker-inline-edit";
-import { employmentStartPatch, suggestSupportScope, type EnrollPatch } from "@/lib/worker-support";
+import { employmentStartPatch, enrollBlockedReasons, suggestSupportScope, type EnrollPatch } from "@/lib/worker-support";
 import {
   RESIDENCE_PERIODS,
   cardFaceDate,
@@ -311,7 +311,8 @@ export function WorkerDetail({
   const autoSituationValue = autoSituation(worker.residence_status, applications[0] ?? null);
   // 入管で審査中か（見出しの青い「審査中」。審査中なら「申請準備中」の状態バッジは出さない）。
   // 一覧のカードと同じ判定・同じ只今の状況の文を使う
-  const inReview = workerShowsInReview(worker, shownSituation(worker, applications[0] ?? null), applications);
+  const inReviewWhy = workerInReviewReason(worker, shownSituation(worker, applications[0] ?? null), applications);
+  const inReview = inReviewWhy !== null;
 
   // 特定技能総合保険の負担区分（現在の所属機関の設定）。
   // 外国人負担の場合は、本人が自己負担加入を希望したときだけリンク先・有効期限を表示する
@@ -341,6 +342,15 @@ export function WorkerDetail({
   // 入管で審査中（許可前）の人と、雇用開始日がまだ先の人は在籍中にしない（2026-12-06）。
   // 転職・新規の申請中に予定の雇用開始日を入れると、開いただけで在籍中になっていたため
   const enrollOnOpenBlocked = inReview || (!!currentOrgStart && currentOrgStart > today);
+  // 働ける在留資格なのに申請準備中のまま、在籍中にしていない理由（請求書作成の名簿から漏れないように知らせる）
+  const enrollBlocked = enrollBlockedReasons({
+    status: worker.status,
+    residenceStatus: worker.residence_status,
+    hasOrganization: !!worker.current_organization_id,
+    employmentStart: currentOrgStart,
+    today,
+    inReviewReason: inReviewWhy,
+  });
   useEffect(() => {
     if (!canEdit || autoEnrollRan.current || enrollOnOpenBlocked) return;
     const auto = employmentStartPatch(
@@ -752,6 +762,26 @@ export function WorkerDetail({
             : ""}
           に変更しました。違うときは「編集」から直してください。
         </p>
+      )}
+
+      {!autoEnrolled && enrollBlocked && (
+        <div
+          role="status"
+          className="rounded-lg border border-status-notice-fg/30 bg-status-notice-bg px-3 py-2 text-sm text-status-notice-fg"
+        >
+          <p className="font-bold">
+            在留資格が「{worker.residence_status}」ですが、状態が「申請準備中」のままです（請求書作成の名簿に載りません）。
+            次の理由で在籍中にしていません:
+          </p>
+          <ul className="mt-1 list-disc pl-5">
+            {enrollBlocked.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+          <p className="mt-1 text-xs">
+            働き始めているなら、所属機関・雇用開始日を入れるか、「編集」で状態を「在籍中」・支援区分を「支援対象」にしてください。
+          </p>
+        </div>
       )}
 
       {/* バッジと操作ボタン。下へスクロールしてもヘッダーの真下に固定する

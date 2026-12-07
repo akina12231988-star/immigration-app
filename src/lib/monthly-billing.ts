@@ -322,14 +322,10 @@ export function billingExclusionReason(worker: BillingWorker, month: string): st
   const { from, to } = monthRange(month);
 
   if (worker.support !== "支援対象") {
-    const leftCurrent = currentOrgLeavingOn(worker);
-    const otherConditionsOk =
-      isBillableResidence(worker.residence_status) &&
-      residedInMonth(worker, to) &&
-      !(leftCurrent && leftCurrent < from);
-    return otherConditionsOk
-      ? `支援区分が「${worker.support}」のまま（請求するなら「支援対象」に変えてください）`
-      : null;
+    if (!billableExceptSupport(worker, month)) return null;
+    return worker.status === "申請準備中"
+      ? `状態が「申請準備中」・支援区分が「${worker.support}」のまま（働き始めているなら「在籍中」・「支援対象」に変えてください）`
+      : `支援区分が「${worker.support}」のまま（請求するなら「支援対象」に変えてください）`;
   }
 
   if (!isBillableResidence(worker.residence_status)) {
@@ -342,6 +338,27 @@ export function billingExclusionReason(worker: BillingWorker, month: string): st
   const left = currentOrgLeavingOn(worker);
   if (left && left < from) return `対象月より前に退職済み（退職日 ${left}）`;
   return "掲載条件を満たしていません"; // 想定外（条件を増やしたときの取りこぼし防止）
+}
+
+// 支援区分のほかは名簿に載る条件（在留資格・許可日・退職日）を満たしているか
+function billableExceptSupport(worker: BillingWorker, month: string): boolean {
+  const { from, to } = monthRange(month);
+  const leftCurrent = currentOrgLeavingOn(worker);
+  return isBillableResidence(worker.residence_status) && residedInMonth(worker, to) && !(leftCurrent && leftCurrent < from);
+}
+
+// 支援区分（と申請準備中の状態）の変え忘れで名簿に載っていない人か。
+// 在留資格・許可日・退職日は名簿に載る条件を満たしているのに、支援区分が「支援対象」でない人。
+// 請求漏れになりやすいので、請求書作成の画面で目立たせて、その場で直せるようにする
+export function isSupportScopeMissing(worker: BillingWorker, month: string): boolean {
+  if (isBilledInMonth(worker, month) || worker.before_ssw2_unknown) return false;
+  if (isSsw2TransitionMonth(worker, month)) return false;
+  return worker.support !== "支援対象" && billableExceptSupport(worker, month);
+}
+
+// 支援区分の変え忘れを直すときの更新内容（申請準備中なら在籍中にもする）
+export function supportScopeFixPatch(worker: Pick<BillingWorker, "status">): { status?: "在籍中"; support: "支援対象" } {
+  return worker.status === "申請準備中" ? { status: "在籍中", support: "支援対象" } : { support: "支援対象" };
 }
 
 // 当月中の転職（前の所属機関を退職 → 現在の所属機関で開始）か。

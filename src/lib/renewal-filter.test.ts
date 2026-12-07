@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   inReviewWorkerIds,
   isWorkerInReview,
+  inReviewReason,
   latestApplicationByWorker,
   underReviewWorkerIds,
   workerShowsInReview,
@@ -155,5 +156,16 @@ describe("審査が終わったのに「審査中」が残る", () => {
     expect(workerShowsInReview(w, "特定技能の審査中", [ap("在留カード受領", "2026-09-30")])).toBe(false);
     // 許可年月日が申請より前（次の申請を申請記録なしで出している）なら、文字の「審査中」を出す
     expect(workerShowsInReview({ ...w, residence_permit_date: "2025-10-01" }, "特定技能の審査中", [ap("許可済", "2026-09-30")])).toBe(true);
+  });
+});
+
+describe("inReviewReason（審査中と判定する理由）", () => {
+  test("isWorkerInReview と同じ判定で、理由の文を返す", () => {
+    expect(inReviewReason({}, "", true)).toContain("審査中");
+    expect(inReviewReason({ residence_renewal_status: "審査中" }, "", false)).toBe("在留更新の対応状況が「審査中」になっています");
+    expect(inReviewReason({}, "変更申請の審査中", false)).toBe("只今の状況が「変更申請の審査中」になっています");
+    // つなぎのビザ（特定活動の移行準備）の許可がおりている人は、文字の「審査中」では審査中にしない
+    expect(inReviewReason({ residence_status: "特定活動(特定技能1号移行準備)", residence_renewal_status: "審査中" }, "審査中", false)).toBeNull();
+    expect(inReviewReason({}, "特定技能1号＜支援委託中＞", false)).toBeNull();
   });
 });
