@@ -81,6 +81,35 @@ export const SUBMISSION_PDF_TEMPLATES: Partial<Record<SubmissionTable, Submissio
       [0, 419.3, 434, 618.6],
     ],
   },
+  // 建設分野に関する必要な書類（特定技能2号・在留資格認定証明書交付申請及び在留資格変更許可申請）第3表の3（1ページ）。
+  // 利用者からもらったもの（2026-12-07）。2の①〜③は6行（①②③それぞれ2行）
+  "2-3const": {
+    file: "/forms/submission-ssw2-construction.pdf",
+    markSize: 7,
+    past: [
+      [0, 446.6, 748.1, 724.3],
+      [0, 446.6, 647.3, 623.5],
+      [0, 446.6, 559.1, 535.3],
+      [0, 446.6, 458.3, 434.5],
+      [0, 446.6, 407.9, 384.1],
+      [0, 446.6, 361.7, 337.9],
+      [0, 446.6, 311.3, 287.5],
+    ],
+    rows: [
+      [0, 419.3, 434, 704],
+      [0, 419.3, 434, 609.5],
+      [0, 419.3, 434, 515],
+      [0, 419.3, 434, 439.4],
+      [0, 419.3, 434, 391.1],
+      [0, 419.3, 434, 342.8],
+      [0, 419.3, 434, 292.4],
+      [0, 419.3, 434, 255.3],
+      [0, 419.3, 434, 231.5],
+      [0, 419.3, 434, 207],
+      [0, 419.3, 434, 172.7],
+      [0, 419.3, 434, 123.7],
+    ],
+  },
   // 「特定技能2号」に係る提出書類一覧表（在留資格変更許可申請用。令和8年8月20日改定）表紙＋第1表（4ページ）。
   // 利用者が入管のエクセルを Excel で PDF にしたもの（2026-11-17）
   "2-1": {
@@ -198,7 +227,7 @@ export function canFillSubmissionPdf(rows: Pick<SubmissionRow, "table">[]): bool
 
 // 書き込む表の順（表紙＋第1表 → 第3表）
 export function submissionPdfTables(rows: Pick<SubmissionRow, "table">[]): SubmissionTable[] {
-  const order: SubmissionTable[] = ["1", "3agri", "2-1", "2-3agri", "r1", "r3agri", "2r1", "2r3agri"];
+  const order: SubmissionTable[] = ["1", "3agri", "2-1", "2-3agri", "2-3const", "r1", "r3agri", "2r1", "2r3agri"];
   return order.filter((t) => rows.some((r) => r.table === t));
 }
 
