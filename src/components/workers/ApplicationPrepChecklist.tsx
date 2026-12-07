@@ -249,7 +249,7 @@ import {
   waitingNoteFromMissing,
   type PrepRequesteeKind,
 } from "@/lib/prep-detail";
-import { ORG_FILE_KIND_AGRI_NOTICE, ORG_FILE_KIND_CHANGE_APP_ANNEX, isAgricultureIndustry, latestOrgFiles, needsFlexDocs } from "@/lib/org-attachments";
+import { ORG_FILE_KIND_AGRI_NOTICE, ORG_FILE_KIND_CHANGE_APP_ANNEX, isAgricultureIndustry, isConstructionIndustry, latestOrgFiles, needsFlexDocs } from "@/lib/org-attachments";
 import { getSupportOrgFilePreviewUrl, listSupportOrgFiles } from "@/app/(app)/support-org/actions";
 import { SUPPORT_ORG_LISTING_FILE_KIND } from "@/lib/support-org-info";
 import {
@@ -365,6 +365,8 @@ export function ApplicationPrepChecklist({
   const [jobRecordAlert, setJobRecordAlert] = useState<null | "none" | "notHired">(null);
   // 農業の所属機関か（農業特定技能加入通知書の章を出すか）と、添付後に所属機関の情報を読み直すためのキー
   const [prepOrgAgri, setPrepOrgAgri] = useState(false);
+  // 所属機関の業種（建設なら提出書類一覧表に建設の第3表を出す。業種が未登録なら null）
+  const [prepOrgIndustry, setPrepOrgIndustry] = useState<string | null>(null);
   const [orgInfoKey, setOrgInfoKey] = useState(0);
   // 同じページで支援計画書の日付や申請書に貼る情報を保存したとき、
   // １－１７号の記載項目と申請書に貼る情報を読み直すためのキー（開き直さなくても反映される）
@@ -1614,7 +1616,10 @@ export function ApplicationPrepChecklist({
       .eq("id", prepOrgId)
       .maybeSingle()
       .then(({ data }) => {
-        if (!cancelled) setPrepOrgAgri(isAgricultureIndustry((data as { industry?: string } | null)?.industry ?? ""));
+        if (cancelled) return;
+        const industry = ((data as { industry?: string | null } | null)?.industry ?? "").trim();
+        setPrepOrgAgri(isAgricultureIndustry(industry));
+        setPrepOrgIndustry(industry || null);
       });
     return () => {
       cancelled = true;
@@ -1677,7 +1682,13 @@ export function ApplicationPrepChecklist({
             nationality: prepNationality,
             certPattern: effectiveCertPattern(meta),
           },
-          { agri: prepOrgAgri || isAgricultureIndustry(workerRow?.field), ssw2: submissionSsw2, renewal: submissionRenewal },
+          {
+            agri: prepOrgAgri || isAgricultureIndustry(workerRow?.field),
+            // 建設の第3表は所属機関の業種が建設のとき（業種が未登録なら外国人の分野で見る）
+            construction: prepOrgIndustry ? isConstructionIndustry(prepOrgIndustry) : isConstructionIndustry(workerRow?.field),
+            ssw2: submissionSsw2,
+            renewal: submissionRenewal,
+          },
         )
       : null;
 

@@ -190,6 +190,38 @@ describe("特定技能2号の一覧表", () => {
   });
 });
 
+describe("特定技能2号 建設分野の第3表の3", () => {
+  it("1〜7の順。2は①〜③の6行", () => {
+    const items = SUBMISSION_ITEMS.filter((i) => i.table === "2-3const");
+    expect([...new Set(items.map((i) => Number(i.no)))]).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(items.filter((i) => i.no === "2").map((i) => i.sub)).toEqual(["①", "①", "②", "②", "③", "③"]);
+    expect(items).toHaveLength(12);
+  });
+
+  it("建設の所属機関で2号の在留資格変更なら第1表＋第3表の3。農業の第3表・1号・更新には出さない", () => {
+    const rows = buildSubmissionRows({}, base, { agri: false, construction: true, ssw2: true });
+    expect([...new Set(rows.map((r) => r.table))]).toEqual(["2-1", "2-3const"]);
+    expect(submissionListTitle(rows).kind).toBe("2号");
+    expect(buildSubmissionRows({}, base, { agri: false, ssw2: true }).some((r) => r.table === "2-3const")).toBe(false);
+    expect(buildSubmissionRows({}, base, { agri: false, construction: true }).some((r) => r.table === "2-3const")).toBe(false);
+    expect(buildSubmissionRows({}, base, { agri: false, construction: true, ssw2: true, renewal: true }).some((r) => r.table === "2-3const")).toBe(false);
+  });
+
+  it("見当: 1・3〜7は有、2（①〜③のどれか）は選んでもらう。合格証は2号の合格証", () => {
+    const rows = buildSubmissionRows({}, base, { agri: false, construction: true, ssw2: true }).filter((r) => r.table === "2-3const");
+    expect(rows.map((r) => r.mark)).toEqual(["有", null, null, null, null, null, null, "有", "有", "有", "有", "有"]);
+    expect(submissionLink("s2c-1")?.docs).toEqual(["cert_ssw2"]);
+    // 6-3号（実務経験に係る申告書）は①②③で同じひな形
+    expect(canonicalSubmissionKey("s2c-2-3-1")).toBe("s2c-2-1-1");
+    expect(canAttachToSubmissionRow("s2c-5")).toBe(true);
+  });
+
+  it("印刷に第3表の3が出る", () => {
+    const html = submissionListPrintHtml({ workerName: "A", orgName: "B", rows: buildSubmissionRows({}, base, { agri: false, construction: true, ssw2: true }) });
+    expect(html).toContain("第3表の3 建設分野");
+  });
+});
+
 describe("特定技能1号の在留期間更新の一覧表", () => {
   it("第1表（1〜14）と農業の第3表の2の1（1〜2）。変更申請の同じ書類に見当・揃え方をそろえる", async () => {
     const { buildSubmissionRows, canonicalSubmissionKey, submissionListTitle, isChangeAppSubmissionRow, canTransferRow } = await import("./submission-list");

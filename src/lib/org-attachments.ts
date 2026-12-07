@@ -50,6 +50,12 @@ export function isAgricultureIndustry(industry: string | null | undefined): bool
   return name === "農業";
 }
 
+// 業種（特定技能 産業分野）が建設か。「建設分野」「建設／土木」のような書き方も建設とみなす
+export function isConstructionIndustry(industry: string | null | undefined): boolean {
+  const name = (industry ?? "").normalize("NFKC").trim().split(/[／/・\s]/)[0].replace(/分野$/, "").trim();
+  return name === "建設";
+}
+
 // 変形労働時間制の表示（申請準備の所属機関の情報に出す）。
 // 「1年単位」は年間カレンダー・労使協定書が必要なので「1年単位の変形労働」と分かる形にする
 export function flexHoursLabel(kind: string): string {

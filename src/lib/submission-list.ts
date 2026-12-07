@@ -14,14 +14,17 @@
 // 「特定技能2号」の在留期間更新許可申請用（令和8年8月20日改定）も入れている（2026-11-30）
 //   第1表（2号・更新）      … 申請人に関する必要書類（1〜15）
 //   第3表の2の1（2号・更新） … 農業分野に関する必要な書類（直接雇用。1）
+//
+// 「特定技能2号」の在留資格変更許可申請用の建設分野（第3表の3。1〜7）も入れている（2026-12-07）。所属機関の業種が建設のとき
 
 export type SubmitMark = "有" | "無";
 // 1号: 第1表・第3表の13の1（農業・直接雇用）／2号: 第1表・第3表の8の1（農業・直接雇用）／
 // 1号の更新: 第1表（更新）・第3表の2の1（農業・直接雇用・更新）／2号の更新: 第1表（2号・更新）・第3表の2の1（2号・農業・更新）
-export type SubmissionTable = "1" | "3agri" | "2-1" | "2-3agri" | "r1" | "r3agri" | "2r1" | "2r3agri";
+// 2号の建設: 第3表の3（建設分野。2号の在留資格変更）
+export type SubmissionTable = "1" | "3agri" | "2-1" | "2-3agri" | "2-3const" | "r1" | "r3agri" | "2r1" | "2r3agri";
 
 // 画面・印刷に並べる表の順
-export const SUBMISSION_TABLE_ORDER: readonly SubmissionTable[] = ["1", "3agri", "2-1", "2-3agri", "r1", "r3agri", "2r1", "2r3agri"];
+export const SUBMISSION_TABLE_ORDER: readonly SubmissionTable[] = ["1", "3agri", "2-1", "2-3agri", "2-3const", "r1", "r3agri", "2r1", "2r3agri"];
 
 export interface SubmissionItem {
   key: string; // 保存のキー（例: t1-4-1 / t3a-1-1）
@@ -41,6 +44,7 @@ export const SUBMISSION_TABLE_TITLES: Record<SubmissionTable, string> = {
   "3agri": "第3表の13の1 農業分野に関する必要な書類（直接雇用）",
   "2-1": "第1表 申請人に関する必要書類（特定技能2号）",
   "2-3agri": "第3表の8の1 農業分野に関する必要な書類（特定技能2号・直接雇用）",
+  "2-3const": "第3表の3 建設分野に関する必要な書類（特定技能2号）",
   r1: "第1表 申請人に関する必要書類（特定技能1号・在留期間更新許可申請）",
   r3agri: "第3表の2の1 農業分野に関する必要な書類（特定技能1号・在留期間更新許可申請・直接雇用）",
   "2r1": "第1表 申請人に関する必要書類（特定技能2号・在留期間更新許可申請）",
@@ -50,6 +54,10 @@ export const SUBMISSION_TABLE_TITLES: Record<SubmissionTable, string> = {
 const SAME_YEAR = "同一年度内に特定技能外国人を既に受け入れている機関、又は一定の実績があり適正な受入れが見込まれる機関は省略可";
 const PAST_1Y = "過去1年以内の申請人の在留諸申請で提出済み（いまも内容に変更がないもの）なら省略可";
 const PAST_AGRI = "申請人に係る過去の在留諸申請で提出済み（いまも内容に変更がなく、有効期限内のもの）なら省略可";
+const CONST_GROUP = "①〜③のいずれか該当する書類が必要";
+const CONST_CASE1 = "①業務区分に対応する職種が建設キャリアアップシステムの能力評価基準にある場合";
+const CONST_CASE2 = "②業務区分に対応する職種が建設キャリアアップシステムの能力評価基準にない場合";
+const CONST_CASE3 = "③建設キャリアアップシステムに就業日数及び就業履歴数が蓄積されていない場合";
 
 export const SUBMISSION_ITEMS: SubmissionItem[] = [
   // ---- 第1表 ----
@@ -153,6 +161,95 @@ export const SUBMISSION_ITEMS: SubmissionItem[] = [
   { key: "s2a-1", table: "2-3agri", no: "1", label: "2号農業技能測定試験の合格証明書の写し", formNo: "―", required: "△", note: `対象となる業務区分は運用要領の別表を参照。${PAST_AGRI}`, pastInfo: true },
   { key: "s2a-2", table: "2-3agri", no: "2", label: "農業分野において直接雇用形態で特定技能外国人の受入れを行う特定技能所属機関に係る誓約書", formNo: "分野参考様式第11-1号", required: "○", note: "" },
   { key: "s2a-3", table: "2-3agri", no: "3", label: "協議会の構成員であることの証明書（特定技能所属機関）", formNo: "協議会", required: "○", note: "" },
+
+  // ---- 特定技能2号 第3表の3（建設分野。在留資格認定証明書交付申請及び在留資格変更許可申請） ----
+  {
+    key: "s2c-1",
+    table: "2-3const",
+    no: "1",
+    label: "建設分野特定技能2号評価試験の合格証明書の写し、又は技能検定1級の合格証明書の写し",
+    formNo: "―",
+    required: "△",
+    note: `対象となる業務区分は運用要領（建設分野の基準）の別表を参照。${PAST_AGRI}`,
+    pastInfo: true,
+  },
+  {
+    key: "s2c-2-1-1",
+    table: "2-3const",
+    no: "2",
+    group: CONST_GROUP,
+    sub: "①",
+    label: `${CONST_CASE1}: 2号特定技能外国人に求められる実務経験に係る申告書、又は業務区分に対応する建設キャリアアップシステムレベル3の能力評価（レベル判定）の結果通知書の写し`,
+    formNo: "分野参考様式第6-3号（申告書のみ）",
+    required: "△",
+    note: PAST_AGRI,
+    pastInfo: true,
+  },
+  {
+    key: "s2c-2-1-2",
+    table: "2-3const",
+    no: "2",
+    group: CONST_GROUP,
+    sub: "①",
+    label: `${CONST_CASE1}: 業務区分に対応する建設キャリアアップシステムにおける技能者情報の表示画面の写し`,
+    formNo: "―",
+    required: "△",
+    note: `レベル3の能力評価（レベル判定）の結果通知書の写しを出す場合は省略可。${PAST_AGRI}`,
+    pastInfo: true,
+  },
+  {
+    key: "s2c-2-2-1",
+    table: "2-3const",
+    no: "2",
+    group: CONST_GROUP,
+    sub: "②",
+    label: `${CONST_CASE2}: 2号特定技能外国人に求められる実務経験に係る申告書`,
+    formNo: "分野参考様式第6-3号",
+    required: "△",
+    note: PAST_AGRI,
+    pastInfo: true,
+  },
+  {
+    key: "s2c-2-2-2",
+    table: "2-3const",
+    no: "2",
+    group: CONST_GROUP,
+    sub: "②",
+    label: `${CONST_CASE2}: 業務区分に対応する建設キャリアアップシステムにおける技能者情報の表示画面の写し`,
+    formNo: "―",
+    required: "△",
+    note: PAST_AGRI,
+    pastInfo: true,
+  },
+  {
+    key: "s2c-2-3-1",
+    table: "2-3const",
+    no: "2",
+    group: CONST_GROUP,
+    sub: "③",
+    label: `${CONST_CASE3}: 2号特定技能外国人に求められる実務経験に係る申告書`,
+    formNo: "分野参考様式第6-3号",
+    required: "△",
+    note: PAST_AGRI,
+    pastInfo: true,
+  },
+  {
+    key: "s2c-2-3-2",
+    table: "2-3const",
+    no: "2",
+    group: CONST_GROUP,
+    sub: "③",
+    label: `${CONST_CASE3}: 経歴証明書`,
+    formNo: "分野参考様式第6-3号別紙",
+    required: "△",
+    note: PAST_AGRI,
+    pastInfo: true,
+  },
+  { key: "s2c-3", table: "2-3const", no: "3", label: "建設分野における特定技能外国人の受入れに関する誓約書", formNo: "分野参考様式第6-1号", required: "○", note: "" },
+  { key: "s2c-4", table: "2-3const", no: "4", label: "建設分野における2号特定技能外国人特定技能雇用契約の相手方となる本邦の公私の機関に関する誓約書", formNo: "分野参考様式第6-2号", required: "○", note: "" },
+  { key: "s2c-5", table: "2-3const", no: "5", label: "建設業法第3条第1項の許可を受けていることを証する書類", formNo: "―", required: "○", note: "" },
+  { key: "s2c-6", table: "2-3const", no: "6", label: "特定技能所属機関になろうとする者の建設キャリアアップシステム申請番号又は事業者IDを明らかにする書類（登録後に送付されるハガキ又はメールの写しなど）", formNo: "―", required: "○", note: "" },
+  { key: "s2c-7", table: "2-3const", no: "7", label: "JACの会員証の写し、又はJACに入会している建設業者団体の会員証の写し", formNo: "JAC又は建設業者団体", required: "○", note: "" },
 
   // ---- 特定技能1号 在留期間更新許可申請用（令和8年10月9日改定）第1表 ----
   { key: "u1-1", table: "r1", no: "1", label: "申請人名簿", formNo: "―", required: "△", note: "複数の外国人を同一の機関で受け入れ、同時に申請する場合は必要" },
@@ -287,9 +384,16 @@ export const SSW2_RENEWAL_SAME: Record<string, string> = {
   "v2a-1": "t3a-3",
 };
 
+// 建設の第3表の3で、同じ様式を別の行にも出しているもの（2号特定技能外国人に求められる実務経験に係る申告書 6-3号）。
+// ひな形・添付は①の行のキーで引く
+export const CONSTRUCTION_SAME: Record<string, string> = {
+  "s2c-2-2-1": "s2c-2-1-1",
+  "s2c-2-3-1": "s2c-2-1-1",
+};
+
 // 1号（変更申請）と同じ書類なら1号のキー（参考様式のひな形・揃え方はこのキーで引く）
 export function canonicalSubmissionKey(key: string): string {
-  return SSW2_SAME_AS_SSW1[key] ?? RENEWAL_SAME_AS_SSW1[key] ?? SSW2_RENEWAL_SAME[key] ?? key;
+  return SSW2_SAME_AS_SSW1[key] ?? RENEWAL_SAME_AS_SSW1[key] ?? SSW2_RENEWAL_SAME[key] ?? CONSTRUCTION_SAME[key] ?? key;
 }
 
 // 会社に印鑑をもらう書類（参考様式のキー）。一覧表の行から決める。
@@ -323,7 +427,20 @@ export function suggestSubmissionMark(key: string, c: SubmissionContext): Submit
   switch (key) {
     case "s2-8": // 2号の業務内容に関する誓約書（○）
     case "s2a-1": // 2号農業技能測定試験の合格証明書
+    case "s2c-1": // 建設分野特定技能2号評価試験・技能検定1級の合格証明書
+    case "s2c-3": // 建設の第3表の3 の3〜7（○）
+    case "s2c-4":
+    case "s2c-5":
+    case "s2c-6":
+    case "s2c-7":
       return "有";
+    case "s2c-2-1-1": // 建設の第3表の3 の2（①〜③のどれに当たるか）は選んでもらう
+    case "s2c-2-1-2":
+    case "s2c-2-2-1":
+    case "s2c-2-2-2":
+    case "s2c-2-3-1":
+    case "s2c-2-3-2":
+      return null;
     case "v2-3": // 在留期間更新許可申請書（特定技能2号用。○）
       return "有";
     case "s2-19": // 技能移転に係る申告書（技能実習をしていたか）は選んでもらう
@@ -402,10 +519,18 @@ export interface SubmissionRow extends SubmissionItem {
 
 // ssw2 = 特定技能2号の一覧表（第1表・第3表の8の1）。renewal = 在留期間更新の一覧表（第1表・第3表の2の1）。
 // ssw2 と renewal の両方なら2号の在留期間更新の一覧表。
-// agri = 農業の第3表も出す
-export function submissionTablesFor(opts: { agri: boolean; ssw2?: boolean; renewal?: boolean }): SubmissionTable[] {
+// agri = 農業の第3表も出す。construction = 建設の第3表も出す（いまは2号の在留資格変更の第3表の3だけ）
+export interface SubmissionTableOpts {
+  agri: boolean;
+  construction?: boolean;
+  ssw2?: boolean;
+  renewal?: boolean;
+}
+export function submissionTablesFor(opts: SubmissionTableOpts): SubmissionTable[] {
   if (opts.ssw2 && opts.renewal) return ["2r1", ...(opts.agri ? (["2r3agri"] as const) : [])];
-  if (opts.ssw2) return ["2-1", ...(opts.agri ? (["2-3agri"] as const) : [])];
+  if (opts.ssw2) {
+    return ["2-1", ...(opts.agri ? (["2-3agri"] as const) : []), ...(opts.construction ? (["2-3const"] as const) : [])];
+  }
   if (opts.renewal) return ["r1", ...(opts.agri ? (["r3agri"] as const) : [])];
   return ["1", ...(opts.agri ? (["3agri"] as const) : [])];
 }
@@ -413,7 +538,7 @@ export function submissionTablesFor(opts: { agri: boolean; ssw2?: boolean; renew
 export function buildSubmissionRows(
   marks: Record<string, SubmitMark>,
   ctx: SubmissionContext,
-  opts: { agri: boolean; ssw2?: boolean; renewal?: boolean },
+  opts: SubmissionTableOpts,
 ): SubmissionRow[] {
   const tables = submissionTablesFor(opts);
   return SUBMISSION_ITEMS.filter((i) => tables.includes(i.table)).map((i) => {
@@ -505,6 +630,7 @@ export const SUBMISSION_LINKS: Record<string, SubmissionLink> = {
   "t3a-3": { section: { anchor: "prep-farm", label: "農業 加入通知書" } },
   // 2号だけの書類（1号と同じ書類は SSW2_SAME_AS_SSW1 で1号の揃え方を使う）
   "s2a-1": { docs: ["cert_ssw2"] },
+  "s2c-1": { docs: ["cert_ssw2"] },
   "s2-20": { docs: ["suisenjo"], extraAttach: true },
   // 2号の更新の申請書（ひな形で作れる。この行に添付する）
   "v2-3": { section: { anchor: "prep-copy", label: "申請書に貼る情報" } },
@@ -552,7 +678,7 @@ export function submissionBundleOrder(
   return out;
 }
 
-const SUBMISSION_TABLE_SHORT: Record<SubmissionTable, string> = { "1": "", "3agri": "第3表 ", "2-1": "", "2-3agri": "第3表 ", r1: "", r3agri: "第3表 ", "2r1": "", "2r3agri": "第3表 " };
+const SUBMISSION_TABLE_SHORT: Record<SubmissionTable, string> = { "1": "", "3agri": "第3表 ", "2-1": "", "2-3agri": "第3表 ", "2-3const": "第3表 ", r1: "", r3agri: "第3表 ", "2r1": "", "2r3agri": "第3表 " };
 
 // 在留資格変更許可申請書の行か（所属機関の「申請書の別紙」を付ける。更新申請書の行は除く）
 export function isChangeAppSubmissionRow(key: string): boolean {
@@ -561,7 +687,7 @@ export function isChangeAppSubmissionRow(key: string): boolean {
 
 // 第3表（分野の書類）の表か
 export function isFieldSubmissionTable(t: SubmissionTable): boolean {
-  return t === "3agri" || t === "2-3agri" || t === "r3agri" || t === "2r3agri";
+  return t === "3agri" || t === "2-3agri" || t === "2-3const" || t === "r3agri" || t === "2r3agri";
 }
 
 // 一覧表の名前（1号／2号）と、どの申請用か（在留資格変更／在留期間更新）
@@ -570,7 +696,7 @@ export function submissionListTitle(rows: Pick<SubmissionRow, "table">[]): {
   title: string;
   app: "在留資格変更許可申請" | "在留期間更新許可申請";
 } {
-  const ssw2 = rows.some((r) => r.table === "2-1" || r.table === "2-3agri" || r.table === "2r1" || r.table === "2r3agri");
+  const ssw2 = rows.some((r) => r.table === "2-1" || r.table === "2-3agri" || r.table === "2-3const" || r.table === "2r1" || r.table === "2r3agri");
   const app = rows.some((r) => r.table === "r1" || r.table === "r3agri" || r.table === "2r1" || r.table === "2r3agri")
     ? "在留期間更新許可申請"
     : "在留資格変更許可申請";

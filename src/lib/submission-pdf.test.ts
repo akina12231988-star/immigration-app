@@ -65,6 +65,21 @@ describe("提出書類一覧表を入管の様式の PDF で作る", () => {
     expect((await PDFDocument.load(bytes)).getPageCount()).toBe(4);
   }, 30000);
 
+  it("2号の建設: 表紙＋第1表（4ページ）と建設の第3表の3（1ページ）。過去の申請情報も書ける", async () => {
+    const rows = buildSubmissionRows({ "s2c-2-1-1": "有", "s2c-2-1-2": "有", "s2c-2-2-1": "無" }, base, { agri: false, construction: true, ssw2: true });
+    expect(canFillSubmissionPdf(rows)).toBe(true);
+    expect(SUBMISSION_PDF_TEMPLATES["2-3const"]?.rows).toHaveLength(SUBMISSION_ITEMS.filter((i) => i.table === "2-3const").length);
+    const bytes = await fillSubmissionPdf({
+      templates: { "2-1": pub("forms/submission-ssw2.pdf"), "2-3const": pub("forms/submission-ssw2-construction.pdf") },
+      fontBytes: pub("fonts/NotoSansJP-Regular.ttf"),
+      rows,
+      workerName: "NGUYEN VAN A",
+      orgName: "株式会社サンプル建設",
+      past: { "s2c-1": { on: "2026-05-01", no: "福オンCV26009566" } },
+    });
+    expect((await PDFDocument.load(bytes)).getPageCount()).toBe(5);
+  }, 30000);
+
   it("表紙＋第1表（4ページ）と農業の第3表（1ページ）を1つの PDF にする", async () => {
     const rows = buildSubmissionRows({ "t1-4-1": "無" }, base, { agri: true });
     const bytes = await fillSubmissionPdf({
