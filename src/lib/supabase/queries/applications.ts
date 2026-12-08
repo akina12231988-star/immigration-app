@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { monthEnd } from "@/lib/sales";
 import { UNDER_REVIEW_STATUSES } from "@/lib/renewal-filter";
+import { dropHiddenPermits } from "@/lib/visa-history";
 import type {
   Application,
   ApplicationContent,
@@ -302,14 +303,21 @@ export interface GrantedPermit {
 
 // 申請一覧の許可欄のほかに、外国人詳細の「在留資格の履歴」で手で入れた分（worker_visa_history・0138）と
 // 在留カードを書き換える前の記録（worker_card_history・0137）も、対象月の時点の在留資格を割り出すのに使う。
-// どちらかのテーブルが無い環境でも落とさない（読めなかった分は無しとして扱う）
-export async function listPermitHistoryExtras(supabase: SupabaseClient): Promise<GrantedPermit[]> {
+// どちらかのテーブルが無い環境でも落とさない（読めなかった分は無しとして扱う）。
+// 在留資格の履歴で「削除」した印（hidden・0153）の行は許可として返さず、hidden に分けて返す
+async function readPermitHistoryExtras(
+  supabase: SupabaseClient,
+): Promise<{ permits: GrantedPermit[]; hidden: GrantedPermit[] }> {
   const [manual, cards] = await Promise.all([
+    // hidden（0153）が未適用でも読めるよう select("*")
     supabase
       .from("worker_visa_history")
-      .select("worker_id, permit_date, status, kind")
+      .select("*")
       .then(
-        (r) => (r.error ? [] : ((r.data as { worker_id: string; permit_date: string; status: string | null; kind: string | null }[] | null) ?? [])),
+        (r) =>
+          r.error
+            ? []
+            : ((r.data as { worker_id: string; permit_date: string; status: string | null; kind: string | null; hidden?: boolean | null }[] | null) ?? []),
         () => [],
       ),
     supabase
@@ -324,14 +332,29 @@ export async function listPermitHistoryExtras(supabase: SupabaseClient): Promise
         () => [],
       ),
   ]);
-  return [
-    ...manual
-      .filter((r) => r.worker_id && r.permit_date)
-      .map((r) => ({ workerId: r.worker_id, permitDate: r.permit_date, visa: r.status ?? "", content: r.kind ?? "" })),
-    ...cards
-      .filter((r) => r.worker_id && r.residence_permit_date)
-      .map((r) => ({ workerId: r.worker_id, permitDate: r.residence_permit_date, visa: r.residence_status ?? "", content: "" })),
-  ];
+  const toPermit = (r: (typeof manual)[number]): GrantedPermit => ({
+    workerId: r.worker_id,
+    permitDate: r.permit_date,
+    visa: r.status ?? "",
+    content: r.kind ?? "",
+  });
+  const valid = manual.filter((r) => r.worker_id && r.permit_date);
+  return {
+    permits: [
+      ...valid.filter((r) => r.hidden !== true).map(toPermit),
+      ...cards
+        .filter((r) => r.worker_id && r.residence_permit_date)
+        .map((r) => ({ workerId: r.worker_id, permitDate: r.residence_permit_date, visa: r.residence_status ?? "", content: "" })),
+    ],
+    hidden: valid.filter((r) => r.hidden === true).map(toPermit),
+  };
+}
+
+// 在留許可の履歴（申請一覧の許可欄＋手で入れた履歴＋在留カードの記録）から、
+// 在留資格の履歴で「削除」した許可を外したもの。対象月の時点の在留資格を割り出すのに使う
+export async function listPermitHistory(supabase: SupabaseClient): Promise<GrantedPermit[]> {
+  const [granted, extras] = await Promise.all([listGrantedPermits(supabase), readPermitHistoryExtras(supabase)]);
+  return dropHiddenPermits([...granted, ...extras.permits], extras.hidden);
 }
 
 export async function listGrantedPermits(

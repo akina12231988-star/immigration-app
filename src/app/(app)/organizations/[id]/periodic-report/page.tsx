@@ -3,7 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getMyProfile } from "@/lib/supabase/queries/profiles";
 import { canUseUnifiedPrep } from "@/lib/unified-prep";
 import { getOrganization, getOrgRoster } from "@/lib/supabase/queries/organizations";
-import { listGrantedPermits, listPermitHistoryExtras } from "@/lib/supabase/queries/applications";
+import { listPermitHistory } from "@/lib/supabase/queries/applications";
 import { listOrgPayrollItems, listPeriodicReportEntries } from "@/lib/supabase/queries/periodic-report";
 import { todayStr } from "@/lib/ssw/calc";
 import type { PayrollPermit, PayrollRequestCandidate } from "@/lib/payroll-request";
@@ -47,9 +47,9 @@ export default async function OrganizationPeriodicReportPage({ params }: { param
     if (r.messenger_link) messengerByWorker[r.id] = r.messenger_link;
   }
   // 項目・実績はマイグレーション未適用の環境でも開けるよう、読めなければ空で出す（画面に案内を出す）
-  const [granted, extras, itemsResult, entriesResult] = await Promise.all([
-    listGrantedPermits(supabase).catch(() => []),
-    listPermitHistoryExtras(supabase).catch(() => []),
+  const [permitHistory, itemsResult, entriesResult] = await Promise.all([
+    // 在留資格の履歴で「削除」した許可は外す
+    listPermitHistory(supabase).catch(() => []),
     listOrgPayrollItems(supabase, id).then(
       (items) => ({ items, ok: true }),
       () => ({ items: [], ok: false }),
@@ -58,7 +58,7 @@ export default async function OrganizationPeriodicReportPage({ params }: { param
     listPeriodicReportEntries(supabase, id, "1900-01", "2999-12").catch(() => []),
   ]);
   const permitsByWorker: Record<string, PayrollPermit[]> = {};
-  for (const p of [...granted, ...extras]) {
+  for (const p of permitHistory) {
     if (!ids.has(p.workerId)) continue;
     (permitsByWorker[p.workerId] ??= []).push({ permitDate: p.permitDate, visa: p.visa });
   }

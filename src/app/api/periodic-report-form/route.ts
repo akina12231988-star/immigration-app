@@ -4,7 +4,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { getMyProfile } from "@/lib/supabase/queries/profiles";
 import { getOrganization, getOrgRoster } from "@/lib/supabase/queries/organizations";
-import { listGrantedPermits, listPermitHistoryExtras } from "@/lib/supabase/queries/applications";
+import { listPermitHistory } from "@/lib/supabase/queries/applications";
 import { listOrgPayrollItems, listPeriodicReportEntries } from "@/lib/supabase/queries/periodic-report";
 import { getAppSetting } from "@/lib/supabase/queries/app-settings";
 import { CUSTODIAN_SETTING_KEY, mergeCustodianInfo } from "@/lib/custody";
@@ -81,15 +81,15 @@ export async function POST(req: NextRequest) {
     leavingOn: w.leavingOn,
   }));
   const ids = new Set(candidates.map((c) => c.id));
-  const [granted, extras, items, entries, custodianSetting] = await Promise.all([
-    listGrantedPermits(supabase).catch(() => []),
-    listPermitHistoryExtras(supabase).catch(() => []),
+  const [permitHistory, items, entries, custodianSetting] = await Promise.all([
+    // 在留資格の履歴で「削除」した許可は外す
+    listPermitHistory(supabase).catch(() => []),
     listOrgPayrollItems(supabase, organizationId),
     listPeriodicReportEntries(supabase, organizationId, `${fy - 1}-04`, `${fy + 1}-03`),
     getAppSetting<Record<string, unknown>>(supabase, CUSTODIAN_SETTING_KEY).catch(() => null),
   ]);
   const permitsByWorker: Record<string, PayrollPermit[]> = {};
-  for (const p of [...granted, ...extras]) {
+  for (const p of permitHistory) {
     if (!ids.has(p.workerId)) continue;
     (permitsByWorker[p.workerId] ??= []).push({ permitDate: p.permitDate, visa: p.visa });
   }

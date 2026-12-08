@@ -2,7 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getMyProfile } from "@/lib/supabase/queries/profiles";
 import { getOrganization, getOrgRoster } from "@/lib/supabase/queries/organizations";
-import { listGrantedPermits, listPermitHistoryExtras } from "@/lib/supabase/queries/applications";
+import { listPermitHistory } from "@/lib/supabase/queries/applications";
 import { getAppSetting } from "@/lib/supabase/queries/app-settings";
 import { CUSTODIAN_INFO, CUSTODIAN_SETTING_KEY, mergeCustodianInfo } from "@/lib/custody";
 import { todayStr } from "@/lib/ssw/calc";
@@ -43,13 +43,13 @@ export default async function OrganizationPayrollRequestPage({ params }: { param
   // 在留許可の履歴（申請一覧の許可欄＋手入力の履歴＋在留カードの記録）。
   // 「いつから特定技能1号・2号か」を割り出すのに使う。読めなかった分は無しで続ける
   const ids = new Set(candidates.map((c) => c.id));
-  const [granted, extras, custodian] = await Promise.all([
-    listGrantedPermits(supabase).catch(() => []),
-    listPermitHistoryExtras(supabase).catch(() => []),
+  const [permitHistory, custodian] = await Promise.all([
+    // 在留資格の履歴で「削除」した許可は外す
+    listPermitHistory(supabase).catch(() => []),
     getAppSetting<Record<string, unknown>>(supabase, CUSTODIAN_SETTING_KEY).catch(() => null),
   ]);
   const permitsByWorker: Record<string, PayrollPermit[]> = {};
-  for (const p of [...granted, ...extras]) {
+  for (const p of permitHistory) {
     if (!ids.has(p.workerId)) continue;
     (permitsByWorker[p.workerId] ??= []).push({ permitDate: p.permitDate, visa: p.visa });
   }

@@ -58,8 +58,7 @@ import { createClient } from "@/lib/supabase/client";
 import { setWorkerRecurringSalesNo, updateWorker } from "@/lib/supabase/queries/workers";
 import { updateOrganization } from "@/lib/supabase/queries/organizations";
 import {
-  listGrantedPermits,
-  listPermitHistoryExtras,
+  listPermitHistory,
   listInReviewWorkerIds,
   listPermitContentsByMonth,
   listPermitStampAppsByMonth,
@@ -308,11 +307,12 @@ export function MonthlyBillingSection({
   useEffect(() => {
     let cancelled = false;
     void Promise.resolve().then(() =>
-      Promise.all([listGrantedPermits(createClient()), listPermitHistoryExtras(createClient())])
-        .then(([rows, extras]) => {
+      // 在留資格の履歴で「削除」した許可は外す
+      listPermitHistory(createClient())
+        .then((rows) => {
           if (cancelled) return;
           const byWorker: Record<string, GrantedPermit[]> = {};
-          for (const r of [...rows, ...extras]) (byWorker[r.workerId] ??= []).push(r);
+          for (const r of rows) (byWorker[r.workerId] ??= []).push(r);
           setPermitHistory(byWorker);
         })
         .catch((err) => {
