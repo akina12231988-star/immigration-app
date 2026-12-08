@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  dropHiddenPermits,
   attachVisaHistoryDocs,
   buildVisaHistory,
   groupVisaHistoryByOrg,
@@ -359,5 +360,21 @@ describe("在留資格が空の許可（申請一覧の許可欄）", () => {
       current: { residence_card_no: "LJ46874893RG", residence_status: "特定技能2号", residence_permit_date: "2026-12-01", residence_expiry_date: null, residence_period: "" },
     });
     expect(rows).toHaveLength(2);
+  });
+});
+
+describe("dropHiddenPermits（在留資格の履歴で削除した許可を外す）", () => {
+  const p = (workerId: string, permitDate: string, visa: string) => ({ workerId, permitDate, visa, content: "" });
+  it("同じ人・同じ許可日・同じ在留資格の許可を外す（更新・全角の書き方の違いは同じとみなす）", () => {
+    const permits = [p("A", "2026-11-11", "特定技能１号"), p("A", "2026-12-07", "特定技能1号"), p("B", "2026-11-11", "特定技能1号")];
+    expect(dropHiddenPermits(permits, [p("A", "2026-11-11", "特定技能1号更新")])).toEqual([permits[1], permits[2]]);
+  });
+  it("在留資格が空の許可は、同じ許可日に削除の印があれば外す。在留資格が違う許可は残す", () => {
+    const permits = [p("A", "2026-11-11", ""), p("A", "2026-11-11", "特定活動")];
+    expect(dropHiddenPermits(permits, [p("A", "2026-11-11", "特定技能1号")])).toEqual([permits[1]]);
+  });
+  it("削除の印が無ければそのまま", () => {
+    const permits = [p("A", "2026-11-11", "特定技能1号")];
+    expect(dropHiddenPermits(permits, [])).toBe(permits);
   });
 });
