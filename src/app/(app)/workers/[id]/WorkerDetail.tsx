@@ -139,6 +139,7 @@ import {
   changedFieldCount,
   workerFieldString,
 } from "@/lib/worker-inline-edit";
+import { WorkerMemos } from "@/components/workers/WorkerMemos";
 import { employmentStartPatch, enrollBlockedReasons, suggestSupportScope, type EnrollPatch } from "@/lib/worker-support";
 import {
   RESIDENCE_PERIODS,
@@ -2365,6 +2366,14 @@ export function WorkerDetail({
           </Card>
         )}
       </section>
+      </div>
+
+      </WorkerTabPanel>
+      <WorkerTabPanel tab="memo">
+
+      {/* メモ（作成した日・入力者の名前・内容）。保存せずに別の画面へ行こうとしたら確認を出す */}
+      <div id="wd-memo">
+      <WorkerMemos workerId={worker.id} canEdit={canEdit} />
       </div>
 
       </WorkerTabPanel>
