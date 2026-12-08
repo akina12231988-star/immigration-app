@@ -77,6 +77,12 @@ export const WORKER_TABS = [
       { id: "wd-apply", label: "入管申請" },
     ],
   },
+  {
+    id: "memo",
+    label: "メモ",
+    hint: "作成日・入力者・内容",
+    sections: [{ id: "wd-memo", label: "メモ" }],
+  },
 ] as const satisfies readonly {
   id: string;
   label: string;
