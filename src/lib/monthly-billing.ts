@@ -350,9 +350,14 @@ function billableExceptSupport(worker: BillingWorker, month: string): boolean {
 // 支援区分（と申請準備中の状態）の変え忘れで名簿に載っていない人か。
 // 在留資格・許可日・退職日は名簿に載る条件を満たしているのに、支援区分が「支援対象」でない人。
 // 請求漏れになりやすいので、請求書作成の画面で目立たせて、その場で直せるようにする
+// 所属機関が未設定の人・雇用開始日が対象月より後の人は、まだ雇用開始前（申請準備中・審査中）なので挙げない
+// （「名簿に載っていない人」の理由の一覧には出る）
 export function isSupportScopeMissing(worker: BillingWorker, month: string): boolean {
   if (isBilledInMonth(worker, month) || worker.before_ssw2_unknown) return false;
   if (isSsw2TransitionMonth(worker, month)) return false;
+  if (!worker.current_organization_id) return false;
+  const start = employmentStartForOrg(worker, worker.current_organization_id);
+  if (isPlausibleYmd(start) && start > monthRange(month).to) return false;
   return worker.support !== "支援対象" && billableExceptSupport(worker, month);
 }
 
