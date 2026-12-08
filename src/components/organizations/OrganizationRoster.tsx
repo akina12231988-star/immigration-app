@@ -157,6 +157,14 @@ export function OrganizationRoster({
           <BadgeJapaneseYen size={14} />
           時給の一括登録（◯月◯日から1号◯円・2号◯円）
         </Link>
+        {/* 今の賃金と、割増率をかけた1時間あたりの額の一覧（A4横） */}
+        <Link
+          href={`/organizations/${organizationId}/wage-premium`}
+          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-brand px-3 text-xs font-bold text-brand hover:bg-brand/5"
+        >
+          <Printer size={14} />
+          時給と割増賃金の一覧を印刷（A4横）
+        </Link>
         {/* 定期届出（3-6号）の準備。対象年度に特定技能として在籍していた人の賃金台帳と証明書をお願いする案内（A4縦） */}
         <Link
           href={`/organizations/${organizationId}/payroll-request`}
