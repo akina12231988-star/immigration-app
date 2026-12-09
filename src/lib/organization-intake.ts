@@ -709,8 +709,9 @@ export function lodgingCalcText(lodging: OrgLodging): string {
     const equipment = parseAmount(lodging.equipment_cost) ?? 0;
     const years = parseAmount(lodging.useful_years);
     const whole = ownedMonthlyRent(lodging.total_cost, lodging.equipment_cost, lodging.useful_years);
-    if (total == null || years == null || whole == null) return "";
     const state = lodging.purchase_state ? `・${lodging.purchase_state}` : "";
+    // 総費用・耐用年数が無い（築年数が古く耐用年数を過ぎているなど）ときは、家賃・人数・上限だけで書く
+    if (total == null || years == null || whole == null) return rentOnlyText(lodging, `${name}自己所有物件${state}。`);
     const n = parseAmount(lodging.max_residents);
     const per = ownedRentPerPerson(lodging);
     const head =
@@ -720,11 +721,20 @@ export function lodgingCalcText(lodging: OrgLodging): string {
       ? `${head}。最大入居人数 ${n}名で按分 ＝ 1人あたり 月額 ${formatYen(per)}${capText(lodging, per)}`
       : `${head}（最大入居人数を入れると1人あたりの金額が出ます）`;
   }
+  return rentOnlyText(lodging, `${name}${lodging.kind ? `${lodging.kind}。` : ""}`);
+}
+
+// 家賃（1人あたり）・最大入居人数・徴収の上限だけで作る文（賃貸物件と、費用の入っていない自己所有物件）。
+// 家賃が無く上限だけ入っているときは、上限の額を本人から徴収する額として書く
+function rentOnlyText(lodging: OrgLodging, head: string): string {
   const r = parseAmount(lodging.rent);
   const n = parseAmount(lodging.max_residents);
-  if (r == null) return "";
-  const kind = lodging.kind ? `${lodging.kind}。` : "";
+  if (r == null) {
+    const cap = lodgingRentCap(lodging);
+    if (cap == null) return "";
+    return `${head}本人から徴収する額 1人あたり 月額 ${formatYen(cap)}（上限）${n != null ? `、最大入居人数 ${n}名` : ""}`;
+  }
   return n != null
-    ? `${name}${kind}家賃 1人あたり 月額 ${formatYen(r)} × 最大入居人数 ${n}名 ＝ 物件全体の家賃 月額 ${formatYen(r * n)}${capText(lodging, r)}`
-    : `${name}${kind}家賃 1人あたり 月額 ${formatYen(r)}${capText(lodging, r)}`;
+    ? `${head}家賃 1人あたり 月額 ${formatYen(r)} × 最大入居人数 ${n}名 ＝ 物件全体の家賃 月額 ${formatYen(r * n)}${capText(lodging, r)}`
+    : `${head}家賃 1人あたり 月額 ${formatYen(r)}${capText(lodging, r)}`;
 }

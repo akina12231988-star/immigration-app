@@ -42,7 +42,6 @@ import {
   parseHoursMinutes,
   lodgingContractKind,
   normalizeOrganizationIntake,
-  lodgingCalcNote,
   lodgingCalcText,
   lodgingCharge,
   ownedMonthlyRent,
@@ -2456,14 +2455,13 @@ function IntakeSection({
                 {/* 計算の内容を文章にしたもの。申請書の別紙や入管への説明にそのまま貼れる。
                     自動で作った文を手で直せる（直した文は所属機関に保存され、以後はその文を使う）。
                     詳細表示のときも直して保存できる（現在の入居人数で書いている機関などに合わせる） */}
-                {lodgingCalcNote(lodging) && (
-                  <LodgingCalcNoteBox
-                    auto={lodgingCalcText(lodging)}
-                    note={lodging.calc_note ?? ""}
-                    canEdit
-                    onChange={(calc_note) => setLodging(i, { calc_note })}
-                  />
-                )}
+                {/* 自動の文が作れないとき（家賃も上限も未入力）でも、手で書けるように枠は出しておく */}
+                <LodgingCalcNoteBox
+                  auto={lodgingCalcText(lodging)}
+                  note={lodging.calc_note ?? ""}
+                  canEdit
+                  onChange={(calc_note) => setLodging(i, { calc_note })}
+                />
               </>
             )}
             {!locks.detail && intake.lodgings.length > 1 && (
@@ -3230,6 +3228,7 @@ function LodgingCalcNoteBox({
       </div>
       {editing ? (
         <textarea
+          placeholder="例: 自己所有物件（築年数が古く耐用年数を過ぎているため、家賃は近隣の相場をもとに設定）。家賃 1人あたり 月額 15,000円"
           value={text}
           onChange={(e) => onChange(e.target.value)}
           rows={4}
@@ -3237,8 +3236,13 @@ function LodgingCalcNoteBox({
           aria-label="計算内容の説明"
           className="w-full rounded-lg border border-border bg-surface px-2.5 py-2 text-xs leading-relaxed focus:border-brand focus:outline-none"
         />
-      ) : (
+      ) : text ? (
         <p className="whitespace-pre-wrap text-xs leading-relaxed">{text}</p>
+      ) : (
+        <p className="text-xs leading-relaxed text-muted">
+          家賃（1人あたり）か本人から徴収する上限を入れると自動で文ができます（最大入居人数も入れると按分の式が入ります）。
+          「文章を編集」で直接書くこともできます（総費用・耐用年数は入れなくても保存できます）。
+        </p>
       )}
       {canEdit && (
         <div className="flex flex-wrap items-center gap-2">
