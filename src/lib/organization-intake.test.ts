@@ -389,6 +389,16 @@ describe("ownedRentPerPerson / lodgingCalcText", () => {
     expect(ownedRentPerPerson({ ...base, max_residents: "" })).toBeNull();
     expect(lodgingCalcText({ ...base, total_cost: "" })).toBe("");
   });
+  it("自己所有物件で総費用・耐用年数が無くても、家賃・人数・上限だけで文を作る", async () => {
+    const { lodgingCalcText } = await import("./organization-intake");
+    const old = { ...base, purchase_state: "中古", total_cost: "", useful_years: "" };
+    expect(lodgingCalcText({ ...old, rent: "20,000", max_residents: "5", rent_cap: "15,000" })).toBe(
+      "大家方面: 自己所有物件・中古。家賃 1人あたり 月額 20,000円 × 最大入居人数 5名 ＝ 物件全体の家賃 月額 100,000円。本人からの徴収は上限 月額 15,000円とし、差額 5,000円は会社負担",
+    );
+    expect(lodgingCalcText({ ...old, max_residents: "5", rent_cap: "15,000" })).toBe(
+      "大家方面: 自己所有物件・中古。本人から徴収する額 1人あたり 月額 15,000円（上限）、最大入居人数 5名",
+    );
+  });
   it("本人から徴収する上限があれば、上限と会社負担を説明に足す", async () => {
     const { lodgingCalcText, lodgingCharge } = await import("./organization-intake");
     expect(lodgingCharge({ rent_cap: "15,000" }, 20000)).toEqual({ charge: 15000, employer: 5000, capped: true });
