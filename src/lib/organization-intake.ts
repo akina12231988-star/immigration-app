@@ -45,6 +45,18 @@ export function sortedFinancialIndices(
   return [...known.map((x) => x.i), ...keyed.filter((x) => x.k === null).map((x) => x.i)];
 }
 
+// 売上高が入っている決算情報を、新しい期から順に（申請書の「年間売上金額（直近年度）」などに使う）。
+// 入れた順ではなく期で並べるので、新しい年の行をあとから足しても最新が先頭になる
+export function financialsWithSalesNewestFirst(
+  rows: OrgFinancialYear[] | null | undefined,
+  fiscalKind: string | null | undefined,
+): OrgFinancialYear[] {
+  const list = rows ?? [];
+  return sortedFinancialIndices(list, fiscalKind ?? "", "desc")
+    .map((i) => list[i])
+    .filter((f) => !!f && String(f.sales ?? "").trim() !== "");
+}
+
 export function emptyFinancialYear(): OrgFinancialYear {
   return {
     year: "",

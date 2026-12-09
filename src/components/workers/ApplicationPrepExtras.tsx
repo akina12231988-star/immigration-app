@@ -48,6 +48,7 @@ import {
   staffCountUpdatedNote,
   weeklyHoursText,
   councilSubmissionsLine,
+  financialsWithSalesNewestFirst,
 } from "@/lib/organization-intake";
 import { listWorkerWages } from "@/lib/supabase/queries/wages";
 import { sortWages, wageStartedOnLabel } from "@/lib/wage";
@@ -725,7 +726,7 @@ export function PrepOrgInfo({
   if (!org) return null;
 
   // 直近の売上高（決算情報のうち売上が入っている行。例: 「令和7年分 13,903,547円」）
-  const sales = intake.financials.filter((f) => f.sales).slice(0, 2);
+  const sales = financialsWithSalesNewestFirst(intake.financials, intake.fiscal_kind).slice(0, 2);
   // 農業の会社は農業特定技能加入通知書、1年単位の変形労働時間制の会社は年間カレンダー・労使協定書を
   // 最新版（いちばん新しいアップロード日の分）だけ表示する
   const isAgri = isAgricultureIndustry(org.industry);

@@ -15,6 +15,7 @@ import {
   councilSubmissionsLine,
   filledCouncilSubmissions,
   financialSalesText,
+  financialsWithSalesNewestFirst,
 } from "@/lib/organization-intake";
 import { rosterJpDate } from "@/lib/roster";
 import { sortWages, wageStartedOnLabel } from "@/lib/wage";
@@ -58,7 +59,7 @@ export function councilPrintLine(key: string, label: string, rows: OrgCouncilSub
 
 // 直近の売上高（売上が入っている決算情報の新しい2件。例: 「令和7年分 13,903,547円」）
 function salesLine(financials: OrgFinancialYear[], fiscalKind: string): string {
-  const rows = financials.filter((f) => f.sales).slice(0, 2);
+  const rows = financialsWithSalesNewestFirst(financials, fiscalKind).slice(0, 2);
   if (rows.length === 0) return "";
   return rows.map((f) => financialSalesText(f, fiscalKind)).join("、");
 }
