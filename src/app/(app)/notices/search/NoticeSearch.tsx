@@ -33,6 +33,8 @@ import { STAMP_FEE_CHOICES, stampFeeAmountLabel, stampFeeChoiceOf, type StampFee
 import { stampFeePayerLabel, type StampFeePayer } from "@/lib/stamp-fee";
 import { stampPayersForApplications } from "@/lib/supabase/queries/stamp-payer";
 import { dbErrorMessage } from "@/lib/errors";
+import { buildMailTable, mailFeeForWorker, type MailTableRow } from "@/lib/immigration-mail-table";
+import { listMailsForTable } from "@/lib/supabase/queries/mail-notifications";
 
 // 通知書が届いたときの流れ:
 // ① 通知書を撮影 → ② 受付番号で検索して名前をヒットさせる →
@@ -50,7 +52,9 @@ export function NoticeSearch() {
   // 1件なら今までどおりそのまま出し、複数なら選んでもらう
   const [matches, setMatches] = useState<Application[]>([]);
   const [pickedId, setPickedId] = useState<string | null>(null);
-  const result = matches.find((a) => a.id === pickedId) ?? (matches.length === 1 ? matches[0] : null);
+  const picked = matches.find((a) => a.id === pickedId) ?? (matches.length === 1 ? matches[0] : null);
+  // 検索した時点の申請ではなく、保存後の最新の申請を出す（収入印紙代を選んだらすぐ反映させる）
+  const result = picked ? (applications.find((a) => a.id === picked.id) ?? picked) : null;
   const [attachState, setAttachState] = useState<"idle" | "busy" | "done">("idle");
   const [error, setError] = useState<string | null>(null);
   const [approving, setApproving] = useState(false);
@@ -62,12 +66,32 @@ export function NoticeSearch() {
   const [stampError, setStampError] = useState<{ id: string; message: string } | null>(null);
   const [stampPayers, setStampPayers] = useState<Record<string, StampFeePayer | "">>({});
   const resultId = result?.id ?? "";
+  // 入管メール（手数料の決済メール）に書かれた決済手数料込みの金額（オンライン申請の印紙代はこれを使う）
+  const [mailRows, setMailRows] = useState<MailTableRow[] | null>(null);
+  const mailFee = result?.workerId && mailRows ? mailFeeForWorker(mailRows, result.workerId, result.id) : null;
   const stampMethod: StampFeeMethodChoice =
     stampMethodPick && stampMethodPick.id === resultId
       ? stampMethodPick.method
-      : (stampFeeChoiceOf(result?.stampFeeAmount)?.method ?? "窓口");
+      : result?.method === "オンライン" || (mailFee != null && result?.stampFeeAmount === mailFee)
+        ? "オンライン"
+        : (stampFeeChoiceOf(result?.stampFeeAmount)?.method ?? "窓口");
   const setStampMethod = (method: StampFeeMethodChoice) => setStampMethodPick({ id: resultId, method });
   const stampPayer: StampFeePayer | "" | null = resultId in stampPayers ? stampPayers[resultId] : null;
+  // 入管メールは申請がヒットしたときに一度だけ読む
+  useEffect(() => {
+    if (!resultId || mailRows) return;
+    let cancelled = false;
+    listMailsForTable(createClient())
+      .then((mails) => {
+        if (!cancelled) setMailRows(buildMailTable(mails));
+      })
+      .catch(() => {
+        if (!cancelled) setMailRows([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [resultId, mailRows]);
   useEffect(() => {
     if (!result || result.id in stampPayers) return;
     let cancelled = false;
@@ -372,7 +396,13 @@ export function NoticeSearch() {
                 </p>
               </div>
               <p className="mb-2 text-xs text-muted">
-                保存済み: <span className="font-bold text-foreground">{stampFeeAmountLabel(result.stampFeeAmount)}</span>
+                保存済み:{" "}
+                <span className="font-bold text-foreground">
+                  {stampFeeAmountLabel(
+                    result.stampFeeAmount,
+                    stampMethod === "オンライン" || result.method === "オンライン" ? "オンライン" : result.method,
+                  )}
+                </span>
               </p>
               <div className="mb-2 flex gap-1.5" role="group" aria-label="申請方法">
                 {(["窓口", "オンライン"] as const).map((m) => (
@@ -388,6 +418,30 @@ export function NoticeSearch() {
                   </button>
                 ))}
               </div>
+              {/* オンライン申請は、入管メールに書かれた決済手数料込みの金額を入れる */}
+              {stampMethod === "オンライン" && (
+                <div className="mb-2 rounded-lg bg-background p-2">
+                  {mailFee != null ? (
+                    <button
+                      type="button"
+                      disabled={stampSaving}
+                      onClick={() => void saveStampFee(result.stampFeeAmount === mailFee ? null : mailFee)}
+                      className={`flex min-h-[52px] w-full flex-col items-center justify-center rounded-lg border px-2 py-1 text-center ${
+                        result.stampFeeAmount === mailFee ? "border-brand bg-brand/10 text-brand" : "border-brand/50 bg-surface"
+                      }`}
+                    >
+                      <span className="text-sm font-bold tabular-nums">{mailFee.toLocaleString("ja-JP")}円</span>
+                      <span className="text-[10px] text-muted">入管メールの金額（決済手数料込み）。オンライン申請はこれを選んでください</span>
+                    </button>
+                  ) : (
+                    <p className="text-[11px] leading-relaxed text-muted">
+                      {mailRows === null
+                        ? "入管メールを読み込んでいます…"
+                        : "この申請の手数料の決済メール（入管メール）が見つかりません。届いていれば、決済手数料込みの金額がここに出ます。下の金額は決済手数料を含みません。"}
+                    </p>
+                  )}
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                 {STAMP_FEE_CHOICES.map((c) => {
                   const amount = stampMethod === "窓口" ? c.counter : c.online;

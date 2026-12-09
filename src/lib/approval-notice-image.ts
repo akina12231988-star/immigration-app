@@ -78,7 +78,7 @@ export type ApprovalNoticeSource = Pick<
   | "approvalDate"
   | "residenceExpiryAtApply"
 > &
-  Partial<Pick<Application, "stampFeeAmount">>;
+  Partial<Pick<Application, "stampFeeAmount" | "method">>;
 
 const dash = (v: string | null | undefined, empty = "—"): string => (v && v.trim() ? v.trim() : empty);
 
@@ -117,7 +117,7 @@ export function buildApprovalNoticeItems(
       via: o.via ?? opts.via,
       visaExpiry: dash(a.residenceExpiryAtApply, "未登録"),
       receiveBy: a.residenceExpiryAtApply ? addMonthsYmd(a.residenceExpiryAtApply, RECEIVE_BY_MONTHS) : "",
-      stampFee: stampFeeAmountLabel(a.stampFeeAmount),
+      stampFee: stampFeeAmountLabel(a.stampFeeAmount, a.method),
       stampPayer: stampFeePayerLabel(opts.stampPayerOf?.(a) ?? ""),
     };
   });
