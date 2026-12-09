@@ -200,7 +200,19 @@ export interface InvoiceStampFee {
   note: string; // 備考に書く文（無ければ ''）
 }
 
-export function invoiceStampFee(amount: number | null | undefined, payer: StampFeePayer | ""): InvoiceStampFee {
+// 会社立替のときに請求書の備考へ書く文（名前が分かれば名前入り）
+export function stampFeeTatekaeNote(workerName?: string | null): string {
+  const who = (workerName ?? "").trim();
+  return who
+    ? `会社立替で${who}さんの分は一度、会社に請求しますが、後ほど本人の給与から差し引いて徴収をお願いします。`
+    : "印紙代は会社立替です（実質本人負担）。";
+}
+
+export function invoiceStampFee(
+  amount: number | null | undefined,
+  payer: StampFeePayer | "",
+  workerName?: string | null,
+): InvoiceStampFee {
   const base = { amount: amount ?? null, itemName: "収入印紙代（申請手数料）", note: "" };
   if (amount == null) return { ...base, state: "unknown_amount", billed: false, payer };
   if (amount <= 0) return { ...base, state: "none", billed: false, payer };
@@ -213,7 +225,7 @@ export function invoiceStampFee(amount: number | null | undefined, payer: StampF
       billed: true,
       payer,
       itemName: "収入印紙代（申請手数料・会社立替）",
-      note: "印紙代は会社立替です（実質本人負担）。",
+      note: stampFeeTatekaeNote(workerName),
     };
   }
   if (payer === "本人負担") return { ...base, state: "self", billed: false, payer, note: "印紙代は本人負担です。" };

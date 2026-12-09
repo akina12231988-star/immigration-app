@@ -1,4 +1,6 @@
 import type { Application } from "@/types/application";
+import { stampFeeAmountLabel } from "@/lib/stamp-fee-choice";
+import { stampFeePayerLabel, type StampFeePayer } from "@/lib/stamp-fee";
 
 // 「許可のお知らせ」画像。
 //
@@ -33,6 +35,8 @@ export interface ApprovalNoticeItem {
   via: string; // はがき / メール など（空なら出さない）
   visaExpiry: string; // 現在のビザ期限日（申請時点の在留期限。空なら「未登録」）
   receiveBy: string; // 在留カードを受け取る期限（ビザ期限日の2か月後。期限日が無ければ空）
+  stampFee: string; // 収入印紙代（例: 33,000円（オンラインは 27,000円）。未入力は「未入力」）
+  stampPayer: string; // 収入印紙代の負担（本人負担・会社負担・会社立替（実質本人負担）。分からなければ「未設定」）
 }
 
 // 在留カードの受け取り期限は、現在のビザ期限日から何か月後か
@@ -73,7 +77,8 @@ export type ApprovalNoticeSource = Pick<
   | "applicationContent"
   | "approvalDate"
   | "residenceExpiryAtApply"
->;
+> &
+  Partial<Pick<Application, "stampFeeAmount">>;
 
 const dash = (v: string | null | undefined, empty = "—"): string => (v && v.trim() ? v.trim() : empty);
 
@@ -91,6 +96,7 @@ export function buildApprovalNoticeItems(
     custodyNoLabel: (app: ApprovalNoticeSource) => string;
     todoNoLabel?: (app: ApprovalNoticeSource) => string; // 申請準備のTODO番号
     tantouLabel?: (app: ApprovalNoticeSource) => string; // 担当者（申請準備のTODOの担当者）
+    stampPayerOf?: (app: ApprovalNoticeSource) => StampFeePayer | ""; // 収入印紙代の負担
     overrides?: Record<string, ApprovalNoticeOverride>;
   },
 ): ApprovalNoticeItem[] {
@@ -111,6 +117,8 @@ export function buildApprovalNoticeItems(
       via: o.via ?? opts.via,
       visaExpiry: dash(a.residenceExpiryAtApply, "未登録"),
       receiveBy: a.residenceExpiryAtApply ? addMonthsYmd(a.residenceExpiryAtApply, RECEIVE_BY_MONTHS) : "",
+      stampFee: stampFeeAmountLabel(a.stampFeeAmount),
+      stampPayer: stampFeePayerLabel(opts.stampPayerOf?.(a) ?? ""),
     };
   });
 }
@@ -207,6 +215,7 @@ interface Field {
 //   1行目: 連絡が来た日・TODO番号・担当者（申請準備のTODO）
 //   2行目: 申請日・申請番号・申請内容
 //   3行目: 取次士（薄い赤）・預り番号・現在のビザ期限日
+//   4行目: 収入印紙代（オンラインの金額も）・その負担
 export function fieldRowsOf(item: ApprovalNoticeItem): Field[][] {
   const notice = item.via ? `${item.noticeDate}（${item.via}）` : item.noticeDate;
   return [
@@ -224,6 +233,10 @@ export function fieldRowsOf(item: ApprovalNoticeItem): Field[][] {
       { label: "取次士", value: item.assignee, tone: "alert" },
       { label: "預り番号", value: item.custodyNo },
       { label: "現在のビザ期限日", value: item.visaExpiry },
+    ],
+    [
+      { label: "収入印紙代", value: item.stampFee },
+      { label: "印紙代の負担", value: item.stampPayer },
     ],
   ];
 }
@@ -377,7 +390,7 @@ export function drawApprovalNoticeImage(
     }
     yy = y + 20 + l.headH + 14;
 
-    // 項目（3列 × 3行。3行目は取次士・預り番号・現在のビザ期限日）
+    // 項目（3列 × 3行と、4行目は収入印紙代・負担の2列）
     l.rows.forEach((row, ri) => {
       const rh = l.rowHeights[ri];
       row.forEach((f, ci) => {

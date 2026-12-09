@@ -1,7 +1,7 @@
 "use client";
 
 import { errorMessage } from "@/lib/errors";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   BadgeCheck,
@@ -29,6 +29,10 @@ import {
 } from "@/lib/application-approval";
 import { todayStr } from "@/lib/application-alerts";
 import type { Application } from "@/types/application";
+import { STAMP_FEE_CHOICES, stampFeeAmountLabel, stampFeeChoiceOf, type StampFeeMethodChoice } from "@/lib/stamp-fee-choice";
+import { stampFeePayerLabel, type StampFeePayer } from "@/lib/stamp-fee";
+import { stampPayersForApplications } from "@/lib/supabase/queries/stamp-payer";
+import { dbErrorMessage } from "@/lib/errors";
 
 // 通知書が届いたときの流れ:
 // ① 通知書を撮影 → ② 受付番号で検索して名前をヒットさせる →
@@ -51,6 +55,49 @@ export function NoticeSearch() {
   const [error, setError] = useState<string | null>(null);
   const [approving, setApproving] = useState(false);
   const [approved, setApproved] = useState(false);
+  // 収入印紙代（許可された在留期間の金額を選んで保存する）と、その負担（申請準備で選んだもの）
+  // 申請方法の切り替え（申請ごと）。選んでいなければ、保存済みの金額がオンラインの金額ならオンライン
+  const [stampMethodPick, setStampMethodPick] = useState<{ id: string; method: StampFeeMethodChoice } | null>(null);
+  const [stampSaving, setStampSaving] = useState(false);
+  const [stampError, setStampError] = useState<{ id: string; message: string } | null>(null);
+  const [stampPayers, setStampPayers] = useState<Record<string, StampFeePayer | "">>({});
+  const resultId = result?.id ?? "";
+  const stampMethod: StampFeeMethodChoice =
+    stampMethodPick && stampMethodPick.id === resultId
+      ? stampMethodPick.method
+      : (stampFeeChoiceOf(result?.stampFeeAmount)?.method ?? "窓口");
+  const setStampMethod = (method: StampFeeMethodChoice) => setStampMethodPick({ id: resultId, method });
+  const stampPayer: StampFeePayer | "" | null = resultId in stampPayers ? stampPayers[resultId] : null;
+  useEffect(() => {
+    if (!result || result.id in stampPayers) return;
+    let cancelled = false;
+    const id = result.id;
+    stampPayersForApplications(createClient(), [result])
+      .then((m) => {
+        if (!cancelled) setStampPayers((prev) => ({ ...prev, [id]: m[id] ?? "" }));
+      })
+      .catch(() => {
+        if (!cancelled) setStampPayers((prev) => ({ ...prev, [id]: "" }));
+      });
+    return () => {
+      cancelled = true;
+    };
+    // 申請を選び直したときだけ読む
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resultId]);
+
+  async function saveStampFee(amount: number | null) {
+    if (!result) return;
+    setStampSaving(true);
+    setStampError(null);
+    try {
+      await updateApplication(result.id, { stampFeeAmount: amount });
+    } catch (err) {
+      setStampError({ id: result.id, message: dbErrorMessage(err, "0213_application_stamp_fee_amount.sql", "印紙代の保存に失敗しました") });
+    } finally {
+      setStampSaving(false);
+    }
+  }
 
   function handleFile(file: File | undefined) {
     if (!file) return;
@@ -312,6 +359,64 @@ export function NoticeSearch() {
                 </Button>
               )
             )}
+
+            {/* 収入印紙代: 許可された在留期間の金額を選ぶ（請求書作成・許可のお知らせ画像に使う） */}
+            <div className="mb-2 rounded-xl border border-border p-3">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm font-bold">収入印紙代</p>
+                <p className="text-xs text-muted">
+                  負担:{" "}
+                  <span className="font-bold text-foreground">
+                    {stampPayer === null ? "読み込み中…" : stampFeePayerLabel(stampPayer)}
+                  </span>
+                </p>
+              </div>
+              <p className="mb-2 text-xs text-muted">
+                保存済み: <span className="font-bold text-foreground">{stampFeeAmountLabel(result.stampFeeAmount)}</span>
+              </p>
+              <div className="mb-2 flex gap-1.5" role="group" aria-label="申請方法">
+                {(["窓口", "オンライン"] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setStampMethod(m)}
+                    className={`min-h-[36px] flex-1 rounded-lg border px-2 text-xs font-bold ${
+                      stampMethod === m ? "border-brand bg-brand text-brand-foreground" : "border-border bg-surface"
+                    }`}
+                  >
+                    {m === "窓口" ? "窓口（収入印紙）の金額" : "オンライン申請の金額"}
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                {STAMP_FEE_CHOICES.map((c) => {
+                  const amount = stampMethod === "窓口" ? c.counter : c.online;
+                  const other = stampMethod === "窓口" ? c.online : c.counter;
+                  const selected = result.stampFeeAmount === amount;
+                  return (
+                    <button
+                      key={c.key}
+                      type="button"
+                      disabled={stampSaving}
+                      onClick={() => void saveStampFee(selected ? null : amount)}
+                      className={`flex min-h-[52px] flex-col items-center justify-center rounded-lg border px-1 py-1 text-center ${
+                        selected ? "border-brand bg-brand/10 text-brand" : "border-border bg-surface"
+                      }`}
+                    >
+                      <span className="text-sm font-bold tabular-nums">{amount.toLocaleString("ja-JP")}円</span>
+                      <span className="text-[10px] text-muted">
+                        {c.key}
+                        {other !== amount && `・${stampMethod === "窓口" ? "オンライン" : "窓口"} ${other.toLocaleString("ja-JP")}円`}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-1.5 text-[11px] text-muted">
+                押すとその金額で保存します（もう一度押すと取り消し）。負担は申請準備の詳細で選んだものです。
+              </p>
+              {stampError?.id === result.id && <p className="mt-1 text-xs text-seal">{stampError.message}</p>}
+            </div>
 
             <Link
               href={`/applications/${result.id}`}
