@@ -1304,6 +1304,24 @@ export function MonthlyBillingSection({
         lines.push(`${r.worker.name}さん　${mdText(r.periodTo)}をもって支援委託終了となります。`);
       }
     }
+    // 収入印紙代を会社立替にした人（会社にいったん請求し、本人の給与から徴収してもらう）
+    const orgIntake = normalizeOrganizationIntake(mergedOrgs.find((o) => o.id === org.organizationId)?.intake);
+    const tatekae = permitted
+      .map((p) =>
+        buildPermitInvoice({
+          briefs: prepBriefs[p.worker.id] ?? [],
+          orgName: org.organizationName,
+          intake: orgIntake,
+          stampFeeAmount: permitStampFees?.[p.worker.id] ?? null,
+          workerName: p.worker.name,
+        }).stamp,
+      )
+      .filter((st) => st.payer === "会社立替" && st.billed && st.note);
+    if (tatekae.length > 0) {
+      if (lines.length > 0) lines.push("");
+      lines.push("＜収入印紙代（会社立替）＞");
+      for (const st of tatekae) lines.push(st.note);
+    }
     if (left.length > 0) {
       if (lines.length > 0) lines.push("");
       lines.push("＜退職者＞");
@@ -1754,6 +1772,7 @@ export function MonthlyBillingSection({
       orgName: org.organizationName,
       intake: normalizeOrganizationIntake(mergedOrgs.find((o) => o.id === org.organizationId)?.intake),
       stampFeeAmount: permitStampFees?.[row.worker.id] ?? null,
+      workerName: row.worker.name,
     });
   const stampSheetRows = (org: MonthlyBillingOrg): StampFeeSheetRow[] =>
     permittedRows
@@ -2127,6 +2146,7 @@ export function MonthlyBillingSection({
                                 mergedOrgs.find((o) => o.id === org.organizationId)?.intake,
                               ),
                               stampFeeAmount: permitStampFees?.[row.worker.id] ?? null,
+                              workerName: row.worker.name,
                             })}
                           />
                           {/* 許可売上No.・保険No.。下の所属機関ごとの名簿と同じ売上明細の番号なので、

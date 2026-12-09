@@ -43,13 +43,14 @@ export function buildPermitInvoice(p: {
   orgName: string;
   intake: (SalesItemsSource & { stamp_fee_payer?: string }) | null;
   stampFeeAmount: number | null | undefined; // 許可のときに入れた印紙代（未入力は null）
+  workerName?: string; // 会社立替の備考に名前を入れる
 }): PermitInvoice {
   const orgDefault = p.intake?.stamp_fee_payer ?? "";
   const picked = pickEstimateChecklist(p.briefs, p.orgName, orgDefault);
   const newest = [...p.briefs].sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""))[0] ?? null;
   const checklist = picked?.checklist ?? newest;
   const payer = picked?.payer ?? "";
-  const stamp = invoiceStampFee(p.stampFeeAmount, payer);
+  const stamp = invoiceStampFee(p.stampFeeAmount, payer, p.workerName);
 
   let source: PermitInvoice["source"] = "none";
   let items: OrgSalesItem[] = [];
