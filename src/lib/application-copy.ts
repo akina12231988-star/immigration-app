@@ -7,7 +7,7 @@ import type { Organization, OrganizationIntake, OrgJapaneseStaff, Worker, Worker
 import type { WorkHistory } from "@/types/ssw";
 import { calcDocumentTotal, todayStr } from "@/lib/ssw/calc";
 import { currentWage, hourlyFromMonthly, monthlyFromHourly, wageText } from "@/lib/wage";
-import { formatHoursDecimal, parseHoursMinutes, rosaiMeasureText, weeklyHoursText } from "@/lib/organization-intake";
+import { financialsWithSalesNewestFirst, formatHoursDecimal, parseHoursMinutes, rosaiMeasureText, weeklyHoursText } from "@/lib/organization-intake";
 import { effectiveResidencePeriod } from "@/lib/residence-card";
 import { CUSTODIAN_INFO, type CustodianInfo, type SupportOrgInterpreter } from "@/lib/custody";
 import { RESUME_LANG_JA } from "@/lib/resume-tool/i18n";
@@ -658,7 +658,7 @@ export function buildApplicationCopyGroups(input: ApplicationCopyInput): CopyGro
     { label: "3 (6)資本金", value: intake?.capital ?? "", edit: org ? it("capital") : undefined },
     {
       label: "3 (7)年間売上金額（直近年度）",
-      value: intake?.financials.find((f) => f.sales)?.sales ?? "",
+      value: financialsWithSalesNewestFirst(intake?.financials, intake?.fiscal_kind)[0]?.sales ?? "",
       note: "所属機関 ＞ 決算情報（直近3年分）で登録します",
     },
     {

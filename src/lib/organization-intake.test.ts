@@ -519,3 +519,14 @@ describe("sortedFinancialIndices（決算情報の期の並び）", () => {
     expect(sortedFinancialIndices([row({ year: "5" }), row({ year: "7" }), row({ year: "6" })], "個人事業主", "desc")).toEqual([1, 2, 0]);
   });
 });
+
+describe("financialsWithSalesNewestFirst", () => {
+  it("あとから足した新しい年の行を先頭にする（入れた順ではなく期の順）", async () => {
+    const { financialsWithSalesNewestFirst, emptyFinancialYear } = await import("./organization-intake");
+    const row = (year: string, sales: string) => ({ ...emptyFinancialYear(), year, sales });
+    const rows = [row("6", "89176595"), row("5", "90081045"), row("4", "53161240"), row("7", "98905429"), row("", "")];
+    expect(financialsWithSalesNewestFirst(rows, "個人事業主").map((f) => f.year)).toEqual(["7", "6", "5", "4"]);
+    expect(financialsWithSalesNewestFirst(rows, "個人事業主")[0].sales).toBe("98905429");
+    expect(financialsWithSalesNewestFirst(null, "")).toEqual([]);
+  });
+});
