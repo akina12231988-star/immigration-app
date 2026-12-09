@@ -30,12 +30,13 @@ export function stampFeeChoiceOf(amount: number | null | undefined): { choice: S
 }
 
 // 許可のお知らせなどに出す金額の文（オンラインの金額も添える）。
-// 例: 33,000円（オンラインは 27,000円）／27,000円（オンライン。窓口は 33,000円）
-export function stampFeeAmountLabel(amount: number | null | undefined): string {
+// 例: 33,000円（オンラインは 27,000円）／27,000円（オンライン。窓口は 33,000円）。
+// オンライン申請で表に無い金額は、入管メールに書かれた決済手数料込みの金額として出す
+export function stampFeeAmountLabel(amount: number | null | undefined, appMethod?: string | null): string {
   if (amount == null) return "未入力";
   if (amount <= 0) return "なし";
   const hit = stampFeeChoiceOf(amount);
-  if (!hit) return yen(amount);
+  if (!hit) return appMethod === "オンライン" ? `${yen(amount)}（オンライン・決済手数料込み）` : yen(amount);
   const { choice, method } = hit;
   if (choice.counter === choice.online) return `${yen(amount)}（窓口・オンライン同額）`;
   return method === "窓口"
