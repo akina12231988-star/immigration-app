@@ -77,6 +77,7 @@ export interface PostingSheet {
   field_name: string; // 分野名
   work_location_change: string; // 勤務地の変更の可能性（変更なし / 変更あり: 内容）
   job_description: string; // 仕事内容
+  job_description_change: string; // 仕事内容（従事すべき業務）の変更の範囲（変更なし / 変更の可能性がある場合の内容）
   contract_term_kind: string; // 期間の定めなし / 期間の定めあり
   contract_term: string; // 雇用契約期間（期間の定めありの場合）
   contract_renewal: string; // 契約の更新（無 / 有: 条件）。下の3つから組み立てる（古いデータは自由入力のまま）
