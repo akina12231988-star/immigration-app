@@ -18,7 +18,10 @@ const normLabel = (label: string) => label.replace(/（1件目）/g, "").trim();
 function partNames(label: string, value: string, n: number): string[] {
   if (/^28 職歴/.test(label)) return ["入社年", "入社月", "退社年", "退社月", "会社名"].slice(0, n);
   if (/^21 /.test(label)) return ["年", "か月"].slice(0, n);
-  if (/\d{4}年\d{1,2}月\d{1,2}日/.test(value)) return ["年", "月", "日", "8桁（19940108）"].slice(0, n);
+  // 「〇年〇月〇日 から 〇年〇月〇日 まで」（雇用契約期間・派遣期間など）は、開始と終了の年・月・日
+  const dates = value.match(/\d{4}年\d{1,2}月\d{1,2}日/g) ?? [];
+  if (dates.length >= 2 && n > 3) return ["開始年", "開始月", "開始日", "終了年", "終了月", "終了日"].slice(0, n);
+  if (dates.length > 0) return ["年", "月", "日", "8桁（19940108）"].slice(0, n);
   if (/\d{4}年\d{1,2}月/.test(value)) return ["年", "月"].slice(0, n);
   return Array.from({ length: n }, (_, i) => `部品${i + 1}`);
 }
@@ -160,7 +163,18 @@ function sampleGroups(): CopyGroup[] {
       { to: "熊本市", on: "2026-04-02" },
     ],
   };
+  // 職歴は10件（置ける項目の一覧に「28 職歴（10件目）」まで出す。申請書の欄は6件、足りなければ別紙に書く）
+  const older = ["2011", "2012", "2013", "2014", "2015", "2016", "2017"].map((y, i) => ({
+    id: `o${i}`,
+    visa: "",
+    start: `${y}-04-01`,
+    end: `${y}-12-31`,
+    org: `サンプル商店${i + 1}（ベトナム）`,
+    role: "販売",
+    note: "",
+  }));
   const histories = [
+    ...older,
     { id: "h1", visa: "技能実習", start: "2019-04-01", end: "2022-03-31", org: "技能実習（ベトナム）", role: "農業", note: "" },
     { id: "h2", visa: "特定技能1号", start: "2022-04-01", end: "2024-05-14", org: "株式会社サンプル農園", role: "農業", note: "" },
     { id: "h3", visa: "特定技能2号", start: "2024-05-15", end: null, org: "株式会社サンプル農園", role: "農業／畜産農業全般", note: "" },
