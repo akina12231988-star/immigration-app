@@ -16,6 +16,7 @@ export function emptyPostingSheet(): PostingSheet {
     field_name: "",
     work_location_change: "変更なし",
     job_description: "",
+    job_description_change: "変更なし",
     contract_term_kind: "期間の定めあり",
     contract_term: "",
     contract_renewal: "",
@@ -294,6 +295,8 @@ export function postingSheetText(
     line("勤務地（雇入れ直後）", posting.work_location),
     line("勤務地の変更の可能性", sheet.work_location_change),
     line("仕事内容", sheet.job_description),
+    // 変更の範囲は仕事内容があるときだけ（既定の「変更なし」だけが出ないように）
+    line("仕事内容の変更の範囲", sheet.job_description ? sheet.job_description_change : ""),
     line("契約期間", contractText(sheet)),
     line("試用期間", probationText(sheet)),
     line("勤務時間", workHoursText(sheet)),

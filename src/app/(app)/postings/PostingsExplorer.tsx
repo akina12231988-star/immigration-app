@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronRight, FileSpreadsheet, FileText, ImageIcon, Plus, Printer, Users } from "lucide-react";
+import { ChevronRight, ClipboardList, FileSpreadsheet, FileText, ImageIcon, Plus, Printer, Users } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { LinkButton } from "@/components/ui/Button";
 import { createClient } from "@/lib/supabase/client";
@@ -378,6 +378,14 @@ export function PostingsExplorer({
                       ))}
                     </div>
                   )}
+                </Link>
+                {/* 求人票の様式の画面をそのまま開く（求人詳細を通らずに書き足し・印刷できる） */}
+                <Link
+                  href={`/postings/${p.id}/sheet`}
+                  className="mt-2 inline-flex min-h-[32px] items-center gap-1.5 self-start rounded-lg border border-brand bg-surface px-2.5 text-xs font-bold text-brand"
+                >
+                  <ClipboardList size={13} />
+                  求人票の様式で開く
                 </Link>
                 {/* 受付から3か月の期限が切れたのに採用が足りない求人は、延長するか締め切るかを決める */}
                 {needsDecision && (
