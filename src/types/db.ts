@@ -270,6 +270,10 @@ export interface OrganizationIntake {
   work_contact: string; // 作業する住所の TEL・FAX
   rep_kana: string; // 代表者フリガナ
   rep_name: string; // 代表者役職・氏名
+  // 英字の名称・代表者（雇用契約書などの外国語版のひな形に置く。intake の jsonb に入るのでマイグレーション不要）
+  name_en?: string; // 会社の名称（英字）
+  rep_title_en?: string; // 代表者の役職（英字）
+  rep_name_en?: string; // 代表者の氏名（英字）
   capital: string; // 資本金（法人）
   fiscal_month: string; // 決算月（法人）
   staff_japanese: string; // 常勤職員数: 日本人
