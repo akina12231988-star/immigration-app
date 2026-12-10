@@ -18,7 +18,10 @@ const normLabel = (label: string) => label.replace(/（1件目）/g, "").trim();
 function partNames(label: string, value: string, n: number): string[] {
   if (/^28 職歴/.test(label)) return ["入社年", "入社月", "退社年", "退社月", "会社名"].slice(0, n);
   if (/^21 /.test(label)) return ["年", "か月"].slice(0, n);
-  if (/\d{4}年\d{1,2}月\d{1,2}日/.test(value)) return ["年", "月", "日", "8桁（19940108）"].slice(0, n);
+  // 「〇年〇月〇日 から 〇年〇月〇日 まで」（雇用契約期間・派遣期間など）は、開始と終了の年・月・日
+  const dates = value.match(/\d{4}年\d{1,2}月\d{1,2}日/g) ?? [];
+  if (dates.length >= 2 && n > 3) return ["開始年", "開始月", "開始日", "終了年", "終了月", "終了日"].slice(0, n);
+  if (dates.length > 0) return ["年", "月", "日", "8桁（19940108）"].slice(0, n);
   if (/\d{4}年\d{1,2}月/.test(value)) return ["年", "月"].slice(0, n);
   return Array.from({ length: n }, (_, i) => `部品${i + 1}`);
 }
