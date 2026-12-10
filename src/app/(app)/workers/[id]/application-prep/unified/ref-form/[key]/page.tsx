@@ -3,8 +3,8 @@ import { AppHeader } from "@/components/AppHeader";
 import { createClient } from "@/lib/supabase/server";
 import { getMyProfile } from "@/lib/supabase/queries/profiles";
 import { canUseUnifiedPrep } from "@/lib/unified-prep";
-import { isRefFormKey, refFormName } from "@/lib/ref-form";
-import { SUBMISSION_ITEMS, canAttachToSubmissionRow, canonicalSubmissionKey } from "@/lib/submission-list";
+import { isChangeAppFormKey, isRefFormKey, refFormName } from "@/lib/ref-form";
+import { SUBMISSION_ITEMS, canAttachToSubmissionRow, canonicalSubmissionKey, isChangeAppSubmissionRow } from "@/lib/submission-list";
 import { RefFormCreator } from "@/components/ref-forms/RefFormCreator";
 
 export const dynamic = "force-dynamic";
@@ -22,7 +22,13 @@ export default async function RefFormCreatePage({
   const { todo, fee, row } = await searchParams;
   // 作ったPDFを添付する提出書類一覧表の行（この様式の行で、行に直接添付できるものだけ）
   const attachRowKey =
-    row && canonicalSubmissionKey(row) === canonicalSubmissionKey(key) && canAttachToSubmissionRow(row) ? row : null;
+    row &&
+    (canonicalSubmissionKey(row) === canonicalSubmissionKey(key) ||
+      // 分野別の在留資格変更許可申請書（1号は t1-3、2号は s2-3 の行）
+      (isChangeAppFormKey(key) && isChangeAppSubmissionRow(row) && key.startsWith(row.startsWith("s2") ? "chg2-" : "chg1-"))) &&
+    canAttachToSubmissionRow(row)
+      ? row
+      : null;
   const attachItem = attachRowKey ? SUBMISSION_ITEMS.find((i) => i.key === attachRowKey) : null;
   const me = await getMyProfile();
   if (!me) redirect("/login");

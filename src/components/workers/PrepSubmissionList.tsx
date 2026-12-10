@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Fragment, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { CheckCircle2, ChevronDown, Download, Eye, Loader2, Paperclip, Printer, Trash2 } from "lucide-react";
 import { FileDropArea } from "@/components/ui/FileDropArea";
-import { isJapaneseOnlyRefForm, REF_FORM_LANGUAGES, SIGN_ONLY_REF_FORM_KEYS, isRefFormItem, languageForNationality, missingBundledRefForms, parseReferralFeePresets, pickRefFormTemplate, refFormName, refFormPagesFor } from "@/lib/ref-form";
+import { isChangeAppFormKey, isJapaneseOnlyRefForm, REF_FORM_LANGUAGES, rowRefFormKey, SIGN_ONLY_REF_FORM_KEYS, isRefFormItem, languageForNationality, missingBundledRefForms, parseReferralFeePresets, pickRefFormTemplate, refFormName, refFormPagesFor } from "@/lib/ref-form";
 import { createClient } from "@/lib/supabase/client";
 import { registerBundledRefForms } from "@/app/(app)/ref-forms/actions";
 import { buildSubmissionListPdf, canFillSubmissionPdf } from "@/lib/submission-pdf";
@@ -63,6 +63,7 @@ export function PrepSubmissionList({
   workerId,
   nationality = "",
   orgId = null,
+  field = "",
 }: {
   rows: SubmissionRow[];
   canEdit: boolean;
@@ -93,6 +94,8 @@ export function PrepSubmissionList({
   workerId?: string;
   nationality?: string;
   orgId?: string | null; // 申請準備中の所属機関（所属機関別のひな形を使う・登録する）
+  // 外国人の分野（在留資格変更許可申請書のひな形を分野ごとに選ぶ）
+  field?: string | null;
 }) {
   const [openNotes, setOpenNotes] = useState(false);
   const refForms = useRefFormTemplates();
@@ -126,11 +129,22 @@ export function PrepSubmissionList({
   // 「有」の参考様式（一覧表の順）。ひな形が登録されているものだけを作れる
   // まとめてダウンロード・まとめて確認に入れる参考様式。健康診断個人票（1-3号）は病院で書いてもらって
   // 「必要な書類」に添付したものを使う（提出書類一式に入る）ので、ひな形で作る分は入れない
+  // 参考様式のひな形は、1号と同じ書類なら1号のキーで引く（2号でも 1-5号・1-6号 などは同じひな形）。
+  // 在留資格変更許可申請書の行は、その人の分野の版（1号・2号別。例: 在留資格変更許可申請書（特定技能2号・建設分野））
+  const refKey = (r: SubmissionRow) => rowRefFormKey(r.key, field);
+  // ひな形で作れる行か（参考様式の行・分野が分かる在留資格変更許可申請書の行）
+  const isRefRow = (r: SubmissionRow) => isRefFormItem(r) || isChangeAppFormKey(refKey(r));
+  // 在留資格変更許可申請書は、ひな形を登録してある分野だけまとめてダウンロード・まとめて確認に入れる
+  // （ひな形の無い分野は今までどおり「申請書に貼る情報」で作るので、「ひな形が無い様式」として止めない）
   const refRows = workerId
-    ? rows.filter((r) => r.mark === "有" && isRefFormItem(r) && canonicalSubmissionKey(r.key) !== "t1-8-1")
+    ? rows.filter(
+        (r) =>
+          r.mark === "有" &&
+          isRefRow(r) &&
+          canonicalSubmissionKey(r.key) !== "t1-8-1" &&
+          (!isChangeAppFormKey(refKey(r)) || !!pickRefFormTemplate(refForms.templates, refKey(r), nationality, orgId)),
+      )
     : [];
-  // 参考様式のひな形は、1号と同じ書類なら1号のキーで引く（2号でも 1-5号・1-6号 などは同じひな形）
-  const refKey = (r: SubmissionRow) => canonicalSubmissionKey(r.key);
   // 会社に印鑑をもらう書類（支援委託契約書は1号の変更だけ）
   const sealedDocKeys = sealedDocKeysFor(rows);
   // まとめてダウンロードの言語。空なら国籍の言語（その言語の版が無い様式は日本語の版）
@@ -599,7 +613,7 @@ export function PrepSubmissionList({
                           {/* 参考様式の欄（作成・ひな形と記入位置）。「有」と、まだ有／無を決めていない行に出す
                               （決める前でもひな形の登録・記入位置の準備ができるように）。「無」の行には出さない。
                               まとめてダウンロードに入るのは「有」の行だけ */}
-                          {r.mark !== "無" && workerId && isRefFormItem(r) && (
+                          {r.mark !== "無" && workerId && isRefRow(r) && (
                             <div className="mt-1.5">
                               <RefFormRowBar
                                 todoNo={todoNo}

@@ -3,8 +3,8 @@ import { AppHeader } from "@/components/AppHeader";
 import { createClient } from "@/lib/supabase/server";
 import { getMyProfile } from "@/lib/supabase/queries/profiles";
 import { canUseUnifiedPrep } from "@/lib/unified-prep";
-import { isRefFormKey, refFormName } from "@/lib/ref-form";
-import { SUBMISSION_ITEMS, canAttachToSubmissionRow, canonicalSubmissionKey } from "@/lib/submission-list";
+import { isRefFormKey, refFormName, rowRefFormKey } from "@/lib/ref-form";
+import { SUBMISSION_ITEMS, canAttachToSubmissionRow } from "@/lib/submission-list";
 import { RefFormBatchCreator, type BatchForm } from "@/components/ref-forms/RefFormBatchCreator";
 
 export const dynamic = "force-dynamic";
@@ -24,10 +24,27 @@ export default async function RefFormsBatchPage({
   if (!me) redirect("/login");
   if (!canUseUnifiedPrep(me.role)) notFound();
 
-  // 行のキー（2号の行もそのまま）。様式は1号のキーで引く。本人に署名してもらうだけの書類（guidance など）はキーそのまま
+  const supabase = await createClient();
+  const { data } = await supabase
+    .from("workers")
+    .select("id, name, nationality, gender, has_spouse, field, application_prep_organization_id, current_organization_id")
+    .eq("id", id)
+    .maybeSingle();
+  if (!data) notFound();
+  const w = data as {
+    id: string;
+    name: string;
+    nationality: string | null;
+    gender: string | null;
+    has_spouse: string | null;
+    field: string | null;
+    application_prep_organization_id: string | null;
+    current_organization_id: string | null;
+  };
+  // 行のキー（2号の行もそのまま）。様式は1号のキーで引く（在留資格変更許可申請書はその人の分野の版）。本人に署名してもらうだけの書類（guidance など）はキーそのまま
   const forms: BatchForm[] = [];
   for (const row of (rows ?? "").split(",").map((s) => s.trim()).filter(Boolean)) {
-    const key = canonicalSubmissionKey(row);
+    const key = rowRefFormKey(row, w.field);
     if (!isRefFormKey(key) || forms.some((f) => f.rowKey === row)) continue;
     const item = SUBMISSION_ITEMS.find((i) => i.key === row);
     forms.push({
@@ -40,22 +57,6 @@ export default async function RefFormsBatchPage({
   }
   if (forms.length === 0) notFound();
 
-  const supabase = await createClient();
-  const { data } = await supabase
-    .from("workers")
-    .select("id, name, nationality, gender, has_spouse, application_prep_organization_id, current_organization_id")
-    .eq("id", id)
-    .maybeSingle();
-  if (!data) notFound();
-  const w = data as {
-    id: string;
-    name: string;
-    nationality: string | null;
-    gender: string | null;
-    has_spouse: string | null;
-    application_prep_organization_id: string | null;
-    current_organization_id: string | null;
-  };
   const orgId = w.application_prep_organization_id || w.current_organization_id || null;
   let orgName = "";
   if (orgId) {

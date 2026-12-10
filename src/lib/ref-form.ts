@@ -2,7 +2,7 @@ import { PDFDocument, clip, endPath, popGraphicsState, pushGraphicsState, rectan
 import fontkit from "@pdf-lib/fontkit";
 import { birthSeireki, birthWareki } from "@/lib/person-copy";
 import { warekiDate } from "@/lib/dependents";
-import { SUBMISSION_ITEMS, canonicalSubmissionKey, submissionLink, type SubmissionItem } from "@/lib/submission-list";
+import { SUBMISSION_ITEMS, canonicalSubmissionKey, isChangeAppSubmissionRow, submissionLink, type SubmissionItem } from "@/lib/submission-list";
 import { PLAN_DATE_FIELDS, SUPPORT_CONTRACT_YEARS, contractPeriodEnd, type PlanDateKey } from "@/lib/support-plan-dates";
 import { calcWageDetail, fixedOtOverHours, formatYen, normalizeWageDetail } from "@/lib/wage-calc";
 import { P117_FIELDS, type P117Key } from "@/lib/ref-form-117";
@@ -34,9 +34,71 @@ export function isRefFormItem(item: Pick<SubmissionItem, "formNo" | "key">): boo
 }
 export const REF_FORM_ITEMS: SubmissionItem[] = SUBMISSION_ITEMS.filter(isRefFormItem);
 
+// ---- 在留資格変更許可申請書（別記第30号様式）の分野別のひな形 ----
+// 希望する在留資格・試験名などが分野ごとに違うので、1号・2号と分野ごとにひな形を分ける（キー: chg1-kensetsu・chg2-kensetsu など）。
+// 提出書類一覧表の「3 在留資格変更許可申請書」の行（1号 t1-3・2号 s2-3）で、外国人の分野の版を使う
+// 分野（申請の「特定産業分野」の名前。application-copy の ONLINE_INDUSTRY_FIELDS と同じ並び）とキー
+export const CHANGE_APP_FIELDS: { key: string; ja: string }[] = [
+  { key: "kaigo", ja: "介護" },
+  { key: "bldg", ja: "ビルクリーニング" },
+  { key: "linen", ja: "リネンサプライ" },
+  { key: "kogyo", ja: "工業製品製造業" },
+  { key: "kensetsu", ja: "建設" },
+  { key: "zosen", ja: "造船・舶用工業" },
+  { key: "seibi", ja: "自動車整備" },
+  { key: "koku", ja: "航空" },
+  { key: "shukuhaku", ja: "宿泊" },
+  { key: "unso", ja: "自動車運送業" },
+  { key: "tetsudo", ja: "鉄道" },
+  { key: "butsuryu", ja: "物流倉庫" },
+  { key: "nogyo", ja: "農業" },
+  { key: "gyogyo", ja: "漁業" },
+  { key: "inshoku_seizo", ja: "飲食料品製造業" },
+  { key: "gaishoku", ja: "外食業" },
+  { key: "ringyo", ja: "林業" },
+  { key: "mokuzai", ja: "木材産業" },
+  { key: "shigen", ja: "資源循環" },
+];
+const CHANGE_APP_KEY_RE = /^chg([12])-([a-z_]+)$/;
+export function changeAppFormKey(ssw: 1 | 2, fieldKey: string): string {
+  return `chg${ssw}-${fieldKey}`;
+}
+export function isChangeAppFormKey(key: string): boolean {
+  const m = CHANGE_APP_KEY_RE.exec(key);
+  return !!m && CHANGE_APP_FIELDS.some((f) => f.key === m[2]);
+}
+// 外国人の分野（「建設」「建設分野」「建設業」「農業／耕種農業全般」など）→ 分野のキー。分からなければ null
+export function changeAppFieldKey(field: string | null | undefined): string | null {
+  const f = (field ?? "").normalize("NFKC").split(/[／/]/)[0].replace(/\s+/g, "").replace(/分野$/, "");
+  if (!f) return null;
+  const exact = CHANGE_APP_FIELDS.find((x) => x.ja === f);
+  if (exact) return exact.key;
+  // 「建設業」→ 建設。長い名前から当てる（「自動車整備」と「自動車運送業」など）
+  const sorted = [...CHANGE_APP_FIELDS].sort((a, b) => b.ja.length - a.ja.length);
+  return sorted.find((x) => f.startsWith(x.ja))?.key ?? null;
+}
+// 提出書類一覧表の行で使うひな形のキー。在留資格変更許可申請書の行は、その人の分野の版（1号・2号別）。
+// ほかの行は1号のキー（2号でも 1-5号・1-6号 などは同じひな形）
+export function rowRefFormKey(rowKey: string, field?: string | null): string {
+  if (isChangeAppSubmissionRow(rowKey)) {
+    const fk = changeAppFieldKey(field);
+    if (fk) return changeAppFormKey(rowKey.startsWith("s2") ? 2 : 1, fk);
+  }
+  return canonicalSubmissionKey(rowKey);
+}
+// ひな形で作る申請書か（申請書に貼る情報の項目を置ける・日本語だけで作る）
+export function isApplicationFormRefKey(key: string): boolean {
+  return APPLICATION_FORM_REF_KEYS.has(key) || isChangeAppFormKey(key);
+}
+
 // 様式の短い名前（例: 参考様式第1-4号）
 export function refFormName(key: string): string {
   if (key in EXTRA_REF_FORMS) return EXTRA_REF_FORMS[key];
+  const chg = CHANGE_APP_KEY_RE.exec(key);
+  if (chg && isChangeAppFormKey(key)) {
+    const f = CHANGE_APP_FIELDS.find((x) => x.key === chg[2]);
+    return `在留資格変更許可申請書（特定技能${chg[1]}号・${f?.ja ?? ""}分野）`;
+  }
   if (key === "v2-3") return "在留期間更新許可申請書（特定技能2号用）";
   const it = SUBMISSION_ITEMS.find((i) => i.key === key);
   return it ? it.formNo.replace(/（.*$/, "") : key;
@@ -69,7 +131,7 @@ export const EXTRA_REF_FORMS: Record<string, string> = {
 // 入管に出す日本語の様式なので、本人の国籍の言語の版は要らない（「◯◯語の版がありません」の注意を出さない）。
 // 登録済みのひな形から判定する isJapaneseOnlyRefForm とは別（こちらは未登録でも日本語だけ扱い）
 export function isJapaneseOnlyFormKey(key: string): boolean {
-  return key.startsWith("teiki-") || key === "shien-itaku" || APPLICATION_FORM_REF_KEYS.has(key);
+  return key.startsWith("teiki-") || key === "shien-itaku" || isApplicationFormRefKey(key);
 }
 
 // 定期報告書の画面に出す並び（入管の提出資料一覧表のA・Bに合わせたグループ）
@@ -89,7 +151,7 @@ export const NOZEI3_REF_FORM_KEY = "nozei3";
 
 // ひな形を登録できる様式のキーか（所属機関の「参考様式の準備」で追加した様式も含む）
 export function isRefFormKey(key: string): boolean {
-  return key in EXTRA_REF_FORMS || REF_FORM_ITEMS.some((i) => i.key === key) || isCustomRefFormKey(key);
+  return key in EXTRA_REF_FORMS || REF_FORM_ITEMS.some((i) => i.key === key) || isCustomRefFormKey(key) || isChangeAppFormKey(key);
 }
 
 // ---- 追加した参考様式 ----

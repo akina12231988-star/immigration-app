@@ -9,11 +9,11 @@ import { canonicalSubmissionKey } from "@/lib/submission-list";
 import { getRefFormPdfUrl, saveRefFormLayout } from "@/app/(app)/ref-forms/actions";
 import {
   REF_FORM_FIELDS,
+  isApplicationFormRefKey,
   NOZEI3_REF_FORM_KEY,
   REF_FORM_DATE_FMTS,
   isRefFormPlanDate,
   refFormSampleOf,
-  APPLICATION_FORM_REF_KEYS,
   isRefFormCellKind,
   REF_FORM_PHOTO_DEFAULT_WIDTH,
   refFormPhotoBox,
@@ -180,7 +180,7 @@ export function RefFormLayoutEditor({
   const selected = items.find((i) => i.id === selectedId) ?? null;
   // 「証明書類の請求」の項目（個人番号・税務署名・代理人）は、納税証明書交付請求書（証明書類の請求のページだけで使う）のときだけ出す
   // 申請書に貼る情報（紙の申請書の順）の項目は、ひな形で作る申請書（在留期間更新許可申請書など）のときだけ出す
-  const appForm = APPLICATION_FORM_REF_KEYS.has(formKey);
+  const appForm = isApplicationFormRefKey(formKey);
   // 参考様式第1-32号の欄の文章は、1-32号のひな形のときだけ出す
   const form132 = canonicalSubmissionKey(formKey) === P132_FORM_KEY;
   // 参考様式第1-11-1号（所属機関概要書）の所属役員・決算状況などは、1-11-1号のひな形のときだけ出す
