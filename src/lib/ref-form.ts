@@ -371,6 +371,10 @@ export type RefFormFieldKind =
   | "org_fax"
   | "org_rep"
   | "org_rep_kana"
+  | "org_name_en"
+  | "org_rep_en"
+  | "org_rep_title_en"
+  | "org_rep_name_en"
   | "org_corporate_no"
   | "org_holiday_weekly"
   | "org_holiday_other"
@@ -461,6 +465,10 @@ export const REF_FORM_FIELDS: { kind: RefFormFieldKind; label: string; sample: s
   { kind: "org_fax", label: "所属機関のFAX番号", sample: "0965-00-0001", group: "所属機関" },
   { kind: "org_rep", label: "代表者の役職・氏名", sample: "代表取締役 山田太郎", group: "所属機関" },
   { kind: "org_rep_kana", label: "代表者のフリガナ", sample: "ヤマダ タロウ", group: "所属機関" },
+  { kind: "org_name_en", label: "所属機関の名称（英字）", sample: "Sample Farm Co., Ltd.", group: "所属機関" },
+  { kind: "org_rep_en", label: "代表者の役職・氏名（英字）", sample: "President Taro Yamada", group: "所属機関" },
+  { kind: "org_rep_title_en", label: "代表者の役職（英字）", sample: "President", group: "所属機関" },
+  { kind: "org_rep_name_en", label: "代表者の氏名（英字）", sample: "Taro Yamada", group: "所属機関" },
   { kind: "org_corporate_no", label: "法人番号", sample: "1234567890123", group: "所属機関" },
   { kind: "org_holiday_weekly", label: "休日 定例日の曜日（毎週○曜日の○）", sample: "日", group: "所属機関" },
   { kind: "org_holiday_other", label: "休日 定例日のその他", sample: "企業指定日", group: "所属機関" },
@@ -688,6 +696,10 @@ export interface RefFormData {
     rep: string;
     repKana: string;
     corporateNo: string;
+    // 英字の名称・代表者（所属機関の申込書の情報。無い時は ''）
+    nameEn?: string;
+    repTitleEn?: string;
+    repNameEn?: string;
     // 休日（所属機関 ＞ 求人票に記載する内容 6. 休日）。無い時は ''
     holidayWeekly?: string;
     holidayOther?: string;
@@ -847,6 +859,14 @@ export function refFormValue(item: Pick<RefFormItem, "kind" | "text" | "fmt" | "
       return data.org.rep;
     case "org_rep_kana":
       return data.org.repKana;
+    case "org_name_en":
+      return data.org.nameEn ?? "";
+    case "org_rep_en":
+      return [data.org.repTitleEn ?? "", data.org.repNameEn ?? ""].map((v) => v.trim()).filter(Boolean).join(" ");
+    case "org_rep_title_en":
+      return data.org.repTitleEn ?? "";
+    case "org_rep_name_en":
+      return data.org.repNameEn ?? "";
     case "org_corporate_no":
       return data.org.corporateNo;
     case "org_holiday_weekly":
@@ -941,6 +961,9 @@ export const REF_FORM_SAMPLE_DATA: RefFormData = {
     rep: "代表取締役 山田太郎",
     repKana: "ヤマダ タロウ",
     corporateNo: "1234567890123",
+    nameEn: "Sample Farm Co., Ltd.",
+    repTitleEn: "President",
+    repNameEn: "Taro Yamada",
     holidayWeekly: "日",
     holidayOther: "企業指定日",
     holidayYearDays: "105",

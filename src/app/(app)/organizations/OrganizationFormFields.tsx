@@ -1047,6 +1047,28 @@ function IntakeSection({
             placeholder="例: 代表取締役 ◯◯ ◯◯"
             locked={locks.intake("rep_name")}
           />
+          {/* 英字の名称・代表者（雇用契約書などの外国語版のひな形に置ける） */}
+          <IntakeField
+            label="会社の名称（英字）"
+            value={intake.name_en ?? ""}
+            onChange={(v) => setIntake({ name_en: v })}
+            placeholder="例: Sample Farm Co., Ltd."
+            locked={locks.intake("name_en")}
+          />
+          <IntakeField
+            label="代表者の役職（英字）"
+            value={intake.rep_title_en ?? ""}
+            onChange={(v) => setIntake({ rep_title_en: v })}
+            placeholder="例: President / Representative Director"
+            locked={locks.intake("rep_title_en")}
+          />
+          <IntakeField
+            label="代表者の氏名（英字）"
+            value={intake.rep_name_en ?? ""}
+            onChange={(v) => setIntake({ rep_name_en: v })}
+            placeholder="例: Taro Yamada"
+            locked={locks.intake("rep_name_en")}
+          />
           {/* 資本金・決算月は法人だけの欄。個人事業主のときは入力しない */}
           {isSoleProprietor ? (
             <NotForSoleProprietor label="資本金（法人）" />

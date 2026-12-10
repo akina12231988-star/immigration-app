@@ -620,3 +620,17 @@ describe("作成画面で変えた文字の大きさ", () => {
     expect(normalizeRefFormEdits({ sizes: { b: 6 } }).sizes).toEqual({ b: 6 });
   });
 });
+
+describe("英字の所属機関名・代表者", () => {
+  it("名称・役職・氏名（英字）と、役職＋氏名をひな形に置ける", async () => {
+    const { refFormValue, REF_FORM_SAMPLE_DATA: d } = await import("./ref-form");
+    const v = (kind: string) => refFormValue({ kind } as never, d);
+    expect(v("org_name_en")).toBe("Sample Farm Co., Ltd.");
+    expect(v("org_rep_title_en")).toBe("President");
+    expect(v("org_rep_name_en")).toBe("Taro Yamada");
+    expect(v("org_rep_en")).toBe("President Taro Yamada");
+    const empty = { ...d, org: { ...d.org, nameEn: undefined, repTitleEn: "", repNameEn: "Taro Yamada" } };
+    expect(refFormValue({ kind: "org_name_en" } as never, empty)).toBe("");
+    expect(refFormValue({ kind: "org_rep_en" } as never, empty)).toBe("Taro Yamada");
+  });
+});
