@@ -3152,6 +3152,7 @@ export function ApplicationPrepChecklist({
           <PrepSubmissionList
             rows={submissionRows}
             workerId={workerId}
+            field={workerRow?.field ?? ""}
             nationality={prepNationality}
             orgId={prepOrgId ?? null}
             canEdit={canEdit}

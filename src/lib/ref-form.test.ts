@@ -3,6 +3,11 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { PDFDocument } from "pdf-lib";
 import {
+  isJapaneseOnlyFormKey,
+  changeAppFieldKey,
+  isApplicationFormRefKey,
+  isChangeAppFormKey,
+  rowRefFormKey,
   REF_FORM_ITEMS,
   REF_FORM_SAMPLE_DATA,
   fillRefForm,
@@ -632,5 +637,34 @@ describe("英字の所属機関名・代表者", () => {
     const empty = { ...d, org: { ...d.org, nameEn: undefined, repTitleEn: "", repNameEn: "Taro Yamada" } };
     expect(refFormValue({ kind: "org_name_en" } as never, empty)).toBe("");
     expect(refFormValue({ kind: "org_rep_en" } as never, empty)).toBe("Taro Yamada");
+  });
+});
+
+describe("在留資格変更許可申請書の分野別のひな形", () => {
+  it("外国人の分野から分野のキーを決める", () => {
+    expect(changeAppFieldKey("建設")).toBe("kensetsu");
+    expect(changeAppFieldKey("建設分野")).toBe("kensetsu");
+    expect(changeAppFieldKey("建設業")).toBe("kensetsu");
+    expect(changeAppFieldKey("農業／耕種農業全般")).toBe("nogyo");
+    expect(changeAppFieldKey("自動車運送業")).toBe("unso");
+    expect(changeAppFieldKey("自動車整備")).toBe("seibi");
+    expect(changeAppFieldKey("")).toBeNull();
+    expect(changeAppFieldKey("不明")).toBeNull();
+  });
+  it("変更申請書の行は1号・2号と分野の版、ほかの行は1号のキー", () => {
+    expect(rowRefFormKey("s2-3", "建設")).toBe("chg2-kensetsu");
+    expect(rowRefFormKey("t1-3", "外食業")).toBe("chg1-gaishoku");
+    expect(rowRefFormKey("t1-3", "")).toBe("t1-3");
+    expect(rowRefFormKey("u1-3", "建設")).not.toMatch(/^chg/); // 更新申請書は分けない
+    expect(rowRefFormKey("v2-3", "建設")).toBe("v2-3");
+    expect(rowRefFormKey("s2-5", "建設")).toBe("t1-5");
+  });
+  it("分野別の申請書のキーは、ひな形を登録できる日本語の申請書", () => {
+    expect(isRefFormKey("chg2-kensetsu")).toBe(true);
+    expect(isChangeAppFormKey("chg3-kensetsu")).toBe(false);
+    expect(isChangeAppFormKey("chg2-unknown")).toBe(false);
+    expect(isApplicationFormRefKey("chg2-kensetsu")).toBe(true);
+    expect(isJapaneseOnlyFormKey("chg1-nogyo")).toBe(true);
+    expect(refFormName("chg2-kensetsu")).toBe("在留資格変更許可申請書（特定技能2号・建設分野）");
   });
 });
