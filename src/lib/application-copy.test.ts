@@ -226,6 +226,23 @@ describe("申請書に貼る項目", () => {
     const h = wageForApplication([wage({ kind: "時給", amount: 1050 })], intake, "2024-05-15");
     expect(h).toMatchObject({ hourly: "1050", monthly: String(Math.round((1050 * 2080) / 12)) });
   });
+
+  it("月給の時間換算：求人票の年間が無ければ所属機関の年間所定労働時間 → 月平均×12 で換算する", () => {
+    const blank = { ...emptyOrganizationIntake(), posting_annual_hours: "", posting_monthly_hours: "" };
+    const m = wage({ kind: "月給", amount: 280000 });
+    // 所属機関の年間所定労働時間（外国人詳細の賃金で登録した 2,085時間）
+    expect(wageForApplication([m], blank, "2027-01-15", null, "", 2085).hourly).toBe(String(Math.round((280000 * 12) / 2085)));
+    // 月平均 173.75時間 × 12 = 2085時間
+    expect(wageForApplication([m], { ...blank, posting_monthly_hours: "173.75" }, "2027-01-15").hourly).toBe(
+      String(Math.round((280000 * 12) / 2085)),
+    );
+    // 賃金ごとに入れた年間所定労働時間（1-6号別紙）がいちばん先
+    expect(wageForApplication([{ ...m, detail: { annual_hours: 2000 } }], blank, "2027-01-15", null, "", 2085).hourly).toBe(
+      String(Math.round((280000 * 12) / 2000)),
+    );
+    // どこにも無ければ空
+    expect(wageForApplication([m], blank, "2027-01-15").hourly).toBe("");
+  });
 });
 
 describe("desiredResidenceStatus", () => {
