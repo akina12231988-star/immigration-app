@@ -1684,8 +1684,8 @@ export function ApplicationPrepChecklist({
           },
           {
             agri: prepOrgAgri || isAgricultureIndustry(workerRow?.field),
-            // 建設の第3表は所属機関の業種が建設のとき（業種が未登録なら外国人の分野で見る）
-            construction: prepOrgIndustry ? isConstructionIndustry(prepOrgIndustry) : isConstructionIndustry(workerRow?.field),
+            // 建設の第3表は所属機関の業種か外国人の分野が建設のとき（「建設業」も建設）
+            construction: isConstructionIndustry(prepOrgIndustry) || isConstructionIndustry(workerRow?.field),
             ssw2: submissionSsw2,
             renewal: submissionRenewal,
           },

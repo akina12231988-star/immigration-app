@@ -100,3 +100,11 @@ describe("事業主の確認書類（名刺・住民票・免許証）の印刷"
     expect(defaultCenteredPrintSize(0, 0)).toBe("card");
   });
 });
+
+describe("isConstructionIndustry（建設の第3表を出すか）", () => {
+  it("建設・建設分野・建設業・建設(土木) を建設とみなす", async () => {
+    const { isConstructionIndustry } = await import("./org-attachments");
+    for (const v of ["建設", "建設分野", "建設業", "建設（土木）", "建設／土木"]) expect(isConstructionIndustry(v)).toBe(true);
+    for (const v of ["", null, "農業", "工業製品製造業"]) expect(isConstructionIndustry(v)).toBe(false);
+  });
+});

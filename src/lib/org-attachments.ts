@@ -50,10 +50,10 @@ export function isAgricultureIndustry(industry: string | null | undefined): bool
   return name === "農業";
 }
 
-// 業種（特定技能 産業分野）が建設か。「建設分野」「建設／土木」のような書き方も建設とみなす
+// 業種（特定技能 産業分野）が建設か。「建設分野」「建設業」「建設／土木」「建設(土木)」のような書き方も建設とみなす
 export function isConstructionIndustry(industry: string | null | undefined): boolean {
   const name = (industry ?? "").normalize("NFKC").trim().split(/[／/・\s]/)[0].replace(/分野$/, "").trim();
-  return name === "建設";
+  return name.startsWith("建設");
 }
 
 // 変形労働時間制の表示（申請準備の所属機関の情報に出す）。
