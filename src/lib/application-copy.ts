@@ -166,7 +166,7 @@ export function industryFieldName(s: string | null | undefined): string {
 export interface ApplicationCopyInput {
   worker: CopyWorker;
   org: Pick<Organization, "name" | "industry" | "business_category" | "address" | "contact" | "corporate_no"> &
-    Partial<Pick<Organization, "main_industry">> | null;
+    Partial<Pick<Organization, "main_industry" | "annual_work_hours">> | null;
   orgId?: string | null; // 申請準備中の所属機関のID（賃金をこの機関のものに絞る）
   intake: OrganizationIntake | null;
   wages: WorkerWage[];
@@ -332,12 +332,27 @@ function wageAtEmploymentStart(wages: WorkerWage[], es: string | null): WorkerWa
 // 月額報酬と基本給の時間換算額（登録している賃金と所定労働時間から）
 // 申請準備中の所属機関（orgId）の賃金があればそれに絞る（転職先の賃金を入れているとき）。無ければ全部から。
 // employmentStartOn は 2.1 の雇用契約期間（始期）と同じ雇用開始日（支援計画書の日付、無ければ外国人の雇用開始日）
+export function applicationAnnualHours(
+  w: Pick<WorkerWage, "detail"> | null,
+  intake: OrganizationIntake | null,
+  orgAnnualWorkHours?: number | null,
+): number {
+  const own = Number(w?.detail?.annual_hours) || 0;
+  if (own > 0) return own;
+  const posting = Number.parseFloat((intake?.posting_annual_hours ?? "").replace(/[^0-9.]/g, "")) || 0;
+  if (posting > 0) return posting;
+  if (orgAnnualWorkHours && orgAnnualWorkHours > 0) return orgAnnualWorkHours;
+  const monthly = parseHoursMinutes(intake?.posting_monthly_hours ?? "");
+  return monthly ? Math.round(monthly * 12 * 10) / 10 : 0;
+}
+
 export function wageForApplication(
   wages: WorkerWage[],
   intake: OrganizationIntake | null,
   employmentStartOn: string | null,
   orgId?: string | null,
   orgName?: string,
+  orgAnnualWorkHours?: number | null, // 所属機関の年間所定労働時間（外国人詳細の賃金の換算で登録する値）
 ): { monthly: string; hourly: string; note: string } {
   const scoped = orgId ? wages.filter((x) => x.organization_id === orgId) : [];
   const w = wageAtEmploymentStart(scoped.length > 0 ? scoped : wages, employmentStartOn || null);
@@ -350,7 +365,9 @@ export function wageForApplication(
       : orgId
         ? `申請準備中の所属機関の賃金が未登録のため、いちばん新しい賃金（${wageText(w.kind, w.amount)}）から。${at}`
         : at;
-  const annual = Number.parseFloat(intake?.posting_annual_hours ?? "") || 0;
+  // 換算に使う年間所定労働時間。賃金ごとの値（1-6号別紙）→ 求人票に記載する内容の年間 → 所属機関の年間所定労働時間
+  // （外国人詳細の賃金の換算で登録する値）→ 求人票に記載する内容の月平均×12 の順（どこかに入っていれば換算する）
+  const annual = applicationAnnualHours(w, intake, orgAnnualWorkHours);
   if (w.kind === "月給") {
     const h = hourlyFromMonthly(w.amount, annual);
     return {
@@ -375,6 +392,7 @@ export function wageForApplication(
 export function japaneseStaffMonthly(
   intake: OrganizationIntake | null,
   orgName: string,
+  orgAnnualWorkHours?: number | null,
 ): { monthly: string; note: string; index: number; staff: OrgJapaneseStaff | null } {
   const rows = intake?.japanese_staff ?? [];
   const index = Math.max(
@@ -388,7 +406,7 @@ export function japaneseStaffMonthly(
   const amount = Number.parseInt(pay.replace(/[^\d]/g, ""), 10);
   if (!Number.isFinite(amount) || amount <= 0) return { monthly: "", note: `${who}の報酬「${pay}」から金額が読み取れません`, index, staff: st };
   if (/時給/.test(pay)) {
-    const annual = Number.parseFloat(intake?.posting_annual_hours ?? "") || 0;
+    const annual = applicationAnnualHours(null, intake, orgAnnualWorkHours);
     const m = monthlyFromHourly(amount, annual);
     return {
       monthly: yen(m),
@@ -413,8 +431,8 @@ export function buildApplicationCopyGroups(input: ApplicationCopyInput): CopyGro
   const es = planDates.es || w.employment_start_on || "";
   const eeYears = contractYearsOf(planDates); // 雇用契約の年数（既定2年。申請準備で3年を選べる）
   const ee = es ? contractPeriodEnd(es, eeYears) : "";
-  const wage = wageForApplication(wages, intake, es || null, input.orgId, org?.name);
-  const jpStaff = japaneseStaffMonthly(intake, org?.name ?? "");
+  const wage = wageForApplication(wages, intake, es || null, input.orgId, org?.name, org?.annual_work_hours);
+  const jpStaff = japaneseStaffMonthly(intake, org?.name ?? "", org?.annual_work_hours);
   const weekly = weeklyHoursText(intake);
   const monthlyHours = parseHoursMinutes(intake?.posting_monthly_hours ?? "");
   const lang = resumeLangForNationality(w.nationality);
