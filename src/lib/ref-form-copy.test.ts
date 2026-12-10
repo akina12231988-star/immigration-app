@@ -11,7 +11,7 @@ describe("申請書のひな形に置ける項目（申請書に貼る情報・�
     expect(v[`${k}|p0`]).toBe("1995");
     expect(defs.find((d) => d.kind === `${k}|p3`)?.label).toBe("2 生年月日（8桁（19940108））");
     expect(v["copy:申請人等作成用 1|10 旅券 (1)番号"]).toBe("C1234567");
-    expect(v["copy:申請人等作成用 3|28 職歴#9"]).toContain("株式会社サンプル農園");
+    expect(v["copy:申請人等作成用 3|28 職歴#10"]).toContain("株式会社サンプル農園");
     // 雇用契約期間は開始と終了の年・月・日（終了日も置ける）
     const kk = "copy:所属機関等作成用 1|2 (1)雇用契約期間";
     expect(defs.find((d) => d.kind === `${kk}|p2`)?.label).toBe("2 (1)雇用契約期間（開始日）");

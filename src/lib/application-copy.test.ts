@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildApplicationCopyGroups, copyGroupText, desiredResidenceStatus, japaneseStaffMonthly, staffCountNote, totalStaff, wageForApplication, ymdCompact, ymdParts } from "./application-copy";
+import { buildApplicationCopyGroups, copyGroupText, desiredResidenceStatus, japaneseStaffMonthly, mergeCareersByCompany, staffCountNote, totalStaff, wageForApplication, ymdCompact, ymdParts } from "./application-copy";
 import { emptyOrganizationIntake, rosaiMeasureText } from "./organization-intake";
 import { CUSTODIAN_INFO } from "./custody";
 import { contractPeriodEnd, formatYmdJa } from "./support-plan-dates";
@@ -360,5 +360,33 @@ describe("staffCountNote（常勤職員数の内訳といまの在籍）", () =>
     const note = staffCountNote(null, null);
     expect(note).toContain("日本人未");
     expect(note).not.toContain("アプリの在籍");
+  });
+});
+
+describe("28 職歴：続けて同じ会社の職歴は1件にまとめる", () => {
+  const h = (start: string, end: string | null, org: string, visa = "") => ({ id: start, visa, start, end, org, role: "", note: "" });
+  it("在留資格ごとに分けて登録した同じ会社の職歴を1件にする（継続中があれば継続中）", () => {
+    const merged = mergeCareersByCompany([
+      h("2024-06-01", "2026-05-26", "株式会社リバイバル", "特定技能1号"),
+      h("2021-01-01", "2024-01-31", "株式会社リバイバル", "技能実習"),
+      h("2026-05-27", null, "株式会社リバイバル", "特定技能2号"),
+      h("2024-02-01", "2024-05-31", "株式会社リバイバル", "特定活動"),
+    ]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]).toMatchObject({ start: "2021-01-01", end: null, org: "株式会社リバイバル" });
+  });
+  it("間に別の会社をはさむときと、会社名が空のときはまとめない", () => {
+    const merged = mergeCareersByCompany([
+      h("2018-01-01", "2019-12-31", "A社"),
+      h("2020-01-01", "2020-12-31", "B社"),
+      h("2021-01-01", "2022-12-31", "Ａ社"),
+      h("2023-01-01", "2023-06-30", ""),
+      h("2023-07-01", "2023-12-31", ""),
+    ]);
+    expect(merged.map((m) => m.org)).toEqual(["A社", "B社", "Ａ社", "", ""]);
+    // 全角・半角の違いと空白は同じ会社として扱う
+    expect(mergeCareersByCompany([h("2020-01-01", "2020-12-31", "株式会社 Ａ"), h("2021-01-01", "2021-12-31", "株式会社A")])).toEqual([
+      expect.objectContaining({ start: "2020-01-01", end: "2021-12-31" }),
+    ]);
   });
 });

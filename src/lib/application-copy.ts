@@ -197,6 +197,24 @@ export function ymdCompact(ymd: string | null | undefined): string | undefined {
   return m ? `${m[1]}${m[2]}${m[3]}` : undefined;
 }
 
+// 28 職歴は勤務先ごとの入社・退社なので、在留資格ごとに分けて登録した職歴（技能実習→特定活動→特定技能1号→2号 など）でも、
+// 続けて同じ会社なら1件にまとめる（入社は最初の開始日、退社は最後の終了日。継続中があれば継続中）。
+// 間に別の会社をはさむときは、別の件のまま
+const companyKey = (org: string) => (org ?? "").normalize("NFKC").replace(/\s+/g, "");
+export function mergeCareersByCompany<T extends Pick<WorkHistory, "start" | "end" | "org">>(histories: T[]): T[] {
+  const out: T[] = [];
+  for (const h of [...histories].sort((a, b) => (a.start < b.start ? -1 : 1))) {
+    const prev = out[out.length - 1];
+    if (prev && companyKey(h.org) !== "" && companyKey(prev.org) === companyKey(h.org)) {
+      const end = !prev.end || !h.end ? null : prev.end > h.end ? prev.end : h.end;
+      out[out.length - 1] = { ...prev, end };
+      continue;
+    }
+    out.push({ ...h });
+  }
+  return out;
+}
+
 // 年月だけ（職歴の入社・退社）: "2017-11-01" → ["2017", "11"]
 function ymParts(ymd: string | null | undefined): string[] {
   const p = ymdParts(ymd);
@@ -547,8 +565,7 @@ export function buildApplicationCopyGroups(input: ApplicationCopyInput): CopyGro
     },
   ];
 
-  const careers: CopyItem[] = [...histories]
-    .sort((a, b) => (a.start < b.start ? -1 : 1))
+  const careers: CopyItem[] = mergeCareersByCompany(histories)
     .map((h) => {
       const [sy, sm] = ymParts(h.start);
       const [ey, em] = h.end ? ymParts(h.end) : ["現在", ""];
