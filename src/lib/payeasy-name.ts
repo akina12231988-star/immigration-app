@@ -32,3 +32,6 @@ export function payeasyName(name: string | null | undefined, kana: string | null
     meiKana: ka.slice(1).join("　"),
   };
 }
+
+// 決済する人の氏名。手数料の決済はいつもこの人の名義でするので、どの申請でもこの氏名を出す（2026-12-11）
+export const PAYEASY_PAYER: PayeasyName = payeasyName("VUONG VAN THANH", "ヴォン ヴァン タァン");

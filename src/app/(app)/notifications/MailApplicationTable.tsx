@@ -24,7 +24,7 @@ import {
 } from "@/lib/supabase/queries/mail-notifications";
 import { listPrepChecklistBriefs } from "@/lib/supabase/queries/application-prep";
 import { isStampFeePayer, stampFeePayerLabel, type StampFeePayer } from "@/lib/stamp-fee";
-import { payeasyName } from "@/lib/payeasy-name";
+import { PAYEASY_PAYER } from "@/lib/payeasy-name";
 import { IN_REVIEW_APPLICATION_STATUSES, isPastExamination, mailApprovalTargets, type MailApprovalRow } from "@/lib/mail-approval";
 import { approvalPatch, advanceSituationOnApproval } from "@/lib/application-approval";
 import { updateApplicationRow } from "@/lib/supabase/queries/applications";
@@ -63,8 +63,6 @@ export function MailApplicationTable({ gmailAccount, canEdit }: { gmailAccount: 
   // 収入印紙代の負担（外国人ID → いちばん新しい申請準備で選んだ負担。'' = 未設定）。
   // 申請準備の詳細で選んだものをそのまま出す。申請準備が無い人は鍵が無い（「—」）
   const [stampPayers, setStampPayers] = useState<Record<string, StampFeePayer | "">>({});
-  // 決済（ペイジー）で入れる氏名に使う外国人の英字の氏名・カナ（外国人ID → 氏名・カナ）
-  const [workerNames, setWorkerNames] = useState<Record<string, { name: string; kana: string }>>({});
   // 納付待ちになって許可済（在留カード受け取り待ち）に進めた申請の申請人（知らせる）
   const [approvedNames, setApprovedNames] = useState<string[]>([]);
 
@@ -113,15 +111,6 @@ export function MailApplicationTable({ gmailAccount, canEdit }: { gmailAccount: 
       const mails = await listMailsForTable(createClient());
       built = buildMailTable(mails);
       setRows(built);
-      const ids = [...new Set(built.map((r) => r.workerId).filter((x): x is string => !!x))];
-      if (ids.length > 0) {
-        const { data } = await createClient().from("workers").select("id, name, kana").in("id", ids);
-        const map: Record<string, { name: string; kana: string }> = {};
-        for (const w of (data ?? []) as { id: string; name: string | null; kana: string | null }[]) {
-          map[w.id] = { name: w.name ?? "", kana: w.kana ?? "" };
-        }
-        setWorkerNames(map);
-      }
     } catch (err) {
       setError(errorMessage(err, "メールの読み込みに失敗しました"));
     }
@@ -341,11 +330,7 @@ export function MailApplicationTable({ gmailAccount, canEdit }: { gmailAccount: 
                   </td>
                   <td className={`${td} tabular-nums`}>{r.payDue}</td>
                   <td className={td}>
-                    <PayeasyNameCell
-                      name={(r.workerId && workerNames[r.workerId]?.name) || r.applicant}
-                      kana={(r.workerId && workerNames[r.workerId]?.kana) || ""}
-                      linked={!!r.workerId}
-                    />
+                    <PayeasyNameCell />
                   </td>
                   <td className={`${td} tabular-nums`}>{r.paidDate}</td>
                   <td className={td}>
@@ -423,30 +408,23 @@ function StampPayerCell({ workerId, payer }: { workerId: string | null; payer: S
 }
 
 // 決済（銀行決済・ATM（ペイジー））の画面で入れる氏名。審査完了のあと、姓・名・姓（カナ）・名（カナ）を全角で1つずつコピーする。
-// 英字は外国人詳細の氏名（紐づいていなければメールの申請人）、カナは外国人詳細のフリガナから
-export function PayeasyNameCell({ name, kana, linked }: { name: string; kana: string; linked: boolean }) {
-  const n = payeasyName(name, kana);
+// 決済するのはいつも同じ人なので、どの申請でも決済する人の氏名（PAYEASY_PAYER）を出す
+export function PayeasyNameCell() {
+  const n = PAYEASY_PAYER;
   const rows: [string, string][] = [
     ["姓", n.sei],
     ["名", n.mei],
     ["姓（カナ）", n.seiKana],
     ["名（カナ）", n.meiKana],
   ];
-  if (!n.sei && !n.seiKana) return <span className="text-muted">—</span>;
   return (
     <div className="grid grid-cols-[auto_1fr] items-center gap-x-1.5 gap-y-0.5 whitespace-nowrap">
       {rows.map(([label, value]) => (
         <Fragment key={label}>
           <span className="text-[10px] text-muted">{label}</span>
           <span className="flex items-center gap-1">
-            {value ? (
-              <>
-                <span>{value}</span>
-                <CopyButton value={value} label={`${label}をコピー`} size={11} />
-              </>
-            ) : (
-              <span className="text-[10px] text-muted">{label.includes("カナ") && !kana.trim() ? (linked ? "フリガナ未登録" : "外国人に未紐づけ") : "—"}</span>
-            )}
+            <span>{value}</span>
+            <CopyButton value={value} label={`${label}をコピー`} size={11} />
           </span>
         </Fragment>
       ))}
