@@ -78,7 +78,7 @@ import { ExtraRequestBoard } from "./ExtraRequestBoard";
 import { PostApplyBoard } from "./PostApplyBoard";
 import { listPostApplyEntries } from "@/lib/supabase/queries/application-prep";
 import { openPostApplyCount, type PostApplyEntry } from "@/lib/post-apply";
-import { listAllExtraRequests } from "@/lib/supabase/queries/extra-requests";
+import { listAllExtraRequests, listSupplementMails, registerSupplementRequestsFromMails } from "@/lib/supabase/queries/extra-requests";
 import { countOpenExtraRequests } from "@/lib/extra-request-alerts";
 import { listAllPlanDates, type PlanDatesSummary } from "@/lib/supabase/queries/plan-dates";
 import { employmentStartForApplication, planDatesByWorker } from "@/lib/application-employment-start";
@@ -342,7 +342,13 @@ export function ApplicationsExplorer({
   const [extraRequests, setExtraRequests] = useState<ApplicationExtraRequest[]>([]);
   useEffect(() => {
     let cancelled = false;
-    listAllExtraRequests(createClient())
+    // 前に届いた追完依頼のメールで、まだ登録していないものを追加資料の依頼として登録してから読む
+    // （登録できない人・0083 未適用でも、一覧は読む）
+    const supabase = createClient();
+    listSupplementMails(supabase)
+      .then((mails) => registerSupplementRequestsFromMails(supabase, mails))
+      .catch(() => [])
+      .then(() => listAllExtraRequests(supabase))
       .then((rows) => {
         if (!cancelled) setExtraRequests(rows);
       })

@@ -123,6 +123,8 @@ export function RefFormCreator({
   // この人の分だけ変えた文字の大きさ（pt）。自動で入る文字は下に敷く PDF を作り直して見せる
   const [sizes, setSizes] = useState<Record<string, number>>({});
   const [bgSizes, setBgSizes] = useState<Record<string, number>>({});
+  // 下に敷く PDF に入れた、自動で入る文字の動かした位置（ドラッグ中は少し待ってから作り直す）
+  const [bgMoves, setBgMoves] = useState<Record<string, { x: number; y: number }>>({});
   // 文字の大きさの一覧（長いので、最初はたたんでおく）
   const [showSizes, setShowSizes] = useState(true);
   const [off, setOff] = useState<string[]>([]);
@@ -187,6 +189,7 @@ export function RefFormCreator({
       setMoves(draft?.moves ?? {});
       setSizes(draft?.sizes ?? {});
       setBgSizes(draft?.sizes ?? {});
+      setBgMoves(Object.fromEntries(Object.entries(draft?.moves ?? {}).filter(([k]) => autoTextItems.some((i) => i.id === k))));
       setOff(draft?.off ?? []);
       setShared(textItems.filter((i) => i.id in org).map((i) => i.id));
       setLoaded(true);
@@ -256,6 +259,12 @@ export function RefFormCreator({
     const t = setTimeout(() => setBgTexts(JSON.parse(autoTextsKey) as Record<string, string>), 600);
     return () => clearTimeout(t);
   }, [autoTextsKey]);
+  // 自動で入る項目をドラッグで動かした位置も、少し待ってから下に敷く PDF に入れる
+  const autoMovesKey = JSON.stringify(Object.fromEntries(Object.entries(moves).filter(([k]) => autoIds.has(k))));
+  useEffect(() => {
+    const t = setTimeout(() => setBgMoves(JSON.parse(autoMovesKey) as Record<string, { x: number; y: number }>), 400);
+    return () => clearTimeout(t);
+  }, [autoMovesKey]);
   // 自動で入る項目のもとの中身（直す欄の最初の値・「元に戻す」に使う）
   const [autoValues, setAutoValues] = useState<Record<string, string>>({});
   useEffect(() => {
@@ -346,7 +355,7 @@ export function RefFormCreator({
         const res = await fetch("/api/ref-form", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ query, edits: { [formKey]: { texts: bgTexts, moves: {}, off: baseOff, sizes: bgSizes } } }),
+          body: JSON.stringify({ query, edits: { [formKey]: { texts: bgTexts, moves: bgMoves, off: baseOff, sizes: bgSizes } } }),
         });
         if (!res.ok) {
           const b = (await res.json().catch(() => null)) as { error?: string } | null;
@@ -382,7 +391,7 @@ export function RefFormCreator({
     return () => {
       cancelled = true;
     };
-  }, [templateId, query, formKey, baseOff, reloadKey, reloadSignal, bgSizes, bgTexts]);
+  }, [templateId, query, formKey, baseOff, reloadKey, reloadSignal, bgSizes, bgTexts, bgMoves]);
 
   // いまの入力内容で PDF を作る
   async function makePdf(): Promise<Blob> {
@@ -585,6 +594,15 @@ export function RefFormCreator({
     const p = posOf(i);
     setMoves((m) => ({ ...m, [i.id]: { x: Math.max(0, p.x + d[0]), y: Math.max(0, p.y + d[1]) } }));
   };
+  // 自動で入る文字を選んでいるとき、矢印キーで 1pt（Shift も押すと 5pt）ずつ動かす
+  const moveByKey = (e: React.KeyboardEvent<HTMLElement>, i: RefFormItem) => {
+    const step = e.shiftKey ? 5 : 1;
+    const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    const p = posOf(i);
+    setMoves((m) => ({ ...m, [i.id]: { x: Math.max(0, p.x + d[0]), y: Math.max(0, p.y + d[1]) } }));
+  };
   // 入力欄の幅（pt）。「最大の幅」があればそれ、無ければ入れた文字に合わせる
   const inputWidth = (i: RefFormItem, text: string) => {
     if (i.maxWidth) return i.maxWidth;
@@ -630,7 +648,7 @@ export function RefFormCreator({
 {!embedded && (
       <p className="rounded-xl border-2 border-dashed border-brand/50 bg-brand/5 px-3 py-2 text-xs leading-relaxed">
         <span className="font-black text-brand">🧪 試験中</span>
-        ：自動で入る所（氏名・年齢・日付・所属機関など）は様式にそのまま出ています。赤い点線の所に文字を入れます。文字は左の赤いつまみ（⠿）、○はそのものをドラッグすると動きます（入力中は Alt＋矢印キーでも動きます）。
+        ：自動で入る所（氏名・年齢・日付・所属機関など）は様式にそのまま出ています。重なっているときは、その文字をドラッグすると動かせます（選んで矢印キーでも動きます）。赤い点線の所に文字を入れます。文字は左の赤いつまみ（⠿）、○はそのものをドラッグすると動きます（入力中は Alt＋矢印キーでも動きます）。
         直したら「内容確認」でできあがりの PDF を見て、「はい」を押してから「この内容で作って、申請準備に添付する」（申請準備のこの様式の行に添付します）・「印刷」・「PDFで保存」を選びます。あとでまとめて PDF にするなら「一時保存」を押してください。
       </p>
       )}
@@ -668,6 +686,43 @@ export function RefFormCreator({
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={p.dataUrl} alt={`${pi + 1}ページ目`} className="absolute inset-0 h-full w-full select-none" draggable={false} />
+                  {/* 自動で入る文字（氏名・生年月日など）もドラッグで動かせる。動かした所は少し待つと様式に出る（それまでは白い枠で見せる） */}
+                  {autoTextItems
+                    .filter((i) => i.page === pi)
+                    .map((i) => {
+                      const text = texts[i.id] ?? autoValues[i.id] ?? "";
+                      if (!text) return null;
+                      const box = focusBox(i, text);
+                      const pos = posOf(i);
+                      const baked = bgMoves[i.id] ?? { x: i.x, y: i.y };
+                      const pending = pos.x !== baked.x || pos.y !== baked.y;
+                      const label = REF_FORM_FIELD_LABEL[i.kind] ?? i.kind;
+                      return (
+                        <div
+                          key={i.id}
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`${label}（ドラッグか矢印キーで位置を動かせます）`}
+                          title={`${label}：ドラッグで動かせます（選んで矢印キーでも動きます。Shift で 5pt ずつ）`}
+                          className={`absolute cursor-move touch-none select-none overflow-hidden whitespace-nowrap rounded-sm hover:outline hover:outline-1 hover:outline-brand focus:outline focus:outline-2 focus:outline-brand ${pending ? "bg-white/90 text-black outline outline-1 outline-brand" : "text-transparent"}`}
+                          style={{
+                            left: pos.x * scale,
+                            top: pos.y * scale,
+                            width: box.w * scale,
+                            height: box.h * scale,
+                            fontSize: sizeOf(i) * scale,
+                            lineHeight: 1.15,
+                          }}
+                          onPointerDown={(e) => {
+                            e.currentTarget.focus();
+                            startDrag(e, i);
+                          }}
+                          onKeyDown={(e) => moveByKey(e, i)}
+                        >
+                          {pending ? text : ""}
+                        </div>
+                      );
+                    })}
                   {textItems
                     .filter((i) => i.page === pi)
                     .map((i) => (
@@ -1076,6 +1131,11 @@ export function RefFormCreator({
                     {sizes[i.id] != null && (
                       <button type="button" onClick={() => setSize(i, null)} className="text-[11px] font-bold text-muted underline">
                         元（{i.size}pt）
+                      </button>
+                    )}
+                    {autoIds.has(i.id) && moves[i.id] && (
+                      <button type="button" onClick={() => resetMove(i.id)} className="text-[11px] font-bold text-brand underline">
+                        位置を元に戻す
                       </button>
                     )}
                   </div>
