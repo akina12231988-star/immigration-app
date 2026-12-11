@@ -6,6 +6,7 @@ import {
   type ApplicationCandidate,
   type WorkerNameCandidate,
 } from "@/lib/mail-classify";
+import { registerSupplementRequestsFromMails } from "@/lib/supabase/queries/extra-requests";
 
 export const dynamic = "force-dynamic";
 
@@ -126,9 +127,30 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
+  // 追完依頼のメールは、その申請の「追加資料の提出依頼」（方法: メール）として登録する。
+  // 失敗してもメールの取り込みは成功として返す（申請詳細を開いたときにもう一度登録を試す）
+  let extraRequests = 0;
+  try {
+    const added = await registerSupplementRequestsFromMails(
+      admin,
+      rows.map((r) => ({
+        subject: r.subject,
+        body: r.body,
+        receivedAt: r.received_at,
+        gmailLink: r.gmail_link,
+        matchedApplicationId: r.matched_application_id,
+        matchedWorkerId: r.matched_worker_id,
+      })),
+    );
+    extraRequests = added.length;
+  } catch {
+    /* 0083 未適用など。メールの取り込みは止めない */
+  }
+
   const inserted = data?.length ?? 0;
   return NextResponse.json({
     inserted,
     skipped: rows.length - inserted,
+    extraRequests,
   });
 }

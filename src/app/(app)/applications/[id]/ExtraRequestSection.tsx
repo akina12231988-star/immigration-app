@@ -10,6 +10,8 @@ import {
   deleteExtraRequest,
   insertExtraRequest,
   listExtraRequests,
+  listSupplementMails,
+  registerSupplementRequestsFromMails,
   updateExtraRequest,
 } from "@/lib/supabase/queries/extra-requests";
 import { letterPackTrackingUrl } from "@/lib/application-prep";
@@ -33,6 +35,7 @@ const ONLINE_MIGRATION = "0229_extra_request_online.sql";
 // 本人からの返事を書いて、レターパックで郵送したら完了になる。
 export function ExtraRequestSection({
   applicationId,
+  workerId = null,
   canEdit,
   noticeFiles,
   uploading,
@@ -42,6 +45,7 @@ export function ExtraRequestSection({
   online = false,
 }: {
   applicationId: string;
+  workerId?: string | null; // 追完依頼のメール（外国人に紐づいた分）を探すのに使う
   online?: boolean; // オンライン申請（追加資料の依頼はメールで来て、オンラインで提出する）
   canEdit: boolean;
   noticeFiles: ApplicationFile[]; // 「追加資料通知」として登録した通知書の画像・PDF
@@ -68,10 +72,28 @@ export function ExtraRequestSection({
       .then(setRows)
       .catch((err: unknown) => setError(dbErrorMessage(err, MIGRATION, "")));
 
+  // 前に届いた追完依頼のメールのうち、まだ登録していないもの（この申請・この外国人に紐づいた分）を登録してから読む
+  const [fromMail, setFromMail] = useState(false);
   useEffect(() => {
-    void load();
+    let cancelled = false;
+    void (async () => {
+      if (canEdit) {
+        try {
+          const supabase = createClient();
+          const mails = await listSupplementMails(supabase, { applicationId, workerId });
+          const added = await registerSupplementRequestsFromMails(supabase, mails);
+          if (!cancelled && added.length > 0) setFromMail(true);
+        } catch {
+          /* 登録できなくても、今ある依頼は読む */
+        }
+      }
+      if (!cancelled) await load();
+    })();
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [applicationId]);
+  }, [applicationId, workerId]);
 
   // 依頼の一覧が変わるたびに親へ知らせる（見出しの要約・「今やること」の判定に使う）
   useEffect(() => {
@@ -153,7 +175,13 @@ export function ExtraRequestSection({
         オンライン申請でメールで来たときは、来かたを「メール」にしてメールが来た日とメールのリンクを残し、
         在留申請オンラインシステムで追加資料を出したら「オンラインで提出した（完了）」を押します（郵送は要りません）。
         資料を何回かに分けて送ったときは「郵送を追加」で、いつ・何を・どの追跡番号で送ったかを1回ずつ残せます。
+        入管から「追完依頼」のメールが届いたときは、自動で「メール」の依頼として登録します（期限・依頼の内容はメールから読めた分だけ入ります）。
       </p>
+      {fromMail && (
+        <p className="mb-2 rounded-lg bg-status-notice-bg px-3 py-2 text-xs font-bold text-status-notice-fg">
+          追完依頼のメールが届いていたので、追加資料の依頼として登録しました。期限・求められた資料をメールで確かめて直してください。
+        </p>
+      )}
 
       {error && (
         <p role="alert" className="mb-2 rounded-lg bg-seal/10 px-3 py-2 text-xs text-seal">

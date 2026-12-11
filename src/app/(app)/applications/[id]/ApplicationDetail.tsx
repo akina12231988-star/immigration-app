@@ -692,6 +692,7 @@ export function ApplicationDetail({ id }: { id: string }) {
           )}
           <ExtraRequestSection
             applicationId={app.id}
+            workerId={app.workerId ?? null}
             canEdit={!withdrawn}
             noticeFiles={files.filter((f) => f.kind === "追加資料通知")}
             uploading={uploading === "追加資料通知"}
