@@ -25,6 +25,10 @@ import {
 import { listPrepChecklistBriefs } from "@/lib/supabase/queries/application-prep";
 import { isStampFeePayer, stampFeePayerLabel, type StampFeePayer } from "@/lib/stamp-fee";
 import { payeasyName } from "@/lib/payeasy-name";
+import { IN_REVIEW_APPLICATION_STATUSES, isPastExamination, mailApprovalTargets, type MailApprovalRow } from "@/lib/mail-approval";
+import { approvalPatch, advanceSituationOnApproval } from "@/lib/application-approval";
+import { updateApplicationRow } from "@/lib/supabase/queries/applications";
+import { todayStr } from "@/lib/application-alerts";
 
 // 入管メール通知を「申請1件＝1行」の表で見る（スプレッドシート「申請一覧」と同じまとめ方）。
 // 表はメールから毎回組み立てるので、新しいメールが届けば開き直す（または「最新にする」）だけで更新される。
@@ -61,13 +65,53 @@ export function MailApplicationTable({ gmailAccount, canEdit }: { gmailAccount: 
   const [stampPayers, setStampPayers] = useState<Record<string, StampFeePayer | "">>({});
   // 決済（ペイジー）で入れる氏名に使う外国人の英字の氏名・カナ（外国人ID → 氏名・カナ）
   const [workerNames, setWorkerNames] = useState<Record<string, { name: string; kana: string }>>({});
+  // 納付待ちになって許可済（在留カード受け取り待ち）に進めた申請の申請人（知らせる）
+  const [approvedNames, setApprovedNames] = useState<string[]>([]);
+
+  // 入管メールで状態が「納付待ち」以降になった申請を、申請一覧の審査中から「許可済」（在留カード受け取り待ち）に進める。
+  // 開いたとき（前に納付待ちになった分も）と、状態を手で納付待ちなどにしたときに見る。編集できる人だけ
+  const syncApprovals = async (list: MailApprovalRow[]) => {
+    if (!canEdit || !list.some((r) => isPastExamination(r.status))) return;
+    try {
+      const supabase = createClient();
+      const { data, error: appErr } = await supabase
+        .from("immigration_applications")
+        .select("id, worker_id, status, approved")
+        .in("status", [...IN_REVIEW_APPLICATION_STATUSES]);
+      if (appErr) throw appErr;
+      const apps = ((data ?? []) as { id: string; worker_id: string | null; status: string; approved: boolean | null }[]).map((a) => ({
+        id: a.id,
+        workerId: a.worker_id,
+        status: a.status,
+        approved: !!a.approved,
+      }));
+      const done: string[] = [];
+      for (const t of mailApprovalTargets(list, apps)) {
+        await updateApplicationRow(supabase, t.app.id, approvalPatch(todayStr()));
+        // 特定技能の更新の許可なら、外国人の只今の状況を「更新」に進める（申請一覧の「許可が降りた」と同じ）
+        await advanceSituationOnApproval(supabase, t.app.workerId);
+        done.push(t.applicant || "（氏名なし）");
+      }
+      if (done.length > 0) setApprovedNames((prev) => [...new Set([...prev, ...done])]);
+    } catch (err) {
+      setError(errorMessage(err, "申請を許可済にできませんでした"));
+    }
+  };
+  const approvalRowOf = (r: MailTableRow, status: string): MailApprovalRow => ({
+    applicationId: r.applicationId,
+    workerId: r.workerId,
+    status,
+    applicant: r.applicant,
+  });
 
   const load = async () => {
     setLoading(true);
     setError(null);
+    let built: MailTableRow[] = [];
+    let ovMap = new Map<string, MailTableOverride>();
     try {
       const mails = await listMailsForTable(createClient());
-      const built = buildMailTable(mails);
+      built = buildMailTable(mails);
       setRows(built);
       const ids = [...new Set(built.map((r) => r.workerId).filter((x): x is string => !!x))];
       if (ids.length > 0) {
@@ -96,16 +140,21 @@ export function MailApplicationTable({ gmailAccount, canEdit }: { gmailAccount: 
     }
     try {
       const list = await listMailTableOverrides(createClient());
-      setOverrides(new Map(list.map((o) => [o.key, o])));
+      ovMap = new Map(list.map((o) => [o.key, o]));
+      setOverrides(ovMap);
       setOverrideReady(true);
     } catch {
       // 0222 が未適用でも表は見られる（状態・メモの手直しだけできない）
       setOverrideReady(false);
     }
     setLoading(false);
+    const ovOf = (r: MailTableRow) => mailTableRowKeys(r).map((k) => ovMap.get(k)).find(Boolean) ?? null;
+    await syncApprovals(built.map((r) => approvalRowOf(r, displayStatus(r, ovOf(r)))));
   };
   useEffect(() => {
     void Promise.resolve().then(load);
+    // 開いたときに1回だけ読む（load は canEdit を見るが、開いている間に変わらない）
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const overrideOf = (r: MailTableRow): MailTableOverride | null => {
@@ -129,7 +178,10 @@ export function MailApplicationTable({ gmailAccount, canEdit }: { gmailAccount: 
       setOverrides((prev) => new Map(prev).set(saved.key, saved));
     } catch (err) {
       setError(dbErrorMessage(err, OVERRIDE_MIGRATION, "保存に失敗しました"));
+      return;
     }
+    // 状態を手で「納付待ち」などにしたら、その申請を許可済（在留カード受け取り待ち）に進める
+    if (patch.status) await syncApprovals([approvalRowOf(r, patch.status)]);
   };
 
   const visible = useMemo(() => {
@@ -215,7 +267,13 @@ export function MailApplicationTable({ gmailAccount, canEdit }: { gmailAccount: 
       )}
       <p className="text-[11px] text-muted">
         入管のオンライン申請メール（仮番号・受付番号・審査完了・受領方法変更）と手数料の決済メールを、申請ごとに1行にまとめています。{visible.length}件
+        。状態が「納付待ち」以降になった申請は、申請一覧で審査中なら「許可済」（在留カード受け取り待ち）に自動で進めます。
       </p>
+      {approvedNames.length > 0 && (
+        <p className="rounded-lg bg-status-approved-bg px-3 py-2 text-xs font-bold text-status-approved-fg">
+          納付待ちになったので、申請一覧で「許可済」（在留カード受け取り待ち）に進めました：{approvedNames.join("・")}
+        </p>
+      )}
       <Card className="overflow-x-auto p-0">
         <table className="w-full min-w-[2200px] border-collapse text-xs">
           <thead className="border-b border-border bg-background">
