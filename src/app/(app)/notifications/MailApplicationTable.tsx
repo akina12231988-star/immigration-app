@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ExternalLink, Loader2, RefreshCw } from "lucide-react";
 import { Card } from "@/components/ui/Card";
@@ -24,6 +24,7 @@ import {
 } from "@/lib/supabase/queries/mail-notifications";
 import { listPrepChecklistBriefs } from "@/lib/supabase/queries/application-prep";
 import { isStampFeePayer, stampFeePayerLabel, type StampFeePayer } from "@/lib/stamp-fee";
+import { payeasyName } from "@/lib/payeasy-name";
 
 // 入管メール通知を「申請1件＝1行」の表で見る（スプレッドシート「申請一覧」と同じまとめ方）。
 // 表はメールから毎回組み立てるので、新しいメールが届けば開き直す（または「最新にする」）だけで更新される。
@@ -58,13 +59,25 @@ export function MailApplicationTable({ gmailAccount, canEdit }: { gmailAccount: 
   // 収入印紙代の負担（外国人ID → いちばん新しい申請準備で選んだ負担。'' = 未設定）。
   // 申請準備の詳細で選んだものをそのまま出す。申請準備が無い人は鍵が無い（「—」）
   const [stampPayers, setStampPayers] = useState<Record<string, StampFeePayer | "">>({});
+  // 決済（ペイジー）で入れる氏名に使う外国人の英字の氏名・カナ（外国人ID → 氏名・カナ）
+  const [workerNames, setWorkerNames] = useState<Record<string, { name: string; kana: string }>>({});
 
   const load = async () => {
     setLoading(true);
     setError(null);
     try {
       const mails = await listMailsForTable(createClient());
-      setRows(buildMailTable(mails));
+      const built = buildMailTable(mails);
+      setRows(built);
+      const ids = [...new Set(built.map((r) => r.workerId).filter((x): x is string => !!x))];
+      if (ids.length > 0) {
+        const { data } = await createClient().from("workers").select("id, name, kana").in("id", ids);
+        const map: Record<string, { name: string; kana: string }> = {};
+        for (const w of (data ?? []) as { id: string; name: string | null; kana: string | null }[]) {
+          map[w.id] = { name: w.name ?? "", kana: w.kana ?? "" };
+        }
+        setWorkerNames(map);
+      }
     } catch (err) {
       setError(errorMessage(err, "メールの読み込みに失敗しました"));
     }
@@ -204,10 +217,10 @@ export function MailApplicationTable({ gmailAccount, canEdit }: { gmailAccount: 
         入管のオンライン申請メール（仮番号・受付番号・審査完了・受領方法変更）と手数料の決済メールを、申請ごとに1行にまとめています。{visible.length}件
       </p>
       <Card className="overflow-x-auto p-0">
-        <table className="w-full min-w-[2000px] border-collapse text-xs">
+        <table className="w-full min-w-[2200px] border-collapse text-xs">
           <thead className="border-b border-border bg-background">
             <tr>
-              {["申請人", "状態", "受付番号", "担当", "在留カード番号", "申請種別", "受付日", "仮番号", "審査完了日", "許可内容", "手数料", "印紙代", "支払期限", "入金日", "メモ", "在留期限", "受領方法", "最新メール", "更新日時"].map((h) => (
+              {["申請人", "状態", "受付番号", "担当", "在留カード番号", "申請種別", "受付日", "仮番号", "審査完了日", "許可内容", "手数料", "印紙代", "支払期限", "決済の氏名（ペイジー）", "入金日", "メモ", "在留期限", "受領方法", "最新メール", "更新日時"].map((h) => (
                 <th key={h} className={th}>
                   {h}
                 </th>
@@ -269,6 +282,13 @@ export function MailApplicationTable({ gmailAccount, canEdit }: { gmailAccount: 
                     <StampPayerCell workerId={r.workerId} payer={r.workerId ? stampPayers[r.workerId] : undefined} />
                   </td>
                   <td className={`${td} tabular-nums`}>{r.payDue}</td>
+                  <td className={td}>
+                    <PayeasyNameCell
+                      name={(r.workerId && workerNames[r.workerId]?.name) || r.applicant}
+                      kana={(r.workerId && workerNames[r.workerId]?.kana) || ""}
+                      linked={!!r.workerId}
+                    />
+                  </td>
                   <td className={`${td} tabular-nums`}>{r.paidDate}</td>
                   <td className={td}>
                     <MemoInput value={ov?.memo ?? ""} disabled={!canEdit || !overrideReady} onSave={(memo) => void save(r, { memo })} />
@@ -294,7 +314,7 @@ export function MailApplicationTable({ gmailAccount, canEdit }: { gmailAccount: 
             })}
             {visible.length === 0 && (
               <tr>
-                <td colSpan={19} className="px-3 py-6 text-center text-xs text-muted">
+                <td colSpan={20} className="px-3 py-6 text-center text-xs text-muted">
                   該当する申請はありません
                 </td>
               </tr>
@@ -341,5 +361,37 @@ function StampPayerCell({ workerId, payer }: { workerId: string | null; payer: S
     >
       {stampFeePayerLabel(payer)}
     </Link>
+  );
+}
+
+// 決済（銀行決済・ATM（ペイジー））の画面で入れる氏名。審査完了のあと、姓・名・姓（カナ）・名（カナ）を全角で1つずつコピーする。
+// 英字は外国人詳細の氏名（紐づいていなければメールの申請人）、カナは外国人詳細のフリガナから
+export function PayeasyNameCell({ name, kana, linked }: { name: string; kana: string; linked: boolean }) {
+  const n = payeasyName(name, kana);
+  const rows: [string, string][] = [
+    ["姓", n.sei],
+    ["名", n.mei],
+    ["姓（カナ）", n.seiKana],
+    ["名（カナ）", n.meiKana],
+  ];
+  if (!n.sei && !n.seiKana) return <span className="text-muted">—</span>;
+  return (
+    <div className="grid grid-cols-[auto_1fr] items-center gap-x-1.5 gap-y-0.5 whitespace-nowrap">
+      {rows.map(([label, value]) => (
+        <Fragment key={label}>
+          <span className="text-[10px] text-muted">{label}</span>
+          <span className="flex items-center gap-1">
+            {value ? (
+              <>
+                <span>{value}</span>
+                <CopyButton value={value} label={`${label}をコピー`} size={11} />
+              </>
+            ) : (
+              <span className="text-[10px] text-muted">{label.includes("カナ") && !kana.trim() ? (linked ? "フリガナ未登録" : "外国人に未紐づけ") : "—"}</span>
+            )}
+          </span>
+        </Fragment>
+      ))}
+    </div>
   );
 }
