@@ -23,3 +23,10 @@ describe("決済（ペイジー）で入れる氏名", () => {
     expect(payeasyName(null, null)).toEqual({ sei: "", mei: "", seiKana: "", meiKana: "" });
   });
 });
+
+describe("PAYEASY_PAYER", () => {
+  it("決済する人の氏名は VUONG VAN THANH（全角）", async () => {
+    const { PAYEASY_PAYER } = await import("./payeasy-name");
+    expect(PAYEASY_PAYER).toEqual({ sei: "ＶＵＯＮＧ", mei: "ＶＡＮ　ＴＨＡＮＨ", seiKana: "ヴォン", meiKana: "ヴァン　タァン" });
+  });
+});
