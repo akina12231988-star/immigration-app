@@ -2070,6 +2070,10 @@ export function ApplicationPrepChecklist({
                         orgName={prepOrgName}
                         todoNo={current?.todo_no ?? ""}
                         canEdit={canEdit}
+                        residenceStatus={workerRow?.residence_status ?? ""}
+                        docs={docs}
+                        passportFileCount={passportFiles.length}
+                        mode="summary"
                         passportFiles={[
                           ...passportFiles.map((f) => ({
                             id: f.id,

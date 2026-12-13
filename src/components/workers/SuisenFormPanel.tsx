@@ -1,12 +1,22 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Eye, Loader2, Printer } from "lucide-react";
+import { ClipboardCheck, Eye, Loader2, Printer } from "lucide-react";
 import { RefFormRowBar, RefFormTemplatesDialog, refFormHref, useRefFormTemplates } from "@/components/ref-forms/RefFormPanel";
 import { languageForNationality, pickRefFormTemplate, refFormName, SUISEN_REF_FORM_KEY } from "@/lib/ref-form";
 import { blobToPdfPart, mergePdfParts, rasterizePdfInBrowser, type PdfPart } from "@/lib/pdf-merge";
 import { getPassportFilePreviewUrl } from "@/app/(app)/workers/passport-file-actions";
 import { getOnboardingDocDownloadUrl } from "@/app/(app)/onboarding/actions";
+import {
+  SUISEN_DOC_LISTS,
+  suisenCaseOf,
+  suisenDocsAvailable,
+  suisenDocsHref,
+  suisenProgress,
+  SUISEN_ATTACH_ROW,
+  type SuisenDocRow,
+} from "@/lib/suisen-docs";
 
 // 推薦状の発行に出す書類で一緒に印刷するパスポートの画像・PDF
 export interface SuisenPassportFile {
@@ -30,6 +40,10 @@ export function SuisenFormPanel({
   todoNo,
   canEdit,
   passportFiles,
+  residenceStatus = "",
+  docs = [],
+  passportFileCount = 0,
+  mode = "full",
 }: {
   workerId: string;
   nationality: string;
@@ -38,6 +52,12 @@ export function SuisenFormPanel({
   todoNo: string;
   canEdit: boolean;
   passportFiles: SuisenPassportFile[];
+  residenceStatus?: string; // いまの在留資格（必要な書類の一覧が技能実習か留学か）
+  docs?: SuisenDocRow[]; // 入社書類データ（必要な書類の一覧のそろった数に使う）
+  passportFileCount?: number; // 出入国の記録のパスポートの数
+  // summary … 申請準備の詳細の推薦状の行。書類の一覧のそろった数と、一覧を開くボタンだけ
+  // full    … 書類の一覧のページの（1）交付申請書。ひな形・記入位置、作る・添付、パスポートと一緒に印刷
+  mode?: "summary" | "full";
 }) {
   const refForms = useRefFormTemplates();
   const [managing, setManaging] = useState(false);
@@ -66,6 +86,20 @@ export function SuisenFormPanel({
       // 覚えておけなくても印刷はできる
     }
   };
+
+  // 推薦状の発行に必要な書類の一覧（別のページ）のそろった数。一覧のページで選んだ在留資格（技能実習・留学）に合わせる
+  const [docsCase, setDocsCase] = useState(() => suisenCaseOf(residenceStatus));
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(`suisen-docs-case:${workerId}`);
+      // 一覧のページで選んだものを読み込むだけ
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      if (saved === "技能実習" || saved === "留学") setDocsCase(saved);
+    } catch {
+      // 読めなければ在留資格から決めたまま
+    }
+  }, [workerId]);
+  const docsProgress = suisenDocsAvailable(nationality) ? suisenProgress(SUISEN_DOC_LISTS[docsCase], docs, passportFileCount) : null;
 
   const template = pickRefFormTemplate(refForms.templates, SUISEN_REF_FORM_KEY, nationality, orgId);
   const chosen = passportFiles.filter((f) => pickedIds.includes(f.id));
@@ -124,8 +158,33 @@ export function SuisenFormPanel({
     }
   };
 
+  if (mode === "summary") {
+    return (
+      <div className="ml-[18px] mt-2 text-[11px]">
+        <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface px-2 py-1.5">
+          <ClipboardCheck size={14} className="shrink-0 text-brand" aria-hidden />
+          <span className="font-bold">推薦状の発行に必要な書類の一覧</span>
+          {docsProgress && (
+            <span
+              className={`rounded-full px-2 py-0.5 font-bold ${docsProgress.missing.length === 0 ? "bg-status-approved-bg text-status-approved-fg" : "bg-seal/10 text-seal"}`}
+            >
+              {docsProgress.missing.length === 0 ? `${docsProgress.total}件そろった` : `${docsProgress.done} / ${docsProgress.total}件`}
+            </span>
+          )}
+          <Link
+            href={suisenDocsHref(workerId, todoNo)}
+            className="ml-auto inline-flex min-h-[32px] items-center rounded-md border border-brand bg-brand px-2 font-bold text-brand-foreground"
+          >
+            一覧を開いて添付・確認する
+          </Link>
+        </div>
+        <p className="mt-1 text-muted">ひな形・記入位置、推薦状の発行に出す書類の作成・添付、パスポートと一緒の印刷も、一覧のページでできます。</p>
+      </div>
+    );
+  }
+
   return (
-    <div className="ml-[18px] mt-2 space-y-2 rounded-lg border border-brand/30 bg-brand/5 p-2 text-[11px]">
+    <div className="mt-2 space-y-2 rounded-lg border border-brand/30 bg-brand/5 p-2 text-[11px]">
       <p className="font-bold text-brand">推薦状の発行に出す書類（ひな形に情報を書き込んで、パスポートと一緒に印刷）</p>
       <RefFormRowBar
         formKey={SUISEN_REF_FORM_KEY}
@@ -139,6 +198,7 @@ export function SuisenFormPanel({
         off={off}
         onOffChange={setOff}
         todoNo={todoNo}
+        rowKey={SUISEN_ATTACH_ROW}
       />
       {refForms.error && <p className="text-seal">{refForms.error}</p>}
       {!template && (

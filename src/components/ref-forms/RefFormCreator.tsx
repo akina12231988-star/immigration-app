@@ -60,6 +60,8 @@ export function RefFormCreator({
   fee = "",
   attachRowKey = null,
   attachLabel = "",
+  attachDocKey = null,
+  backHref = null,
   embedded = false,
   reloadSignal = 0,
   sidePanel,
@@ -75,6 +77,8 @@ export function RefFormCreator({
   fee?: string; // 紹介手数料（1-16号）。申請準備の行で入れた金額
   attachRowKey?: string | null; // 作ったPDFを添付する提出書類一覧表の行（無ければ添付のボタンを出さない）
   attachLabel?: string; // その行の名前（例: 7(1) 雇用の経緯に係る説明書）
+  attachDocKey?: string | null; // 提出書類一覧表の行でない所に添付するときの保存キー（推薦状の書類の（1）など）
+  backHref?: string | null; // 「申請準備へ戻る」の行き先（無ければ申請準備）
   // まとめて確認する画面の中で使うとき（説明と「在留カードで確かめる」はその画面に1つだけ出す）
   embedded?: boolean;
   reloadSignal?: number; // 変わったら様式を作り直す（まとめて確認する画面で本人の情報を直したとき）
@@ -468,8 +472,8 @@ export function RefFormCreator({
 
   // いまの内容で PDF を作り、申請準備の提出書類一覧表のその行に添付する（前の添付があれば差し替える）
   async function onAttach() {
-    if (!attachRowKey) return;
-    const docKey = submissionAttachKey(attachRowKey);
+    if (!attachRowKey && !attachDocKey) return;
+    const docKey = attachDocKey ?? submissionAttachKey(attachRowKey!);
     setBusy("attach");
     setError(null);
     setNotice(null);
@@ -480,6 +484,7 @@ export function RefFormCreator({
         .eq("worker_id", workerId)
         .eq("doc_key", docKey)
         .not("storage_path", "is", null)
+        .neq("storage_path", "")
         .limit(1);
       if ((prev ?? []).length > 0 && !window.confirm("この行にはもう添付があります。いま作った PDF に差し替えますか？")) return;
       const blob = await getPdf();
@@ -495,7 +500,11 @@ export function RefFormCreator({
         if (dErr) throw new Error(dbErrorMessage(dErr, MIGRATION, "添付はしましたが、直した内容の一時保存に失敗しました"));
         setSavedAt(new Date().toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" }));
       }
-      setNotice(`申請準備の「${attachLabel || refFormName(formKey)}」の行に添付しました（直した内容も一時保存しました）。下のリンクから申請準備に戻ると、その行に出ています。`);
+      setNotice(
+        attachDocKey
+          ? `「${attachLabel || refFormName(formKey)}」に添付しました（直した内容も一時保存しました）。下の「戻る」から一覧に戻ると出ています。`
+          : `申請準備の「${attachLabel || refFormName(formKey)}」の行に添付しました（直した内容も一時保存しました）。下のリンクから申請準備に戻ると、その行に出ています。`,
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "添付できませんでした");
     } finally {
@@ -918,7 +927,7 @@ export function RefFormCreator({
             ) : (
               <>
                 <p className="rounded-lg bg-status-approved-bg px-2 py-1.5 text-xs font-bold text-status-approved-fg">✓ 内容を確認しました。この内容で、添付・印刷・PDFで保存ができます。</p>
-                {attachRowKey && (
+                {(attachRowKey || attachDocKey) && (
                   <button
                     type="button"
                     onClick={() => void onAttach()}
@@ -926,7 +935,7 @@ export function RefFormCreator({
                     className="inline-flex min-h-[52px] items-center justify-center gap-1.5 rounded-lg bg-brand px-3 text-sm font-black text-brand-foreground disabled:opacity-50"
                   >
                     {busy === "attach" ? <Loader2 size={16} className="animate-spin" /> : <Paperclip size={16} />}
-                    この内容で作って、申請準備に添付する
+                    {attachDocKey ? "この内容で作って、推薦状の書類の一覧に添付する" : "この内容で作って、申請準備に添付する"}
                   </button>
                 )}
                 <div className="flex flex-wrap gap-2">
@@ -973,10 +982,10 @@ export function RefFormCreator({
               一時保存した内容は、申請準備の「参考様式を一気にダウンロード」にも使われます。
             </p>
             <Link
-              href={`/workers/${workerId}/application-prep/unified`}
+              href={backHref ?? `/workers/${workerId}/application-prep/unified`}
               className="text-xs font-bold text-brand underline"
             >
-              申請準備へ戻る
+              {backHref ? "戻る" : "申請準備へ戻る"}
             </Link>
           </section>
           {textItems.length > 0 && (
