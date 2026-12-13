@@ -3078,6 +3078,16 @@ export function ApplicationPrepChecklist({
           <p className="mb-2 rounded-lg border border-status-notice-fg/30 bg-status-notice-bg px-3 py-2 text-[11px] leading-relaxed">
             申請までに揃わない書類は、各行の<span className="font-bold">「申請後に郵送」</span>にチェックすると、下の「申請後に郵送」に移ります。ステータスを「入管へ申請！！」にしたときの確認でも追加できます。
           </p>
+          {canEdit && (
+            <p className="mb-2 flex items-start gap-1.5 rounded-lg border border-brand/30 bg-brand/5 px-3 py-2 text-[11px] leading-relaxed">
+              <Upload size={14} className="mt-px shrink-0 text-brand" aria-hidden />
+              <span>
+                <span className="font-bold text-brand">画像・PDF は、その書類の行にドラッグ＆ドロップで添付できます</span>
+                （パソコンのフォルダやデスクトップから、ファイルをつかんで行の上で離します。何枚でもまとめて添付できます）。
+                ファイルを持ってくると添付できる行が点線で囲まれ、行に重ねると「ここに離すと◯◯に添付します」と出ます。「添付」ボタンから選んでも同じです。
+              </span>
+            </p>
+          )}
           {shownMissing.length === 0 ? (
             <p className="mb-3 rounded-xl bg-background p-3 text-center text-xs text-muted">
               {whoFilter ? `${whoFilter}に頼んでいる書類はありません。` : "まだ揃っていない書類はありません。"}
@@ -3693,6 +3703,7 @@ function DocRow({
       id={`prep-doc-${item.def.id}`}
       onFiles={onDropFiles}
       disabled={!canEdit || busy}
+      dropLabel={label}
       className="border-b border-border bg-background px-3 py-2.5 text-sm last:border-b-0"
     >
       <div className="flex items-center gap-2.5">
