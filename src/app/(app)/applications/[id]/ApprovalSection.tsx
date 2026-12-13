@@ -31,6 +31,7 @@ import { todayStr } from "@/lib/application-alerts";
 import { approvalStampFeeSuggestion } from "@/lib/estimate";
 import { dbErrorMessage } from "@/lib/errors";
 import { updateApplicationRow } from "@/lib/supabase/queries/applications";
+import { StampFeeCollectionBox } from "./StampFeeCollectionBox";
 import {
   normalizeOrgEmploymentStarts,
   upsertOrgEmploymentStart,
@@ -618,6 +619,14 @@ export function ApprovalSection({
               </p>
             )}
           </div>
+
+          {/* 収入印紙代が本人負担のとき: 振込の案内と、受け取った記録 */}
+          <StampFeeCollectionBox
+            app={app}
+            workerName={workerNow?.name || app.name || ""}
+            nationality={workerNow?.nationality ?? ""}
+            updateApplication={updateApplication}
+          />
 
           {/* 受取予定日（メモの前に配置） */}
           <Labeled label="受取予定日">

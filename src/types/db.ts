@@ -870,6 +870,7 @@ export interface ImmigrationApplicationRow {
   approved: boolean;
   approval_date: string | null;
   stamp_fee_amount?: number | null; // 許可のときにかかった収入印紙代（円。0213 未適用なら undefined）
+  stamp_fee_collection?: unknown; // 本人負担の収入印紙代を受け取った記録（jsonb。0247 未適用なら undefined）
   card_received_on: string | null;
   card_receipt_changed_on?: string | null; // 在留カードの受け取りを郵送から窓口へ変更した日（0224 未適用なら undefined）
   withdrawn_on: string | null;
