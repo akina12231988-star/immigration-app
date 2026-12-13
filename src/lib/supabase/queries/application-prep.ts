@@ -87,8 +87,8 @@ export async function listPrepChecklists(
     todo_no: r.todo_no ?? "",
     app_type: r.app_type ?? "",
     app_content: r.app_content ?? "",
-    has_kokuho: r.has_kokuho ?? false,
-    has_nenkin: r.has_nenkin ?? false,
+    has_kokuho: r.has_kokuho ?? null,
+    has_nenkin: r.has_nenkin ?? null,
     target_reiwa: r.target_reiwa ?? null,
     kenshin_items_ok: r.kenshin_items_ok ?? false,
     tantou: r.tantou ?? "",
@@ -256,6 +256,13 @@ export async function updatePrepChecklistTodoNo(
 }
 
 // TODO番号を指定して保存（同じ番号があれば更新、無ければ新規作成）
+function withoutNullInsurance(meta: PrepChecklistMeta): Partial<PrepChecklistMeta> {
+  const out: Partial<PrepChecklistMeta> = { ...meta };
+  if (out.has_kokuho == null) delete out.has_kokuho;
+  if (out.has_nenkin == null) delete out.has_nenkin;
+  return out;
+}
+
 export async function upsertPrepChecklist(
   supabase: SupabaseClient,
   workerId: string,
@@ -265,7 +272,9 @@ export async function upsertPrepChecklist(
   const { error } = await supabase
     .from("application_prep_checklists")
     .upsert(
-      { worker_id: workerId, todo_no: todoNo, ...meta },
+      // 未選択（null）の健康保険・年金は送らない（0246 未適用の環境では列が not null のため。
+      // 新しいリストは列の既定値で始まり、すでにあるリストの値は変えない）
+      { worker_id: workerId, todo_no: todoNo, ...withoutNullInsurance(meta) },
       { onConflict: "worker_id,todo_no" },
     );
   if (error) throw error;

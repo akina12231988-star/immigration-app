@@ -4825,7 +4825,7 @@ function InsuranceChoice({
   docs,
 }: {
   title: string;
-  value: boolean;
+  value: boolean | null; // null = 未選択
   disabled: boolean;
   onChange: (v: boolean) => void;
   off: { label: string; hint: string };
@@ -4838,7 +4838,10 @@ function InsuranceChoice({
     }`;
   return (
     <div role="radiogroup" aria-label={title} className="rounded-xl border border-border p-2">
-      <p className="mb-1.5 text-xs font-bold">{title}</p>
+      <p className="mb-1.5 text-xs font-bold">
+        {title}
+        {value == null && <span className="ml-2 rounded bg-seal/10 px-1.5 py-0.5 text-[11px] text-seal">未選択（どちらかを選んでください）</span>}
+      </p>
       <div className="flex flex-wrap gap-2">
         {[
           { v: false, o: off },

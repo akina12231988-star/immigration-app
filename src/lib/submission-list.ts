@@ -412,8 +412,8 @@ export const BILATERAL_NATIONALITIES_SSW2 = ["カンボジア", "ベトナム"];
 // 有／無の見当を付けるのに使う、申請準備の情報
 export interface SubmissionContext {
   jointKind: string; // '' / 単独 / 連名
-  hasKokuho: boolean;
-  hasNenkin: boolean;
+  hasKokuho: boolean | null; // null = 申請準備で未選択（有無を決めない）
+  hasNenkin: boolean | null;
   flexYear: boolean | null; // 1年単位の変形労働時間制か（所属機関の情報が無ければ null）
   assen: string; // '' / あり / なし
   nationality: string;
@@ -477,10 +477,10 @@ export function suggestSubmissionMark(key: string, c: SubmissionContext): Submit
       return c.assen === "あり" ? "有" : c.assen === "なし" ? "無" : null;
     case "t1-12":
     case "t1-13":
-      return yesNo(c.hasKokuho);
+      return c.hasKokuho == null ? null : yesNo(c.hasKokuho);
     case "t1-14":
     case "t1-15":
-      return yesNo(c.hasNenkin);
+      return c.hasNenkin == null ? null : yesNo(c.hasNenkin);
     case "t1-16":
     case "t1-17":
       return "無";
