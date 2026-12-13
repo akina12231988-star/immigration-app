@@ -1,3 +1,4 @@
+import { normalizeStampFeeCollection } from "@/lib/stamp-fee-collection";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { monthEnd } from "@/lib/sales";
 import { UNDER_REVIEW_STATUSES } from "@/lib/renewal-filter";
@@ -48,6 +49,7 @@ function toApplication(row: RowWithRefs): Application {
     residenceCardImageUrl: row.residence_card_image_url ?? undefined,
     approvalDate: row.approval_date ?? undefined,
     stampFeeAmount: row.stamp_fee_amount ?? null,
+    stampFeeCollection: normalizeStampFeeCollection(row.stamp_fee_collection),
     receiptScheduledOn: row.receipt_scheduled_on ?? undefined,
     receiptReason: row.receipt_reason ?? undefined,
     grantedCardNo: row.granted_card_no ?? undefined,
@@ -87,6 +89,8 @@ function toRowPatch(patch: Partial<Application>): Record<string, unknown> {
   if (patch.approved !== undefined) row.approved = patch.approved;
   if (patch.approvalDate !== undefined) row.approval_date = patch.approvalDate ?? null;
   if ("stampFeeAmount" in patch) row.stamp_fee_amount = patch.stampFeeAmount ?? null;
+  // 本人負担の収入印紙代の受け取り（0247）。直したときだけ送る
+  if (patch.stampFeeCollection !== undefined) row.stamp_fee_collection = patch.stampFeeCollection;
   if (patch.method !== undefined) row.method = patch.method;
   if (patch.emailLink !== undefined) row.email_link = patch.emailLink;
   // オンライン申請の受付メールの内容（0205）。値を入れたときだけ送る

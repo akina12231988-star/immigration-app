@@ -1,6 +1,7 @@
 // docs/00_system_design.md の列構成に対応する型定義（保存先は Supabase immigration_applications）
 
 import type { ExtraShipment } from "@/lib/extra-shipments";
+import type { StampFeeCollection } from "@/lib/stamp-fee-collection";
 
 export type ApplicationStatus =
   | "申請前"
@@ -115,6 +116,7 @@ export interface Application {
   residenceCardImageUrl?: string; // （旧）在留カード画像URL
   approvalDate?: string; // 許可日（フロー用）
   stampFeeAmount?: number | null; // 許可のときにかかった収入印紙代（円。0213。未入力は null）
+  stampFeeCollection?: StampFeeCollection; // 本人負担の収入印紙代を本人から受け取った記録（0247）
   receiptScheduledOn?: string; // 受取予定日
   receiptReason?: string; // 受取理由
   grantedCardNo?: string; // 許可時 在留カード番号
