@@ -34,7 +34,7 @@ const APP: SuisenDocDef = {
   no: "（1）",
   label: "特定技能外国人表交付申請書",
   attachNo: "添付1",
-  detail: "推薦状の行の「推薦状の発行に必要な書類」で作った申請書を印刷して添付してください。",
+  detail: "下のひな形から「内容を確認して作る・添付」で作ると、ここに添付されます（ファイルを直接添付しても構いません）。",
 };
 const PASSPORT: SuisenDocDef = {
   id: "passport",
@@ -181,3 +181,7 @@ export function suisenDocsHref(workerId: string, todoNo = ""): string {
   const base = `/workers/${workerId}/application-prep/suisen`;
   return todoNo ? `${base}?todo=${encodeURIComponent(todoNo)}` : base;
 }
+
+// 推薦状の発行に出す書類（ひな形で作る交付申請書）の作成画面から、（1）に添付するときの行のしるし
+export const SUISEN_ATTACH_ROW = "suisen";
+export const SUISEN_ATTACH_LABEL = "推薦状の書類：特定技能外国人表交付申請書";

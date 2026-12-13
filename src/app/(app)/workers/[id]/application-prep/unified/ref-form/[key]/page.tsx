@@ -1,9 +1,10 @@
+import { SUISEN_ATTACH_LABEL, SUISEN_ATTACH_ROW, suisenDocKey, suisenDocsHref } from "@/lib/suisen-docs";
 import { notFound, redirect } from "next/navigation";
 import { AppHeader } from "@/components/AppHeader";
 import { createClient } from "@/lib/supabase/server";
 import { getMyProfile } from "@/lib/supabase/queries/profiles";
 import { canUseUnifiedPrep } from "@/lib/unified-prep";
-import { isChangeAppFormKey, isRefFormKey, refFormName } from "@/lib/ref-form";
+import { isChangeAppFormKey, isRefFormKey, refFormName, SUISEN_REF_FORM_KEY } from "@/lib/ref-form";
 import { SUBMISSION_ITEMS, canAttachToSubmissionRow, canonicalSubmissionKey, isChangeAppSubmissionRow } from "@/lib/submission-list";
 import { RefFormCreator } from "@/components/ref-forms/RefFormCreator";
 
@@ -30,6 +31,8 @@ export default async function RefFormCreatePage({
       ? row
       : null;
   const attachItem = attachRowKey ? SUBMISSION_ITEMS.find((i) => i.key === attachRowKey) : null;
+  // 推薦状の発行に出す書類は、推薦状の書類の一覧の（1）交付申請書に添付し、戻る先もその一覧にする
+  const suisenAttach = key === SUISEN_REF_FORM_KEY && row === SUISEN_ATTACH_ROW;
   const me = await getMyProfile();
   if (!me) redirect("/login");
   if (!canUseUnifiedPrep(me.role)) notFound();
@@ -62,7 +65,7 @@ export default async function RefFormCreatePage({
     <>
       <AppHeader
         title={`${w.name}｜${refFormName(key)}を作成（試験中）`}
-        backHref={`/workers/${w.id}/application-prep/unified`}
+        backHref={suisenAttach ? suisenDocsHref(w.id, todo ?? "") : `/workers/${w.id}/application-prep/unified`}
       />
       <div className="px-4 pb-10 pt-4 md:px-8">
         <RefFormCreator
@@ -71,7 +74,9 @@ export default async function RefFormCreatePage({
           todoNo={todo ?? ""}
           fee={(fee ?? "").replace(/[^0-9]/g, "")}
           attachRowKey={attachRowKey}
-          attachLabel={attachItem ? `${attachItem.no}${attachItem.sub ?? ""} ${attachItem.label}` : ""}
+          attachLabel={suisenAttach ? SUISEN_ATTACH_LABEL : attachItem ? `${attachItem.no}${attachItem.sub ?? ""} ${attachItem.label}` : ""}
+          attachDocKey={suisenAttach ? suisenDocKey("app") : null}
+          backHref={suisenAttach ? suisenDocsHref(id, todo ?? "") : null}
           nationality={w.nationality ?? ""}
           gender={w.gender ?? ""}
           hasSpouse={w.has_spouse ?? ""}

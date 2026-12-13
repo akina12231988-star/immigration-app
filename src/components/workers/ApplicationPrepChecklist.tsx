@@ -2073,6 +2073,7 @@ export function ApplicationPrepChecklist({
                         residenceStatus={workerRow?.residence_status ?? ""}
                         docs={docs}
                         passportFileCount={passportFiles.length}
+                        mode="summary"
                         passportFiles={[
                           ...passportFiles.map((f) => ({
                             id: f.id,

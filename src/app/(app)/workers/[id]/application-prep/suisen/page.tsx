@@ -21,9 +21,23 @@ export default async function SuisenDocsPage({
   const { id } = await params;
   const { todo } = await searchParams;
   const supabase = await createClient();
-  const { data } = await supabase.from("workers").select("id, name, nationality, residence_status").eq("id", id).maybeSingle();
+  const { data } = await supabase.from("workers").select("id, name, nationality, residence_status, application_prep_organization_id, current_organization_id").eq("id", id).maybeSingle();
   if (!data) notFound();
-  const worker = data as { id: string; name: string; nationality: string | null; residence_status: string | null };
+  const worker = data as {
+    id: string;
+    name: string;
+    nationality: string | null;
+    residence_status: string | null;
+    application_prep_organization_id: string | null;
+    current_organization_id: string | null;
+  };
+  // 申請準備の所属機関（転職のときは転職先）。その所属機関の版のひな形があれば使う
+  const orgId = worker.application_prep_organization_id ?? worker.current_organization_id ?? null;
+  let orgName = "";
+  if (orgId) {
+    const { data: o } = await supabase.from("organizations").select("name").eq("id", orgId).maybeSingle();
+    orgName = (o as { name: string } | null)?.name ?? "";
+  }
   const backHref = todo ? `${prepDetailHref(id)}?todo=${encodeURIComponent(todo)}` : prepDetailHref(id);
 
   return (
@@ -38,6 +52,9 @@ export default async function SuisenDocsPage({
           nationality={worker.nationality ?? ""}
           residenceStatus={worker.residence_status ?? ""}
           canEdit={me.role !== "viewer"}
+          orgId={orgId}
+          orgName={orgName}
+          todoNo={todo ?? ""}
           backHref={backHref}
         />
       </div>

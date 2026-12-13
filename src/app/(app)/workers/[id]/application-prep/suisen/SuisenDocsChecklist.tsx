@@ -10,6 +10,7 @@ import { uploadOnboardingDoc } from "@/lib/onboarding-files";
 import { clearOnboardingDocFile, getOnboardingDocPreviewUrl } from "@/app/(app)/onboarding/actions";
 import { getPassportFilePreviewUrl } from "@/app/(app)/workers/passport-file-actions";
 import { AttachedFileButton } from "@/components/ui/AttachedFileButton";
+import { SuisenFormPanel } from "@/components/workers/SuisenFormPanel";
 import {
   SUISEN_CASES,
   SUISEN_DOC_LISTS,
@@ -45,12 +46,18 @@ export function SuisenDocsChecklist({
   residenceStatus,
   canEdit,
   backHref,
+  orgId,
+  orgName,
+  todoNo,
 }: {
   workerId: string;
   nationality: string;
   residenceStatus: string;
   canEdit: boolean;
   backHref: string;
+  orgId: string | null;
+  orgName: string;
+  todoNo: string;
 }) {
   const [docs, setDocs] = useState<OnboardingDocumentRow[] | null>(null);
   const [passports, setPassports] = useState<WorkerPassportFileRow[]>([]);
@@ -283,6 +290,37 @@ export function SuisenDocsChecklist({
                 </div>
                 <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-bold ${STATE_STYLE[state]}`}>{state}</span>
               </div>
+
+              {/* （1）交付申請書: ひな形に情報を書き込んで作る・添付する（作った PDF はこの書類に添付される）・パスポートと一緒に印刷 */}
+              {def.id === "app" && (
+                <div className="pl-7">
+                  <SuisenFormPanel
+                    workerId={workerId}
+                    nationality={nationality}
+                    orgId={orgId}
+                    orgName={orgName}
+                    todoNo={todoNo}
+                    canEdit={canEdit}
+                    mode="full"
+                    passportFiles={[
+                      ...passports.map((f) => ({
+                        id: f.id,
+                        source: "passport" as const,
+                        label: `パスポート（${f.kind || "出入国の記録"}）${f.file_name ? `・${f.file_name}` : ""}`,
+                        date: f.created_at.slice(0, 10),
+                      })),
+                      ...rows
+                        .filter((d) => d.storage_path && d.doc_key.startsWith("cert_passport"))
+                        .map((d) => ({
+                          id: d.id,
+                          source: "doc" as const,
+                          label: `パスポートの写し（入社書類）${d.file_name ? `・${d.file_name}` : ""}`,
+                          date: (d.created_at ?? "").slice(0, 10),
+                        })),
+                    ]}
+                  />
+                </div>
+              )}
 
               {(own.length > 0 || auto.length > 0 || (def.auto?.passport && passports.length > 0)) && (
                 <div className="flex flex-col gap-1 pl-7">
