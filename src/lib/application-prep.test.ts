@@ -67,6 +67,12 @@ describe("isRequired", () => {
     expect(isRequired(def("hokensho"), meta({ app_type: "変更", has_kokuho: true }))).toBe(true);
   });
 
+  it("健康保険・年金は最初は未選択（null）。未選択のあいだは国保・国民年金の書類を出さない", () => {
+    expect(EMPTY_PREP_META.has_kokuho).toBeNull();
+    expect(EMPTY_PREP_META.has_nenkin).toBeNull();
+    expect(isRequired(def("nozei_kokuho"), meta({ app_type: "更新", has_kokuho: null }))).toBe(false);
+  });
+
   it("保険証・資格確認証は国保加入なら更新でも必要（認定・特定活動は加入を問わず不要）", () => {
     expect(isRequired(def("hokensho"), meta({ app_type: "更新" }))).toBe(false);
     expect(isRequired(def("hokensho"), meta({ app_type: "更新", has_kokuho: true }))).toBe(true);

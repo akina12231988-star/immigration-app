@@ -59,8 +59,9 @@ export interface PrepChecklistMeta {
   // 選んだ申請の内容（準備の内容・只今の状況と同じ7つ。0121）。
   // app_type はこれを元に決まる（必要書類のチェックリストは従来どおり app_type で決まる）
   app_content: string;
-  has_kokuho: boolean;
-  has_nenkin: boolean;
+  // いまの健康保険・年金（申請時点）。true = 国民健康保険・国民年金、false = 社会保険・厚生年金、null = 未選択（0246）
+  has_kokuho: boolean | null;
+  has_nenkin: boolean | null;
   target_reiwa: number | null;
   kenshin_items_ok: boolean;
   tantou: string; // 担当者（'' = 未定。申請一覧からもあとで設定できる）
@@ -93,8 +94,8 @@ export const PREP_CERT_PATTERNS: { value: PrepCertPattern; label: string }[] = [
 export const EMPTY_PREP_META: PrepChecklistMeta = {
   app_type: "",
   app_content: "",
-  has_kokuho: false,
-  has_nenkin: false,
+  has_kokuho: null,
+  has_nenkin: null,
   target_reiwa: null,
   kenshin_items_ok: false,
   tantou: "",
