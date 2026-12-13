@@ -2,7 +2,7 @@
 // 申請詳細 ＞ 許可情報の「本人から収入印紙代を受け取る」で、
 //   ・振込先の口座案内（国籍別の画像）と、案内の文を本人に送る（送った日を残す）
 //   ・受け取った日・金額・受け取り方・メモを残す
-// 保存先は applications.stamp_fee_collection（jsonb。0247）
+// 保存先は immigration_applications.stamp_fee_collection（jsonb。0247）
 
 import type { StampFeePayer } from "@/lib/stamp-fee";
 
