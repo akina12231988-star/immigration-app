@@ -103,3 +103,74 @@ export function stampFeeCollectionSummary(c: StampFeeCollection): string {
   if (c.guided_on) return `案内済み（${c.guided_on}）・受け取り待ち`;
   return "まだ案内していない";
 }
+
+// ── 印紙代の受け取り待ちの一覧（2026-12-14）──────────────────────────
+// 許可が下りた本人負担の申請のうち、まだ本人から受け取っていないもの。
+// 会社立替・会社負担に切り替えた申請と、取下げは出さない。
+
+export interface StampFeeCollectionAppLike {
+  id: string;
+  name: string;
+  workerId?: string | null;
+  workerName?: string | null;
+  organizationName?: string | null;
+  applicationContent?: string;
+  status: string;
+  approved: boolean;
+  approvalDate?: string;
+  stampFeeAmount?: number | null;
+  stampFeeCollection?: StampFeeCollection;
+}
+
+export interface StampFeeCollectionRow {
+  id: string;
+  name: string;
+  workerId: string | null;
+  orgName: string;
+  content: string;
+  approvalDate: string; // 許可日（YYYY-MM-DD。分からなければ ''）
+  amount: number | null; // 受け取る金額（受け取った金額 → 許可のときの印紙代）
+  state: StampFeeCollectionState;
+  guidedOn: string | null;
+  receivedOn: string | null;
+  days: number | null; // 許可日から今日までの日数
+}
+
+const daysBetween = (from: string, to: string): number | null => {
+  const a = Date.parse(`${from}T00:00:00Z`);
+  const b = Date.parse(`${to}T00:00:00Z`);
+  return Number.isNaN(a) || Number.isNaN(b) ? null : Math.round((b - a) / 86400000);
+};
+
+export function buildStampFeeCollectionRows(
+  apps: StampFeeCollectionAppLike[],
+  payers: Record<string, StampFeePayer | "">,
+  today: string,
+): StampFeeCollectionRow[] {
+  const rows: StampFeeCollectionRow[] = [];
+  for (const a of apps) {
+    if (a.status === "取下げ") continue;
+    if (!a.approved && a.status !== "許可済" && a.status !== "在留カード受領") continue;
+    const c = a.stampFeeCollection ?? EMPTY_STAMP_FEE_COLLECTION;
+    if (c.switched_to) continue;
+    // 本人負担の申請と、負担が変わっても受け取りの記録が残っている申請
+    if (!needsStampFeeCollection(payers[a.id]) && !c.received_on && !c.guided_on) continue;
+    const approvalDate = (a.approvalDate ?? "").slice(0, 10);
+    rows.push({
+      id: a.id,
+      name: a.workerName || a.name || "（氏名なし）",
+      workerId: a.workerId ?? null,
+      orgName: a.organizationName ?? "",
+      content: a.applicationContent ?? "",
+      approvalDate,
+      amount: c.amount ?? a.stampFeeAmount ?? null,
+      state: stampFeeCollectionState(c),
+      guidedOn: c.guided_on,
+      receivedOn: c.received_on,
+      days: approvalDate ? daysBetween(approvalDate, today) : null,
+    });
+  }
+  // 受け取り待ちを先に、その中で許可日の古い順（長く待っているものから）
+  const rank = (r: StampFeeCollectionRow) => (r.state === "まだ案内していない" ? 0 : r.state === "案内済み・受け取り待ち" ? 1 : 2);
+  return rows.sort((x, y) => rank(x) - rank(y) || (rank(x) === 2 ? (y.receivedOn ?? "").localeCompare(x.receivedOn ?? "") : x.approvalDate.localeCompare(y.approvalDate)));
+}

@@ -1,6 +1,7 @@
 import {
   Home,
   Receipt,
+  HandCoins,
   Building2,
   Users,
   FilePlus2,
@@ -99,6 +100,13 @@ export const NAV_ENTRIES: NavEntry[] = [
         label: "収入印紙代の負担が未設定",
         short: "収入印紙",
         icon: Receipt,
+      },
+      // 印紙代の受け取り待ち: 許可が下りた本人負担の申請で、まだ本人から収入印紙代を受け取っていないもの
+      {
+        href: "/todos/stamp-fee-collection",
+        label: "印紙代の受け取り待ち",
+        short: "印紙代受取",
+        icon: HandCoins,
       },
       {
         href: "/todos/exams",
