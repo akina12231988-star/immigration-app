@@ -15,7 +15,15 @@ export interface StampFeeCollection {
   amount: number | null; // 受け取った金額（円）
   method: StampFeeCollectionMethod | "";
   memo: string;
+  // 本人負担のはずが、あとから会社立替・会社負担に変わったとき（2026-12-14）。
+  // 変えた先と変えた日。本人負担のままなら '' / null
+  switched_to: StampFeeSwitchTarget | "";
+  switched_on: string | null;
 }
+
+// 本人負担から切り替えられる先
+export const STAMP_FEE_SWITCH_TARGETS = ["会社立替", "会社負担"] as const;
+export type StampFeeSwitchTarget = (typeof STAMP_FEE_SWITCH_TARGETS)[number];
 
 export const EMPTY_STAMP_FEE_COLLECTION: StampFeeCollection = {
   guided_on: null,
@@ -23,6 +31,8 @@ export const EMPTY_STAMP_FEE_COLLECTION: StampFeeCollection = {
   amount: null,
   method: "",
   memo: "",
+  switched_to: "",
+  switched_on: null,
 };
 
 const ymd = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
@@ -40,7 +50,20 @@ export function normalizeStampFeeCollection(v: unknown): StampFeeCollection {
     amount,
     method,
     memo: typeof r.memo === "string" ? r.memo : "",
+    switched_to: (STAMP_FEE_SWITCH_TARGETS as readonly string[]).includes(r.switched_to as string)
+      ? (r.switched_to as StampFeeSwitchTarget)
+      : "",
+    switched_on: ymd(r.switched_on),
   };
+}
+
+// 切り替えを反映した負担（本人負担から切り替えていれば、切り替えた先）
+export function effectiveCollectionPayer(
+  payer: StampFeePayer | "" | null | undefined,
+  c: StampFeeCollection,
+): StampFeePayer | "" {
+  if (c.switched_to) return c.switched_to;
+  return payer ?? "";
 }
 
 // 本人から受け取る申請か（収入印紙代が本人負担のとき。会社立替は会社が給与などから受け取るので出さない）
@@ -72,6 +95,7 @@ export function stampFeeGuideText(opts: { name: string; amount: number | null; c
 
 // 申請詳細の見出しなどに出す短い文
 export function stampFeeCollectionSummary(c: StampFeeCollection): string {
+  if (c.switched_to) return `${c.switched_to}に切り替え済み${c.switched_on ? `（${c.switched_on}）` : ""}・本人からの受け取りは不要`;
   if (c.received_on) {
     const amount = c.amount != null ? ` ${c.amount.toLocaleString("ja-JP")}円` : "";
     return `受け取り済み（${c.received_on}${amount}${c.method ? `・${c.method}` : ""}）`;

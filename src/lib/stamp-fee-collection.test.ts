@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  effectiveCollectionPayer,
   needsStampFeeCollection,
   normalizeStampFeeCollection,
   stampFeeCollectionState,
@@ -16,10 +17,10 @@ describe("本人負担の収入印紙代の受け取り", () => {
   });
 
   it("保存の中身を読む（形が違うものは捨てる）", () => {
-    expect(normalizeStampFeeCollection(null)).toEqual({ guided_on: null, received_on: null, amount: null, method: "", memo: "" });
+    expect(normalizeStampFeeCollection(null)).toEqual({ guided_on: null, received_on: null, amount: null, method: "", memo: "", switched_to: "", switched_on: null });
     expect(
       normalizeStampFeeCollection({ guided_on: "2026-12-13", received_on: "x", amount: 6000, method: "現金", memo: "受領書あり" }),
-    ).toEqual({ guided_on: "2026-12-13", received_on: null, amount: 6000, method: "現金", memo: "受領書あり" });
+    ).toEqual({ guided_on: "2026-12-13", received_on: null, amount: 6000, method: "現金", memo: "受領書あり", switched_to: "", switched_on: null });
     expect(normalizeStampFeeCollection({ method: "カード", amount: "6000" })).toMatchObject({ method: "", amount: null });
   });
 
@@ -39,5 +40,14 @@ describe("本人負担の収入印紙代の受け取り", () => {
     expect(t).toContain("6,000円");
     expect(t).toContain("（在留資格の変更許可）");
     expect(stampFeeGuideText({ name: "", amount: null })).toContain("（金額）円");
+  });
+
+  it("本人負担から会社立替・会社負担に切り替えたとき", () => {
+    const c = normalizeStampFeeCollection({ switched_to: "会社立替", switched_on: "2026-12-14" });
+    expect(c.switched_to).toBe("会社立替");
+    expect(normalizeStampFeeCollection({ switched_to: "本人負担" }).switched_to).toBe("");
+    expect(effectiveCollectionPayer("本人負担", c)).toBe("会社立替");
+    expect(effectiveCollectionPayer("本人負担", normalizeStampFeeCollection({}))).toBe("本人負担");
+    expect(stampFeeCollectionSummary(c)).toBe("会社立替に切り替え済み（2026-12-14）・本人からの受け取りは不要");
   });
 });

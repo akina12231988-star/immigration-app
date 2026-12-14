@@ -11,21 +11,31 @@ export async function stampPayersForApplications(
   supabase: SupabaseClient,
   apps: { id: string; workerId: string | null; organizationId: string | null; organizationName?: string | null }[],
 ): Promise<Record<string, StampFeePayer | "">> {
+  const detail = await stampPayerDetailsForApplications(supabase, apps);
+  return Object.fromEntries(Object.entries(detail).map(([k, v]) => [k, v.payer]));
+}
+
+// 負担と、その負担を決めた申請準備（無ければ null。所属機関の既定から決まったときも申請準備の id は入る）
+export async function stampPayerDetailsForApplications(
+  supabase: SupabaseClient,
+  apps: { id: string; workerId: string | null; organizationId: string | null; organizationName?: string | null }[],
+): Promise<Record<string, { payer: StampFeePayer | ""; checklistId: string | null }>> {
   const workerIds = [...new Set(apps.map((a) => a.workerId).filter((v): v is string => !!v))];
   const orgIds = [...new Set(apps.map((a) => a.organizationId).filter((v): v is string => !!v))];
   if (workerIds.length === 0) return {};
   const [prep, orgs] = await Promise.all([
     supabase
       .from("application_prep_checklists")
-      .select("worker_id, todo_no, app_content, app_type, stamp_fee_payer, updated_at")
+      .select("id, worker_id, todo_no, app_content, app_type, stamp_fee_payer, updated_at")
       .in("worker_id", workerIds),
     orgIds.length
       ? supabase.from("organizations").select("id, intake").in("id", orgIds)
       : Promise.resolve({ data: [], error: null }),
   ]);
   if (prep.error) throw prep.error;
-  const byWorker = new Map<string, (EstimateChecklistLike & { worker_id: string })[]>();
-  for (const r of (prep.data as (EstimateChecklistLike & { worker_id: string })[] | null) ?? []) {
+  type Row = EstimateChecklistLike & { worker_id: string; id: string };
+  const byWorker = new Map<string, Row[]>();
+  for (const r of (prep.data as Row[] | null) ?? []) {
     const list = byWorker.get(r.worker_id) ?? [];
     list.push(r);
     byWorker.set(r.worker_id, list);
@@ -34,7 +44,7 @@ export async function stampPayersForApplications(
   for (const o of (orgs.data as { id: string; intake: unknown }[] | null) ?? []) {
     orgDefault.set(o.id, normalizeOrganizationIntake(o.intake).stamp_fee_payer ?? "");
   }
-  const out: Record<string, StampFeePayer | ""> = {};
+  const out: Record<string, { payer: StampFeePayer | ""; checklistId: string | null }> = {};
   for (const a of apps) {
     if (!a.workerId) continue;
     const picked = pickEstimateChecklist(
@@ -42,7 +52,7 @@ export async function stampPayersForApplications(
       a.organizationName,
       a.organizationId ? orgDefault.get(a.organizationId) ?? "" : "",
     );
-    out[a.id] = picked?.payer ?? "";
+    out[a.id] = { payer: picked?.payer ?? "", checklistId: picked?.checklist.id ?? null };
   }
   return out;
 }
