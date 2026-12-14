@@ -59,6 +59,11 @@ function formatDateTime(iso: string): string {
   return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+const STAFF_STORAGE_KEY = "mail-table-staff";
+const NO_STAFF = "（担当なし）";
+// 担当者名の空白の違いは同じ人とみる（「市原 彩奈」と「市原彩奈」）
+const staffKey = (s: string | null | undefined) => (s ?? "").replace(/[\s　]/g, "");
+
 type StatusFilter = "進行中" | "すべて" | (typeof MAIL_TABLE_STATUSES)[number];
 
 export function MailApplicationTable({ gmailAccount, canEdit }: { gmailAccount: string; canEdit: boolean }) {
@@ -69,6 +74,18 @@ export function MailApplicationTable({ gmailAccount, canEdit }: { gmailAccount: 
   const [loading, setLoading] = useState(false);
   const [filter, setFilter] = useState<StatusFilter>("進行中");
   const [query, setQuery] = useState("");
+  // 担当者で絞る（'' = 全員、NO_STAFF = 担当なし）。選んだ担当はこのブラウザに覚えておく
+  const [staff, setStaffState] = useState("");
+  useEffect(() => {
+    const v = window.localStorage.getItem(STAFF_STORAGE_KEY) ?? "";
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 開いたときに覚えておいた担当を戻す
+    if (v) setStaffState(v);
+  }, []);
+  const setStaff = (v: string) => {
+    setStaffState(v);
+    if (v) window.localStorage.setItem(STAFF_STORAGE_KEY, v);
+    else window.localStorage.removeItem(STAFF_STORAGE_KEY);
+  };
   // 収入印紙代の負担（外国人ID → いちばん新しい申請準備で選んだ負担。'' = 未設定）。
   // 申請準備の詳細で選んだものをそのまま出す。申請準備が無い人は鍵が無い（「—」）
   const [stampPayers, setStampPayers] = useState<Record<string, StampFeePayer | "">>({});
@@ -216,13 +233,32 @@ export function MailApplicationTable({ gmailAccount, canEdit }: { gmailAccount: 
     if (patch.status) await syncApprovals([approvalRowOf(r, patch.status)]);
   };
 
+  const statusMatches = (r: MailTableRow) => {
+    const st = displayStatus(r, overrideOf(r));
+    if (filter === "進行中" && st === "完了") return false;
+    if (filter !== "進行中" && filter !== "すべて" && st !== filter) return false;
+    return true;
+  };
+
+  // 担当者の一覧（いま選んでいる状態で何件あるか）
+  const staffOptions = useMemo(() => {
+    const c = new Map<string, number>();
+    for (const r of rows ?? []) {
+      const k = staffKey(r.staff) || NO_STAFF;
+      if (!c.has(k)) c.set(k, 0);
+      if (statusMatches(r)) c.set(k, (c.get(k) ?? 0) + 1);
+    }
+    return [...c.entries()].sort((a, b) => (a[0] === NO_STAFF ? 1 : b[0] === NO_STAFF ? -1 : a[0].localeCompare(b[0], "ja")));
+    // statusMatches は overrides・filter に依存する
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, overrides, filter]);
+
   const visible = useMemo(() => {
     if (!rows) return [];
     const q = query.replace(/[\s　]/g, "").toLowerCase();
     return rows.filter((r) => {
-      const st = displayStatus(r, overrideOf(r));
-      if (filter === "進行中" && st === "完了") return false;
-      if (filter !== "進行中" && filter !== "すべて" && st !== filter) return false;
+      if (!statusMatches(r)) return false;
+      if (staff && (staffKey(r.staff) || NO_STAFF) !== staff) return false;
       if (!q) return true;
       return [r.applicant, r.receipt, r.card, r.prov, r.staff, overrideOf(r)?.memo ?? ""]
         .join(" ")
@@ -232,7 +268,7 @@ export function MailApplicationTable({ gmailAccount, canEdit }: { gmailAccount: 
     });
     // overrideOf は overrides に依存する
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, overrides, filter, query]);
+  }, [rows, overrides, filter, query, staff]);
 
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
@@ -275,6 +311,20 @@ export function MailApplicationTable({ gmailAccount, canEdit }: { gmailAccount: 
             {f !== "進行中" && f !== "すべて" && counts[f] ? <span className="ml-1 tabular-nums">{counts[f]}</span> : null}
           </button>
         ))}
+        <select
+          value={staff}
+          onChange={(e) => setStaff(e.target.value)}
+          aria-label="担当者で絞る"
+          className={`min-h-[32px] rounded-lg border px-2 text-xs font-bold ${staff ? "border-brand bg-brand/10 text-brand" : "border-border bg-surface text-muted"}`}
+        >
+          <option value="">担当：全員</option>
+          {staff && !staffOptions.some(([k]) => k === staff) && <option value={staff}>担当：{staff}（0）</option>}
+          {staffOptions.map(([k, n]) => (
+            <option key={k} value={k}>
+              担当：{k}（{n}）
+            </option>
+          ))}
+        </select>
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
