@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isPastExamination, mailApprovalTargets } from "./mail-approval";
+import { isPastExamination, mailApprovalPlan, mailApprovalTargets, sameApplicant } from "./mail-approval";
 
 const app = (id: string, workerId: string | null, status: string, approved = false) => ({ id, workerId, status, approved });
 
@@ -40,5 +40,45 @@ describe("入管メールで納付待ちになった申請を許可済に進め�
     expect(mailApprovalTargets([{ applicationId: null, workerId: "w2", status: "納付待ち" }], apps)).toEqual([]);
     // 紐づいた申請がもう許可済なら、ほかの申請は探さない
     expect(mailApprovalTargets([{ applicationId: "old", workerId: "w1", status: "納付待ち" }], apps)).toEqual([]);
+  });
+
+  it("仮番号が同じ申請を、自動紐づけより先に選ぶ", () => {
+    const apps = [
+      { ...app("wrong", "w9", "申請済"), name: "PHAM THI HOA" },
+      { ...app("right", "w1", "LINE報告済"), name: "PHAM THI KIEU TRINH", tempNo: "96720260000466262-00" },
+    ];
+    const rows = [{ applicationId: "wrong", workerId: "w9", status: "納付待ち", applicant: "PHAM THI KIEU TRINH", prov: "９６７２０２６００００４６６２６２－００" }];
+    expect(mailApprovalTargets(rows, apps).map((x) => x.app.id)).toEqual(["right"]);
+    // 仮番号の申請がもう許可済なら、何もしない
+    const done = [{ ...apps[1], status: "許可済", approved: true }, apps[0]];
+    expect(mailApprovalTargets(rows, done)).toEqual([]);
+  });
+
+  it("在留カード番号で外国人を決める（申請の番号、外国人の番号の順）", () => {
+    const apps = [
+      { ...app("wrong", "w9", "申請済"), name: "PHAM THI HOA" },
+      { ...app("byApp", "w1", "申請済"), cardNo: "UH15881136RG" },
+      { ...app("byWorker", "w2", "通知書到着") },
+    ];
+    expect(
+      mailApprovalTargets([{ applicationId: "wrong", workerId: "w9", status: "納付待ち", card: "uh15881136rg" }], apps).map((x) => x.app.id),
+    ).toEqual(["byApp"]);
+    expect(
+      mailApprovalTargets([{ applicationId: "wrong", workerId: "w9", status: "納付待ち", card: "LJ1" }], apps, [{ id: "w2", cardNo: "LJ1" }]).map((x) => x.app.id),
+    ).toEqual(["byWorker"]);
+  });
+
+  it("氏名からの推定で、申請の氏名がメールの申請人と違えば進めずに知らせる", () => {
+    const apps = [{ ...app("a1", "w9", "申請済"), name: "PHAM THI HOA" }];
+    const plan = mailApprovalPlan([{ applicationId: "a1", workerId: "w9", status: "納付待ち", applicant: "PHAM THI KIEU TRINH" }], apps);
+    expect(plan.targets).toEqual([]);
+    expect(plan.skipped[0].applicant).toBe("PHAM THI KIEU TRINH");
+  });
+
+  it("氏名の並び・空白・大文字小文字の違いは同じ人とみる", () => {
+    expect(sameApplicant("PHAM THI KIEU TRINH", "Pham Thi Kieu Trinh")).toBe(true);
+    expect(sameApplicant("TRINH PHAM THI KIEU", "PHAM THI KIEU TRINH")).toBe(true);
+    expect(sameApplicant("PHAM THI KIEU TRINH", "")).toBe(true);
+    expect(sameApplicant("PHAM THI KIEU TRINH", "PHAM THI HOA")).toBe(false);
   });
 });

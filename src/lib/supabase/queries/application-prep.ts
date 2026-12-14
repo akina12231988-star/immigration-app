@@ -382,6 +382,21 @@ export async function listPrepDocStatuses(
 
 // 書類1件分のステータスを保存（無ければ作成）。
 // 0174（issue_no_mail）・0161（memo）が未適用の環境では、その項目を外して保存し直す
+// 書類の準備状況だけを変える（ほかの列はそのまま）。申請一覧の「発行できた」ボタン用
+export async function setPrepDocStatusValue(
+  supabase: SupabaseClient,
+  checklistId: string,
+  docId: string,
+  status: string,
+): Promise<void> {
+  const { error } = await supabase
+    .from("prep_doc_statuses")
+    .update({ status })
+    .eq("checklist_id", checklistId)
+    .eq("doc_id", docId);
+  if (error) throw error;
+}
+
 export async function upsertPrepDocStatus(
   supabase: SupabaseClient,
   checklistId: string,
@@ -687,6 +702,7 @@ export async function listPostApplyEntries(supabase: SupabaseClient): Promise<Po
     checklist_id: d.checklist_id,
     doc_id: d.doc_id,
     done: isIssueOnlyDocDone(d.doc_id, d.status ?? "", satisfiedByList.get(d.checklist_id) ?? null),
+    status: d.status ?? "",
   }));
   // 残りがある準備リストに加えて、入管へ郵送した記録がある準備リストも取る
   // （全部郵送し終わった人の投函日・追跡番号を「入管へ郵送した記録」で見返せるように）

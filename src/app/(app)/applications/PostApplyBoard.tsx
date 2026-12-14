@@ -9,6 +9,7 @@ import {
   savePostApplyMailings,
   savePostApplyNotes,
   savePostApplyTasks,
+  setPrepDocStatusValue,
 } from "@/lib/supabase/queries/application-prep";
 import { PostApplyMailingPanel } from "@/components/workers/PostApplyMailingPanel";
 import { PostApplyItemNotes } from "@/components/workers/PostApplyItemNotes";
@@ -18,6 +19,7 @@ import {
   applicationMetaText,
   openPostApplyCount,
   postApplyDocKey,
+  postApplyIssuedStatus,
   postApplyMailingRecords,
   postApplyTaskKey,
   prepDocLabel,
@@ -28,7 +30,7 @@ import {
   type PostApplyNotes,
 } from "@/lib/post-apply";
 import { todayStr } from "@/lib/ssw/calc";
-import { dbErrorMessage } from "@/lib/errors";
+import { dbErrorMessage, errorMessage } from "@/lib/errors";
 import { letterPackTrackingUrl } from "@/lib/application-prep";
 import type { Application } from "@/types/application";
 
@@ -116,6 +118,24 @@ export function PostApplyBoard({
       onChanged({ ...e, notes });
     } catch (err) {
       setError(dbErrorMessage(err, "0172_prep_post_apply_notes.sql", "メモの保存に失敗しました"));
+    }
+  };
+  // 発行はするが郵送しない書類を「発行できた」にする（申請準備の詳細の準備状況も変わる）／発行待ちに戻す
+  const [issuing, setIssuing] = useState<string | null>(null);
+  const setIssued = async (e: PostApplyEntry, docId: string, issued: boolean) => {
+    setError(null);
+    setIssuing(`${e.checklistId}:${docId}`);
+    const status = issued ? postApplyIssuedStatus(docId) : "";
+    try {
+      await setPrepDocStatusValue(createClient(), e.checklistId, docId, status);
+      onChanged({
+        ...e,
+        issueOnlyDocs: e.issueOnlyDocs.map((d) => (d.docId === docId ? { ...d, done: issued, status } : d)),
+      });
+    } catch (err) {
+      setError(errorMessage(err, "保存に失敗しました"));
+    } finally {
+      setIssuing(null);
     }
   };
   const doneTask = async (e: PostApplyEntry, taskId: string) => {
@@ -224,6 +244,28 @@ export function PostApplyBoard({
                         >
                           {d.done ? "発行済み" : "発行待ち"}
                         </span>
+                        {canEdit && !d.done && (
+                          <button
+                            type="button"
+                            disabled={issuing !== null}
+                            onClick={() => void setIssued(e, d.docId, true)}
+                            title="押すと発行済みにします（申請準備の詳細のこの書類の準備状況も完了になります）"
+                            className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg border border-status-approved-fg/50 bg-surface px-2.5 text-[11px] font-bold text-status-approved-fg hover:bg-status-approved-bg disabled:opacity-50"
+                          >
+                            <Check size={12} />
+                            発行できた（完了にする）
+                          </button>
+                        )}
+                        {canEdit && d.done && d.status === postApplyIssuedStatus(d.docId) && (
+                          <button
+                            type="button"
+                            disabled={issuing !== null}
+                            onClick={() => void setIssued(e, d.docId, false)}
+                            className="shrink-0 text-[11px] font-bold text-muted underline disabled:opacity-50"
+                          >
+                            発行待ちに戻す
+                          </button>
+                        )}
                         <PostApplyItemNotes
                           notes={e.notes[postApplyDocKey(d.docId)] ?? []}
                           canEdit={canEdit}

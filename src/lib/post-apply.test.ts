@@ -260,3 +260,15 @@ describe("isIssueOnlyDocDone（発行はするが郵送しない書類の発行�
     expect(isIssueOnlyDocDone("nenkin", "秋吉伽恋に発行依頼中", null)).toBe(false);
   });
 });
+
+describe("「発行できた」ボタンで入れる準備状況", () => {
+  it("完了の選択肢がある書類はその選択肢、無い書類（合格証）は「申請後に発行済み」", async () => {
+    const { postApplyIssuedStatus, isIssueOnlyDocDone, POST_APPLY_ISSUED_STATUS } = await import("./post-apply");
+    const nenkin = postApplyIssuedStatus("nenkin");
+    expect(nenkin).not.toBe(POST_APPLY_ISSUED_STATUS);
+    expect(isIssueOnlyDocDone("nenkin", nenkin)).toBe(true);
+    expect(postApplyIssuedStatus("cert_nihongo")).toBe(POST_APPLY_ISSUED_STATUS);
+    expect(isIssueOnlyDocDone("cert_nihongo", POST_APPLY_ISSUED_STATUS)).toBe(true);
+    expect(isIssueOnlyDocDone("cert_nihongo", "")).toBe(false);
+  });
+});
