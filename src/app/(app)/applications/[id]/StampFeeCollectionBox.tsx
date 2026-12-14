@@ -5,13 +5,15 @@ import { Check, Undo2 } from "lucide-react";
 import { BankAccountGuideCard } from "@/components/BankAccountGuide";
 import { Button } from "@/components/ui/Button";
 import { createClient } from "@/lib/supabase/client";
-import { stampPayersForApplications } from "@/lib/supabase/queries/stamp-payer";
+import { stampPayerDetailsForApplications } from "@/lib/supabase/queries/stamp-payer";
 import { updateApplicationRow } from "@/lib/supabase/queries/applications";
 import { dbErrorMessage } from "@/lib/errors";
 import { todayStr } from "@/lib/application-alerts";
 import {
   EMPTY_STAMP_FEE_COLLECTION,
   STAMP_FEE_COLLECTION_METHODS,
+  STAMP_FEE_SWITCH_TARGETS,
+  type StampFeeSwitchTarget,
   needsStampFeeCollection,
   stampFeeCollectionState,
   stampFeeCollectionSummary,
@@ -39,6 +41,8 @@ export function StampFeeCollectionBox({
   updateApplication: (id: string, patch: Partial<Application>) => Promise<void> | void;
 }) {
   const [payer, setPayer] = useState<string | null>(null);
+  // 負担を決めた申請準備（切り替えたとき、その申請準備の負担も変える。請求書・見積書が合うように）
+  const [checklistId, setChecklistId] = useState<string | null>(null);
   const saved = app.stampFeeCollection ?? EMPTY_STAMP_FEE_COLLECTION;
   const [form, setForm] = useState({
     receivedOn: saved.received_on ?? todayStr(),
@@ -52,18 +56,89 @@ export function StampFeeCollectionBox({
   useEffect(() => {
     if (!app.workerId) return;
     let cancelled = false;
-    stampPayersForApplications(createClient(), [
+    stampPayerDetailsForApplications(createClient(), [
       { id: app.id, workerId: app.workerId, organizationId: app.organizationId ?? null, organizationName: app.organizationName ?? null },
     ])
-      .then((m) => !cancelled && setPayer(m[app.id] ?? ""))
+      .then((m) => {
+        if (cancelled) return;
+        setPayer(m[app.id]?.payer ?? "");
+        setChecklistId(m[app.id]?.checklistId ?? null);
+      })
       .catch(() => !cancelled && setPayer(""));
     return () => {
       cancelled = true;
     };
   }, [app.id, app.workerId, app.organizationId, app.organizationName]);
 
-  // 受け取りの記録があれば、負担の判定に関わらず出す（あとで負担を変えても記録は見えるように）
-  if (!needsStampFeeCollection(payer as never) && !saved.received_on && !saved.guided_on) return null;
+  // 受け取りの記録・切り替えの記録があれば、負担の判定に関わらず出す（あとで負担を変えても記録は見えるように）
+  if (!needsStampFeeCollection(payer as never) && !saved.received_on && !saved.guided_on && !saved.switched_to) return null;
+
+  // 本人負担から会社立替・会社負担に切り替える（to = null で本人負担に戻す）。
+  // 申請準備の負担も変えるので、請求書作成・見積書・入管メール通知の印紙代の欄も合う
+  async function switchPayer(to: StampFeeSwitchTarget | null) {
+    const msg = to
+      ? `収入印紙代の負担を「${to}」に切り替えます。本人からの受け取りは不要になり、申請準備の負担も「${to}」に変わります。よろしいですか？`
+      : "収入印紙代の負担を「本人負担」に戻します。申請準備の負担も「本人負担」に戻ります。よろしいですか？";
+    if (!window.confirm(msg)) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const supabase = createClient();
+      if (checklistId) {
+        const { error: e } = await supabase
+          .from("application_prep_checklists")
+          .update({ stamp_fee_payer: to ?? "本人負担" })
+          .eq("id", checklistId);
+        if (e) throw e;
+      }
+      const next: StampFeeCollection = { ...saved, switched_to: to ?? "", switched_on: to ? todayStr() : null };
+      await updateApplicationRow(supabase, app.id, { stampFeeCollection: next });
+      await updateApplication(app.id, { stampFeeCollection: next });
+      setPayer(to ?? "本人負担");
+    } catch (err) {
+      setError(dbErrorMessage(err, MIGRATION, "負担の切り替えに失敗しました"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (saved.switched_to) {
+    return (
+      <div className="rounded-xl border border-border bg-background p-3">
+        <p className="mb-1 text-sm font-bold">
+          本人から収入印紙代を受け取る
+          <span className="ml-2 text-xs font-bold text-brand">{stampFeeCollectionSummary(saved)}</span>
+        </p>
+        <p className="text-xs text-muted">
+          はじめは本人負担でしたが、{saved.switched_on ? `${saved.switched_on} に` : ""}「{saved.switched_to}」に切り替えました。本人から受け取る必要はありません。
+          {checklistId ? `申請準備の収入印紙代の負担も「${saved.switched_to}」になっています。` : ""}
+        </p>
+        {(saved.received_on || saved.guided_on) && (
+          <p className="mt-2 rounded-lg bg-status-notice-bg px-2 py-1.5 text-xs text-status-notice-fg">
+            {saved.received_on
+              ? `切り替える前に本人から受け取った記録があります（${saved.received_on}${saved.amount != null ? `・${saved.amount.toLocaleString("ja-JP")}円` : ""}）。本人に返すかどうか確かめてください。`
+              : `切り替える前に本人へ振込の案内を送っています（${saved.guided_on}）。振り込まなくてよいことを本人に伝えてください。`}
+          </p>
+        )}
+        <div className="mt-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void switchPayer(null)}
+            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-border bg-surface px-2.5 text-xs font-bold text-muted disabled:opacity-50"
+          >
+            <Undo2 size={12} />
+            本人負担に戻す
+          </button>
+        </div>
+        {error && (
+          <p role="alert" className="mt-2 text-xs text-seal">
+            {error}
+          </p>
+        )}
+      </div>
+    );
+  }
 
   async function save(next: StampFeeCollection) {
     setBusy(true);
@@ -204,6 +279,20 @@ export function StampFeeCollectionBox({
               受け取りを取り消す
             </button>
           )}
+        </div>
+      </div>
+      {/* 負担が変わったとき */}
+      <div className="mt-4 space-y-2 border-t border-border/60 pt-3">
+        <p className="text-xs font-black">あとから会社が払うことになったとき</p>
+        <p className="text-xs text-muted">
+          本人負担から会社立替・会社負担に変わったら、ここで切り替えてください。本人からの受け取りが不要になり、申請準備の収入印紙代の負担も変わります。
+        </p>
+        <div className="flex flex-wrap gap-2">
+          {STAMP_FEE_SWITCH_TARGETS.map((t) => (
+            <Button key={t} variant="secondary" disabled={busy || payer === null} onClick={() => void switchPayer(t)}>
+              {t}に切り替える
+            </Button>
+          ))}
         </div>
       </div>
       {error && (
