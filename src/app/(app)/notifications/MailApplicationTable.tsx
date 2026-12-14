@@ -25,7 +25,16 @@ import {
 import { listPrepChecklistBriefs } from "@/lib/supabase/queries/application-prep";
 import { isStampFeePayer, stampFeePayerLabel, type StampFeePayer } from "@/lib/stamp-fee";
 import { PAYEASY_PAYER } from "@/lib/payeasy-name";
-import { IN_REVIEW_APPLICATION_STATUSES, isPastExamination, mailApprovalTargets, type MailApprovalRow } from "@/lib/mail-approval";
+import {
+  isPastExamination,
+  mailApprovalPlan,
+  type MailApprovalApp,
+  type MailApprovalRow,
+  type MailApprovalSkip,
+  type MailApprovalWorker,
+} from "@/lib/mail-approval";
+
+type ApprovedApp = { id: string; name: string };
 import { approvalPatch, advanceSituationOnApproval } from "@/lib/application-approval";
 import { updateApplicationRow } from "@/lib/supabase/queries/applications";
 import { todayStr } from "@/lib/application-alerts";
@@ -64,7 +73,9 @@ export function MailApplicationTable({ gmailAccount, canEdit }: { gmailAccount: 
   // 申請準備の詳細で選んだものをそのまま出す。申請準備が無い人は鍵が無い（「—」）
   const [stampPayers, setStampPayers] = useState<Record<string, StampFeePayer | "">>({});
   // 納付待ちになって許可済（在留カード受け取り待ち）に進めた申請の申請人（知らせる）
-  const [approvedNames, setApprovedNames] = useState<string[]>([]);
+  const [approvedApps, setApprovedApps] = useState<ApprovedApp[]>([]);
+  // 納付待ちになったが、どの申請か確かめられず許可済に進めなかったもの（手で進めてもらう）
+  const [skippedApprovals, setSkippedApprovals] = useState<MailApprovalSkip[]>([]);
 
   // 入管メールで状態が「納付待ち」以降になった申請を、申請一覧の審査中から「許可済」（在留カード受け取り待ち）に進める。
   // 開いたとき（前に納付待ちになった分も）と、状態を手で納付待ちなどにしたときに見る。編集できる人だけ
@@ -72,25 +83,55 @@ export function MailApplicationTable({ gmailAccount, canEdit }: { gmailAccount: 
     if (!canEdit || !list.some((r) => isPastExamination(r.status))) return;
     try {
       const supabase = createClient();
+      // 仮番号で決まった申請がもう許可済かも見るので、取下げ以外の申請を全部読む
       const { data, error: appErr } = await supabase
         .from("immigration_applications")
-        .select("id, worker_id, status, approved")
-        .in("status", [...IN_REVIEW_APPLICATION_STATUSES]);
+        .select("id, worker_id, status, approved, name, online_temp_no, online_card_no")
+        .neq("status", "取下げ");
       if (appErr) throw appErr;
-      const apps = ((data ?? []) as { id: string; worker_id: string | null; status: string; approved: boolean | null }[]).map((a) => ({
+      const apps: MailApprovalApp[] = (
+        (data ?? []) as {
+          id: string;
+          worker_id: string | null;
+          status: string;
+          approved: boolean | null;
+          name: string | null;
+          online_temp_no?: string | null;
+          online_card_no?: string | null;
+        }[]
+      ).map((a) => ({
         id: a.id,
         workerId: a.worker_id,
         status: a.status,
         approved: !!a.approved,
+        name: a.name ?? "",
+        tempNo: a.online_temp_no ?? "",
+        cardNo: a.online_card_no ?? "",
       }));
-      const done: string[] = [];
-      for (const t of mailApprovalTargets(list, apps)) {
-        await updateApplicationRow(supabase, t.app.id, approvalPatch(todayStr()));
+      let workers: MailApprovalWorker[] = [];
+      if (list.some((r) => isPastExamination(r.status) && r.card)) {
+        const { data: ws } = await supabase.from("workers").select("id, residence_card_no");
+        workers = ((ws ?? []) as { id: string; residence_card_no: string | null }[]).map((w) => ({
+          id: w.id,
+          cardNo: w.residence_card_no ?? "",
+        }));
+      }
+      const plan = mailApprovalPlan(list, apps, workers);
+      const done: ApprovedApp[] = [];
+      for (const t of plan.targets) {
+        const saved = await updateApplicationRow(supabase, t.app.id, approvalPatch(todayStr()));
+        if (saved.status !== "許可済") throw new Error(`${t.app.name || t.applicant} の申請を許可済にできませんでした`);
         // 特定技能の更新の許可なら、外国人の只今の状況を「更新」に進める（申請一覧の「許可が降りた」と同じ）
         await advanceSituationOnApproval(supabase, t.app.workerId);
-        done.push(t.applicant || "（氏名なし）");
+        done.push({ id: t.app.id, name: saved.name || t.app.name || t.applicant || "（氏名なし）" });
       }
-      if (done.length > 0) setApprovedNames((prev) => [...new Set([...prev, ...done])]);
+      if (done.length > 0)
+        setApprovedApps((prev) => [...prev.filter((p) => !done.some((d) => d.id === p.id)), ...done]);
+      if (plan.skipped.length > 0)
+        setSkippedApprovals((prev) => [
+          ...prev.filter((p) => !plan.skipped.some((x) => x.applicant === p.applicant)),
+          ...plan.skipped,
+        ]);
     } catch (err) {
       setError(errorMessage(err, "申請を許可済にできませんでした"));
     }
@@ -100,6 +141,8 @@ export function MailApplicationTable({ gmailAccount, canEdit }: { gmailAccount: 
     workerId: r.workerId,
     status,
     applicant: r.applicant,
+    prov: r.prov,
+    card: r.card,
   });
 
   const load = async () => {
@@ -258,10 +301,32 @@ export function MailApplicationTable({ gmailAccount, canEdit }: { gmailAccount: 
         入管のオンライン申請メール（仮番号・受付番号・審査完了・受領方法変更）と手数料の決済メールを、申請ごとに1行にまとめています。{visible.length}件
         。状態が「納付待ち」以降になった申請は、申請一覧で審査中なら「許可済」（在留カード受け取り待ち）に自動で進めます。
       </p>
-      {approvedNames.length > 0 && (
+      {approvedApps.length > 0 && (
         <p className="rounded-lg bg-status-approved-bg px-3 py-2 text-xs font-bold text-status-approved-fg">
-          納付待ちになったので、申請一覧で「許可済」（在留カード受け取り待ち）に進めました：{approvedNames.join("・")}
+          納付待ちになったので、次の申請を「許可済」（在留カード受け取り待ち）に進めました。違う申請だったら、開いて確かめてください：
+          {approvedApps.map((a, i) => (
+            <Fragment key={a.id}>
+              {i > 0 && "・"}
+              <Link href={`/applications/${a.id}`} className="underline">
+                {a.name}
+              </Link>
+            </Fragment>
+          ))}
         </p>
+      )}
+      {skippedApprovals.length > 0 && (
+        <div className="rounded-lg bg-status-notice-bg px-3 py-2 text-xs text-status-notice-fg">
+          <p className="font-bold">
+            納付待ちになりましたが、どの申請か確かめられなかったので許可済に進めていません。申請一覧で該当の申請を開き「入管から許可がおりた通知あり」を押してください。
+          </p>
+          <ul className="mt-1 list-disc pl-5">
+            {skippedApprovals.map((x) => (
+              <li key={x.applicant}>
+                {x.applicant || "（氏名なし）"}：{x.reason}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       <Card className="overflow-x-auto p-0">
         <table className="w-full min-w-[2200px] border-collapse text-xs">
