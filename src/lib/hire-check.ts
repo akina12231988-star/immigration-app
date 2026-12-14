@@ -71,18 +71,67 @@ export function housingQuestionText(opts: { askStampFee: boolean }): string {
   return lines.join("\n");
 }
 
-// 所属機関のLINEグループに送る文章。給与の形態と住居がそろっていなければ null
-export function hireConditionMessage(workerName: string, pay: PaySystem | "", housing: HousingOption | ""): string | null {
+// 所属機関のLINEグループに送る文章。給与の形態と住居がそろっていなければ null。
+// 所属機関で新人の時給（月給）や社宅・寮の費用がすでに決まっていれば（known）、
+// 「教えていただけますか？」と聞く代わりに「時給は〇円、居住費は〇〇でよろしいでしょうか？」と確かめる文にする
+export function hireConditionMessage(
+  workerName: string,
+  pay: PaySystem | "",
+  housing: HousingOption | "",
+  known: { wage?: string; housingCost?: string } = {},
+): string | null {
   if (!pay || !housing) return null;
   const wage = pay === "時給制" ? "時給" : "月給";
-  const ask =
-    housing === "社宅"
-      ? [`この方の${wage}の金額と、社宅の家賃・光熱費などの費用を教えていただけますか？`]
-      : [
-          `ご本人が自分で住宅を契約して住む予定です。この方の${wage}の金額を教えていただけますか？`,
-          "もし住宅手当をご検討されている場合は、教えていただけると助かります。",
-        ];
+  const wageAmount = amountText(known.wage ?? "");
+  const cost = (known.housingCost ?? "").trim();
+  let ask: string[];
+  if (housing === "社宅") {
+    if (wageAmount && cost) ask = [`この方の${wage}は${wageAmount}、社宅の家賃・光熱費などは「${cost}」でよろしいでしょうか？`];
+    else if (wageAmount) ask = [`この方の${wage}は${wageAmount}でよろしいでしょうか？`, "あわせて、社宅の家賃・光熱費などの費用を教えていただけますか？"];
+    else if (cost) ask = [`この方の${wage}の金額を教えていただけますか？`, `社宅の家賃・光熱費などは「${cost}」でよろしいでしょうか？`];
+    else ask = [`この方の${wage}の金額と、社宅の家賃・光熱費などの費用を教えていただけますか？`];
+  } else {
+    ask = [
+      wageAmount
+        ? `ご本人が自分で住宅を契約して住む予定です。この方の${wage}は${wageAmount}でよろしいでしょうか？`
+        : `ご本人が自分で住宅を契約して住む予定です。この方の${wage}の金額を教えていただけますか？`,
+      "もし住宅手当をご検討されている場合は、教えていただけると助かります。",
+    ];
+  }
   return ["お世話になっております。", `${workerName}さんの採用を聞きました。`, ...ask, "よろしくお願いいたします。"].join("\n");
+}
+
+// 金額の書き方。数字だけ（1100・1,100）なら「1,100円」、それ以外（「1,000円（試用期間3か月）」など）はそのまま
+export function amountText(v: string): string {
+  const t = v.trim();
+  const digits = t.replace(/[,，、\s]/g, "").replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+  if (/^\d+$/.test(digits)) return `${Number(digits).toLocaleString("ja-JP")}円`;
+  return t;
+}
+
+// ---- 新人の時給（月給）の決まり（所属機関の情報に在留資格ごとに登録） ----
+
+export const NEW_HIRE_WAGE_COMMON = "共通";
+export const NEW_HIRE_WAGE_STATUSES = [NEW_HIRE_WAGE_COMMON, "特定技能1号", "特定技能2号", "特定活動"] as const;
+
+// 申請準備の準備の内容（app_content）から、採用後の在留資格を決める。分からなければ ''
+export function newHireStatusOfPrep(appContent: string, appType: string = ""): string {
+  const c = appContent.trim();
+  if (c.startsWith("特定活動") || (!c && appType === "特定活動")) return "特定活動";
+  if (/[2２]号/.test(c)) return "特定技能2号";
+  if (c || appType) return "特定技能1号";
+  return "";
+}
+
+// 在留資格に合う新人の時給（月給）の決まりを選ぶ。その在留資格の行が無ければ「共通」の行。
+// 金額が空の行は使わない。見つからなければ null
+export function pickNewHireWage<T extends { status: string; amount: string }>(rules: T[] | undefined, status: string): T | null {
+  const usable = (rules ?? []).filter((r) => r.amount.trim());
+  return (
+    (status ? usable.find((r) => r.status === status) : undefined) ??
+    usable.find((r) => r.status === NEW_HIRE_WAGE_COMMON || !r.status) ??
+    null
+  );
 }
 
 // THANHに聞いたことの状況。

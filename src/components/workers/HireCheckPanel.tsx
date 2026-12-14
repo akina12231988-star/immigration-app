@@ -14,6 +14,7 @@ import {
   HOUSING_OPTIONS,
   PAY_SYSTEMS,
   hireConditionMessage,
+  amountText,
   housingQuestionText,
   isPaySystem,
   daysSince,
@@ -43,6 +44,9 @@ export function HireCheckPanel({
   onSave,
   onOrgPaySaved,
   wages,
+  newHireStatus = "",
+  newHireWage = null,
+  newHireHousing = "",
 }: {
   checklistId: string;
   workerName: string;
@@ -57,6 +61,9 @@ export function HireCheckPanel({
   onSave: (next: HireCheck) => Promise<void> | void;
   onOrgPaySaved?: (pay: PaySystem | "") => void;
   wages?: React.ReactNode; // ④ 所属機関からの返答の下に出す賃金（時給・月給）の入力欄
+  newHireStatus?: string; // 採用後の在留資格（申請種別から決めたもの。新人の時給の決まりを選ぶのに使った）
+  newHireWage?: { status: string; amount: string; note: string } | null; // 所属機関で決まっている新人の時給（月給）
+  newHireHousing?: string; // 所属機関で決まっている社宅・寮の居住費用
 }) {
   // 給与の形態（画面で押した値。押していなければ所属機関の登録内容）
   const [payPicked, setPay] = useState<PaySystem | "" | null>(null);
@@ -68,7 +75,11 @@ export function HireCheckPanel({
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const message = hireConditionMessage(workerName, pay, value.housing);
+  const message = hireConditionMessage(workerName, pay, value.housing, {
+    wage: newHireWage?.amount ?? "",
+    housingCost: newHireHousing,
+  });
+  const wageWord = pay === "月給制" ? "月給" : pay === "時給制" ? "時給" : "時給（月給）";
   const stampFeeDecided = !!stampFeePayer;
   const askState = thanhAskState(value, stampFeeDecided);
   const waitDays = daysSince(value.thanh_asked_on, todayStr());
@@ -181,7 +192,7 @@ export function HireCheckPanel({
         所属機関への採用条件の確認（LINEグループ）
       </p>
       <p className="mb-3 text-[11px] text-muted">
-        {orgName || "所属機関"} のLINEグループで、{workerName}さんの{pay === "月給制" ? "月給" : pay === "時給制" ? "時給" : "時給（月給）"}と居住費用を聞きます。①②がそろうと、送る文章ができます。
+        {orgName || "所属機関"} のLINEグループで、{workerName}さんの{wageWord}と居住費用を聞きます（所属機関で決まっていれば、その金額でよいかを確かめます）。①②がそろうと、送る文章ができます。
       </p>
       {error && <p className="mb-2 rounded-lg bg-seal/10 px-2 py-1.5 text-xs text-seal">{error}</p>}
 
@@ -334,6 +345,45 @@ export function HireCheckPanel({
                 <span className="text-[10px] text-muted">下の「収入印紙代」と同じ設定です（どちらで押しても両方に入ります）</span>
               )}
             </div>
+          )}
+        </div>
+
+        {/* 所属機関で決まっている新人の時給（月給）・社宅・寮の費用。あれば③の文章は「〜でよろしいでしょうか？」の確認になる */}
+        <div className="rounded-lg border border-dashed border-border bg-surface/60 px-2.5 py-2 text-[11px] leading-relaxed">
+          <p className="font-bold text-muted">{orgName || "所属機関"} で決まっていること（所属機関の情報 ＞ 給与の形態の下）</p>
+          <p>
+            新人の{wageWord}
+            {newHireStatus && <span className="text-muted">（{newHireStatus}）</span>}:{" "}
+            {newHireWage ? (
+              <span className="font-bold">
+                {amountText(newHireWage.amount)}
+                {newHireWage.status && newHireWage.status !== newHireStatus && (
+                  <span className="font-normal text-muted">（{newHireWage.status}の決まり）</span>
+                )}
+                {newHireWage.note && <span className="font-normal text-muted">（メモ: {newHireWage.note}）</span>}
+              </span>
+            ) : (
+              <span className="text-muted">決まりなし（文章で金額を聞きます）</span>
+            )}
+          </p>
+          <p>
+            社宅・寮の居住費用:{" "}
+            {newHireHousing ? (
+              <span className="font-bold">{newHireHousing}</span>
+            ) : (
+              <span className="text-muted">決まりなし（社宅に住むときは文章で費用を聞きます）</span>
+            )}
+          </p>
+          {orgId && (
+            <Link
+              href={`/organizations/${orgId}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 font-bold text-brand hover:underline"
+            >
+              <ExternalLink size={11} />
+              所属機関の情報で登録・変更する
+            </Link>
           )}
         </div>
 
