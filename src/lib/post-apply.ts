@@ -3,7 +3,7 @@ import { addMonthsYmd } from "@/lib/posting-validity";
 // そのほかのタスク（テキスト）をまとめる。
 // 申請準備の「申請後に入管へ郵送するリスト」、申請一覧の「申請後の郵送・タスク」、申請詳細のアラートで使う。
 
-import { PREP_DOC_DEFS, prepStatusOption } from "@/lib/application-prep";
+import { PREP_DOC_DEFS, PREP_DOC_STATUS_OPTIONS, prepStatusOption } from "@/lib/application-prep";
 
 export interface PostApplyTask {
   id: string;
@@ -170,6 +170,21 @@ export function removePostApplyNote(notes: PostApplyNotes, key: string, noteId: 
 export interface PostApplyIssueOnlyDoc {
   docId: string;
   done: boolean; // 準備状況が完了扱い（発行できた）
+  status?: string; // 準備状況（「発行できた」ボタンで入れた値なら「発行待ちに戻す」を出す）
+}
+
+// 申請一覧の「申請後の郵送・タスク」で「発行できた」を押したときに入れる準備状況。
+// 準備状況の選択肢に完了のもの（「発行済み」「完了」など）がある書類はその選択肢、
+// 選択肢の無い書類（合格証など）はこの値を入れる（申請準備の詳細でも発行済みとして数える）
+export const POST_APPLY_ISSUED_STATUS = "申請後に発行済み";
+export function postApplyIssuedStatus(docId: string): string {
+  const done = (PREP_DOC_STATUS_OPTIONS[docId] ?? []).filter((o) => o.done && !o.noFile);
+  return (
+    done.find((o) => o.value.includes("発行済"))?.value ??
+    done.find((o) => o.value.includes("完了"))?.value ??
+    done[0]?.value ??
+    POST_APPLY_ISSUED_STATUS
+  );
 }
 
 // その書類が完了扱いか（準備状況が完了の選択肢）。選択肢の無い書類は判定できないので false
@@ -186,6 +201,7 @@ export function isIssueOnlyDocDone(
   satisfiedDocIds?: ReadonlySet<string> | null,
 ): boolean {
   if (satisfiedDocIds?.has(docId)) return true;
+  if (status.trim() === POST_APPLY_ISSUED_STATUS) return true;
   return isPostApplyDocDone(docId, status);
 }
 
@@ -264,7 +280,7 @@ export function buildPostApplyEntries(
   }[],
   mailDocs: { checklist_id: string; doc_id: string }[],
   nameById: Map<string, string>,
-  issueOnlyDocs: { checklist_id: string; doc_id: string; done: boolean }[] = [],
+  issueOnlyDocs: { checklist_id: string; doc_id: string; done: boolean; status?: string }[] = [],
 ): PostApplyEntry[] {
   const docsByList = new Map<string, string[]>();
   for (const d of mailDocs) {
@@ -274,7 +290,7 @@ export function buildPostApplyEntries(
   for (const d of issueOnlyDocs) {
     issueByList.set(d.checklist_id, [
       ...(issueByList.get(d.checklist_id) ?? []),
-      { docId: d.doc_id, done: d.done },
+      { docId: d.doc_id, done: d.done, ...(d.status != null ? { status: d.status } : {}) },
     ]);
   }
   const entries: PostApplyEntry[] = checklists
