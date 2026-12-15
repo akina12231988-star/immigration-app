@@ -62,11 +62,12 @@ export function isPaySystem(v: unknown): v is PaySystem {
 }
 
 // VUONG VAN THANH への質問（Messengerのグループにそのまま貼る形）。
-// 収入印紙代の負担がまだ決まっていなければ、それも一緒に聞く
+// 収入印紙代の負担・あっせんの有無がまだ決まっていなければ、それも一緒に聞く
 export const HOUSING_ASK_MENTION = "@Vương Văn Thanh";
-export function housingQuestionText(opts: { askStampFee: boolean }): string {
+export function housingQuestionText(opts: { askStampFee: boolean; askAssen?: boolean }): string {
   const lines = [HOUSING_ASK_MENTION];
   if (opts.askStampFee) lines.push("印紙代は", "本人負担？会社負担？", "");
+  if (opts.askAssen) lines.push("あっせんは", "有り？無し？", "");
   lines.push("居住場所は", "本人契約のアパート？社宅に住む？");
   return lines.join("\n");
 }
@@ -136,11 +137,15 @@ export function pickNewHireWage<T extends { status: string; amount: string }>(ru
 
 // THANHに聞いたことの状況。
 //  notAsked … まだ聞いていない（質問をコピーしていない）
-//  waiting  … 聞いて返答待ち（居住場所か、聞いた印紙代の答えがまだ）
+//  waiting  … 聞いて返答待ち（居住場所か、聞いた印紙代・あっせんの答えがまだ）
 //  answered … 返答あり（居住場所と、聞いた場合は印紙代の負担がそろった）
 export type ThanhAskState = "notAsked" | "waiting" | "answered";
-export function thanhAskState(v: Pick<HireCheck, "thanh_asked_on" | "housing">, stampFeeDecided: boolean): ThanhAskState {
-  if (v.housing && stampFeeDecided) return "answered";
+export function thanhAskState(
+  v: Pick<HireCheck, "thanh_asked_on" | "housing">,
+  stampFeeDecided: boolean,
+  assenChosen: boolean = true, // あっせんの有無（有り／無し）を選んであるか
+): ThanhAskState {
+  if (v.housing && stampFeeDecided && assenChosen) return "answered";
   if (v.thanh_asked_on) return "waiting";
   return "notAsked";
 }

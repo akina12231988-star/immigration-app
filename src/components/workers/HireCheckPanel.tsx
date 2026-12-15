@@ -47,6 +47,8 @@ export function HireCheckPanel({
   newHireStatus = "",
   newHireWage = null,
   newHireHousing = "",
+  assen = "",
+  onAssenSave,
 }: {
   checklistId: string;
   workerName: string;
@@ -64,6 +66,8 @@ export function HireCheckPanel({
   newHireStatus?: string; // 採用後の在留資格（申請種別から決めたもの。新人の時給の決まりを選ぶのに使った）
   newHireWage?: { status: string; amount: string; note: string } | null; // 所属機関で決まっている新人の時給（月給）
   newHireHousing?: string; // 所属機関で決まっている社宅・寮の居住費用
+  assen?: string; // あっせんの有無（申請準備のTODOの assen。'' / あり / なし）
+  onAssenSave?: (v: "あり" | "なし" | "") => void; // THANHの答えであっせんの有無を選ぶ（申請準備の「あっせんについて」に保存）
 }) {
   // 給与の形態（画面で押した値。押していなければ所属機関の登録内容）
   const [payPicked, setPay] = useState<PaySystem | "" | null>(null);
@@ -81,7 +85,11 @@ export function HireCheckPanel({
   });
   const wageWord = pay === "月給制" ? "月給" : pay === "時給制" ? "時給" : "時給（月給）";
   const stampFeeDecided = !!stampFeePayer;
-  const askState = thanhAskState(value, stampFeeDecided);
+  // あっせんの有無がまだ選ばれていなければ、THANHに一緒に聞く
+  const assenChosen = assen === "あり" || assen === "なし";
+  const askAssen = !assenChosen;
+  const askState = thanhAskState(value, stampFeeDecided, assenChosen);
+  const question = housingQuestionText({ askStampFee, askAssen });
   const waitDays = daysSince(value.thanh_asked_on, todayStr());
   const replyWaitDays = daysSince(value.message_copied_on, todayStr());
   const [replyNote, setReplyNote] = useState(value.reply_note);
@@ -248,7 +256,7 @@ export function HireCheckPanel({
             >
               {askState === "answered" ? <Check size={12} /> : "2"}
             </span>
-            {HOUSING_ASK_STAFF} さんに居住場所{askStampFee ? "と印紙代の負担" : ""}を聞く
+            {HOUSING_ASK_STAFF} さんに居住場所{[askStampFee && "印紙代の負担", askAssen && "あっせんの有無"].filter(Boolean).map((t) => `・${t}`).join("")}を聞く
             {/* 聞いたかどうか・返答待ちかを一目で分かるようにする */}
             {askState === "notAsked" && (
               <span className="rounded-full bg-seal/10 px-2 py-0.5 text-[10px] font-bold text-seal">まだ聞いていません</span>
@@ -267,21 +275,21 @@ export function HireCheckPanel({
             <p className="mb-1 pl-6 text-[11px] font-bold text-status-notice-fg">
               THANHさんの返答を待っています。返答が来たら、
               {!value.housing && "下の「THANHさんの答え（居住場所）」"}
-              {!value.housing && !stampFeeDecided && "と"}
               {!stampFeeDecided && "「THANHさんの答え（印紙代）」"}
+              {!assenChosen && "「THANHさんの答え（あっせん）」"}
               を押してください。
             </p>
           )}
           <div className="space-y-1.5 pl-6">
             {/* 先にTHANHへの質問をコピーしてMessengerのグループで聞き、答えを聞いてから下のボタンを押す */}
             <pre className="whitespace-pre-wrap rounded-lg border border-border bg-surface p-2 font-sans text-xs leading-relaxed">
-              {housingQuestionText({ askStampFee })}
+              {question}
             </pre>
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={async () => {
-                  await copyText("thanh", housingQuestionText({ askStampFee }));
+                  await copyText("thanh", question);
                   if (canEdit && !value.thanh_asked_on) void onSave({ ...value, thanh_asked_on: todayStr() });
                 }}
                 className={copyBtn}
@@ -344,6 +352,27 @@ export function HireCheckPanel({
               ) : (
                 <span className="text-[10px] text-muted">下の「収入印紙代」と同じ設定です（どちらで押しても両方に入ります）</span>
               )}
+            </div>
+          )}
+          {/* あっせんも聞いたときは、THANHの答えをここで押す（申請準備の「あっせんについて」に保存される） */}
+          {(askAssen || assen) && onAssenSave && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-2 pl-6">
+              <span className="text-[11px] font-bold">THANHさんの答え（あっせん）:</span>
+              {(["あり", "なし"] as const).map((a) => (
+                <button
+                  key={a}
+                  type="button"
+                  disabled={!canEdit || (askAssen && !value.thanh_asked_on)}
+                  title={askAssen && !value.thanh_asked_on ? "先にTHANHさんへの質問をコピーして聞いてください" : undefined}
+                  onClick={() => onAssenSave(assen === a ? "" : a)}
+                  className={pill(assen === a)}
+                >
+                  {a === "あり" ? "有り" : "無し"}
+                </button>
+              ))}
+              <span className="text-[10px] text-muted">
+                「あっせんについて」と同じ設定です（どちらで押しても両方に入ります）{assen === "なし" ? "（無しの理由は「あっせんについて」で入れてください）" : ""}
+              </span>
             </div>
           )}
         </div>

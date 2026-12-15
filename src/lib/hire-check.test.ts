@@ -90,3 +90,18 @@ describe("所属機関で決まっている新人の時給・居住費用", () =
     expect(pickNewHireWage(undefined, "特定技能1号")).toBeNull();
   });
 });
+
+describe("THANHへの質問にあっせんの有無も入れる", () => {
+  it("あっせんが未選択なら一緒に聞く", () => {
+    expect(housingQuestionText({ askStampFee: true, askAssen: true })).toBe(
+      "@Vương Văn Thanh\n印紙代は\n本人負担？会社負担？\n\nあっせんは\n有り？無し？\n\n居住場所は\n本人契約のアパート？社宅に住む？",
+    );
+    expect(housingQuestionText({ askStampFee: false, askAssen: true })).toBe(
+      "@Vương Văn Thanh\nあっせんは\n有り？無し？\n\n居住場所は\n本人契約のアパート？社宅に住む？",
+    );
+  });
+  it("あっせんの答えがまだなら返答待ち", () => {
+    expect(thanhAskState({ thanh_asked_on: "2026-12-01", housing: "社宅" }, true, false)).toBe("waiting");
+    expect(thanhAskState({ thanh_asked_on: "2026-12-01", housing: "社宅" }, true, true)).toBe("answered");
+  });
+});

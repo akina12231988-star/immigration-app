@@ -20,7 +20,8 @@ import {
   calcWageDetail,
   formatYen,
   fixedOtOverHours,
-  lodgingNoteTemplate,
+  housingNoteChargeMismatch,
+  lodgingHousingNote,
   lodgingPerPerson,
 } from "@/lib/wage-calc";
 import {
@@ -100,7 +101,7 @@ export function WageDetailForm({
     set({
       housing_lodging_id: id,
       housing_amount: perPerson,
-      housing_note: lodgingNoteTemplate(lodging, perPerson),
+      housing_note: lodgingHousingNote(lodging, perPerson),
     });
   };
 
@@ -628,6 +629,32 @@ export function WageDetailForm({
                 className="rounded-lg border border-border bg-surface px-2 py-1 text-xs"
               />
             </label>
+            {/* 説明文の徴収額が居住費と違う／所属機関の寮費の説明と違うときに、選んだ寮から作り直せる */}
+            {(() => {
+              const lodging = lodgings.find((l) => l.id === detail.housing_lodging_id);
+              if (!lodging) return null;
+              const fresh = lodgingHousingNote(lodging, detail.housing_amount);
+              const mismatch = housingNoteChargeMismatch(detail.housing_note, detail.housing_amount);
+              if (fresh === detail.housing_note && mismatch == null) return null;
+              return (
+                <div className="flex w-full flex-wrap items-center gap-2 text-[10px]">
+                  {mismatch != null && (
+                    <span className="font-bold text-seal">
+                      説明文の徴収額（{formatYen(mismatch)}円）が、1人当たり居住費（{formatYen(detail.housing_amount)}円）と違います。
+                    </span>
+                  )}
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      onClick={() => set({ housing_note: fresh })}
+                      className="rounded-lg border border-brand px-2 py-1 font-bold text-brand"
+                    >
+                      {(lodging.calc_note ?? "").trim() ? "所属機関の寮費の説明を入れる" : "いまの居住費で説明文を作り直す"}
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
             {lodgings.length === 0 && (
               <p className="w-full text-[10px] text-muted">
                 {orgName || "所属機関"}に寮・社宅が登録されていません。
