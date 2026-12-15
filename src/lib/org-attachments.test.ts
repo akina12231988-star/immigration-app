@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  ORG_FILE_KIND_OWNER_ID,
+  defaultCenteredPrintSize,
   flexHoursLabel,
+  isCenteredPrintKind,
   isAgricultureIndustry,
   isImageFile,
   latestOrgFiles,
@@ -37,6 +40,13 @@ describe("isAgricultureIndustry", () => {
     expect(isAgricultureIndustry("農業")).toBe(true);
     expect(isAgricultureIndustry("漁業")).toBe(false);
     expect(isAgricultureIndustry("")).toBe(false);
+    expect(isAgricultureIndustry(null)).toBe(false);
+  });
+  it("「農業分野」「農業／耕種農業全般」のような書き方も農業", () => {
+    expect(isAgricultureIndustry("農業分野")).toBe(true);
+    expect(isAgricultureIndustry("農業／耕種農業全般")).toBe(true);
+    expect(isAgricultureIndustry(" 農業 ")).toBe(true);
+    expect(isAgricultureIndustry("漁業分野")).toBe(false);
   });
 });
 
@@ -75,5 +85,26 @@ describe("印刷ページのURL", () => {
     expect(parsePrintKinds(undefined)).toEqual([]);
     // 寮の賃貸契約書（1件目は「賃貸契約書」、2件目以降は「賃貸契約書:<寮のID>」）も印刷できる
     expect(parsePrintKinds("賃貸契約書,賃貸契約書:lodging-2")).toEqual(["賃貸契約書", "賃貸契約書:lodging-2"]);
+  });
+});
+
+describe("事業主の確認書類（名刺・住民票・免許証）の印刷", () => {
+  it("印刷ページで受け付け、A4縦の中央に置く", () => {
+    expect(parsePrintKinds(ORG_FILE_KIND_OWNER_ID)).toEqual([ORG_FILE_KIND_OWNER_ID]);
+    expect(isCenteredPrintKind(ORG_FILE_KIND_OWNER_ID)).toBe(true);
+    expect(isCenteredPrintKind("年間カレンダー")).toBe(false);
+  });
+  it("横長（名刺・免許証）は実物大、縦長（住民票）は用紙いっぱいから始める", () => {
+    expect(defaultCenteredPrintSize(1200, 700)).toBe("card");
+    expect(defaultCenteredPrintSize(1240, 1754)).toBe("fit");
+    expect(defaultCenteredPrintSize(0, 0)).toBe("card");
+  });
+});
+
+describe("isConstructionIndustry（建設の第3表を出すか）", () => {
+  it("建設・建設分野・建設業・建設(土木) を建設とみなす", async () => {
+    const { isConstructionIndustry } = await import("./org-attachments");
+    for (const v of ["建設", "建設分野", "建設業", "建設（土木）", "建設／土木"]) expect(isConstructionIndustry(v)).toBe(true);
+    for (const v of ["", null, "農業", "工業製品製造業"]) expect(isConstructionIndustry(v)).toBe(false);
   });
 });

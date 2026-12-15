@@ -1,6 +1,8 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { OrgIcon } from "@/components/organizations/OrgIcon";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { OrgEditContext, type OrgEditSection } from "@/components/organizations/OrgEditContext";
 import { useRouter } from "next/navigation";
 import { Pencil, X } from "lucide-react";
 import { AppHeader } from "@/components/AppHeader";
@@ -33,8 +35,10 @@ export function OrganizationDetail({
   roster,
   ssw2,
   contacts,
+  iconUrls = {},
 }: {
   organization: Organization;
+  iconUrls?: Record<string, string>; // ロゴマーク・代表者の顔写真の保存先 → 表示用URL（0221）
   managerNames?: string[]; // 支援責任者にしている従業員（/employees で設定）
   staffNames?: string[]; // 支援担当者にしている従業員（/employees で設定）
   workerCount?: number; // この機関に在籍している1号特定技能外国人数
@@ -45,6 +49,19 @@ export function OrganizationDetail({
   // 案B: 中身はそのままで、タブに分けて見せる
   const [tab, setTab] = useState<OrgTabId>("company");
   const router = useRouter();
+  // #council（申請書に貼る情報のフリー欄から）で開いたら「提出書類」タブに切り替えて、協力確認書の提出の欄へ移動する
+  useEffect(() => {
+    // #ssw2（申請準備の1-32号の行から）で開いたら「２号の指導体制」タブにする
+    if (window.location.hash === "#ssw2") {
+      void Promise.resolve().then(() => setTab("ssw2"));
+      return;
+    }
+    if (window.location.hash !== "#council") return;
+    void Promise.resolve().then(() => {
+      setTab("docs");
+      setTimeout(() => document.getElementById("council")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+    });
+  }, []);
   // snapshot = 表示のみにする基準（保存すると入力した欄も表示に切り替わる）
   const [snapshot, setSnapshot] = useState(() => organizationToInput(organization));
   const [form, setForm] = useState(() => organizationToInput(organization));
@@ -53,10 +70,28 @@ export function OrganizationDetail({
   // 編集モード: 入力済みの項目のロックを外して、この画面のまま修正できる
   const [editing, setEditing] = useState(false);
 
-  const dirty = useMemo(
+  const formDirty = useMemo(
     () => JSON.stringify(form) !== JSON.stringify(snapshot),
     [form, snapshot],
   );
+  // 別に保存している欄（２号の指導体制など）。画面の「編集」「編集した内容を保存」で一緒に扱う
+  const sections = useRef(new Map<string, OrgEditSection>());
+  const [sectionDirty, setSectionDirty] = useState<Set<string>>(new Set());
+  const registerSection = useCallback((key: string, section: OrgEditSection | null) => {
+    if (section) sections.current.set(key, section);
+    else sections.current.delete(key);
+    setSectionDirty((prev) => {
+      const has = prev.has(key);
+      const want = !!section?.dirty;
+      if (has === want) return prev;
+      const next = new Set(prev);
+      if (want) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
+  const editCtx = useMemo(() => ({ editing, register: registerSection }), [editing, registerSection]);
+  const dirty = formDirty || sectionDirty.size > 0;
 
   // 支援体制の表示は保存済みの内容（form ではなく organization）を使う
   const managers = orgSupportManagers(organization.intake);
@@ -73,11 +108,17 @@ export function OrganizationDetail({
     setBusy(true);
     setNotice(null);
     try {
-      await updateOrganization(createClient(), organization.id, {
-        ...form,
-        name: form.name.trim(),
-      });
-      setSnapshot(form);
+      if (formDirty) {
+        await updateOrganization(createClient(), organization.id, {
+          ...form,
+          name: form.name.trim(),
+        });
+        setSnapshot(form);
+      }
+      // 別に保存している欄（２号の指導体制など）も保存する
+      for (const s of sections.current.values()) {
+        if (s.dirty && !(await s.save())) throw new Error("２号の指導体制などの欄を保存できませんでした");
+      }
       setEditing(false);
       setNotice({ ok: true, message: "保存しました" });
       router.refresh();
@@ -94,6 +135,7 @@ export function OrganizationDetail({
   };
 
   return (
+    <OrgEditContext.Provider value={editCtx}>
     <div className="flex flex-col gap-4">
       {/* 保存していない変更があるまま別の画面へ行くときの確認 */}
       <UnsavedChangesGuard
@@ -126,8 +168,9 @@ export function OrganizationDetail({
             <button
               type="button"
               onClick={() => {
-                // 変更を破棄して表示モードに戻す
+                // 変更を破棄して表示モードに戻す（別に保存している欄も元に戻す）
                 setForm(snapshot);
+                for (const s of sections.current.values()) s.reset();
                 setEditing(false);
               }}
               className="flex items-center gap-1 rounded-lg border border-border px-3 py-2 text-xs font-bold text-muted"
@@ -170,6 +213,30 @@ export function OrganizationDetail({
       <OrgTabBar tab={tab} onChange={setTab} />
       </div>
 
+      {/* ロゴマーク・代表者の顔写真。画像をドラッグ＆ドロップ（または押して選ぶ）で登録・差し替え */}
+      {tab === "company" && (
+        <Card className="p-4">
+          <h2 className="mb-1 text-sm font-bold">アイコン画像</h2>
+          <p className="mb-3 text-[11px] text-muted">
+            ロゴマークと代表者の顔写真を登録できます。画像を枠にドラッグ＆ドロップするか、枠を押して選んでください。
+            ロゴマーク（無ければ顔写真）は所属機関の一覧の名前の横にも出ます。
+          </p>
+          <div className="flex flex-wrap gap-6">
+            <OrgIcon
+              organizationId={organization.id}
+              kind="logo"
+              initialUrl={(organization.logo_path && iconUrls[organization.logo_path]) || null}
+              canEdit
+            />
+            <OrgIcon
+              organizationId={organization.id}
+              kind="rep_photo"
+              initialUrl={(organization.rep_photo_path && iconUrls[organization.rep_photo_path]) || null}
+              canEdit
+            />
+          </div>
+        </Card>
+      )}
       {tab === "support" && (
         <>
           {/* 支援体制（令和9年4月1日施行の要件）。在籍数と選任状況をひと目で確認できるようにする */}
@@ -235,5 +302,6 @@ export function OrganizationDetail({
       {tab === "ssw2" && ssw2}
       {tab === "contacts" && contacts}
     </div>
+    </OrgEditContext.Provider>
   );
 }

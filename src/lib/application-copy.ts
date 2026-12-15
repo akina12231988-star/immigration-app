@@ -7,12 +7,12 @@ import type { Organization, OrganizationIntake, OrgJapaneseStaff, Worker, Worker
 import type { WorkHistory } from "@/types/ssw";
 import { calcDocumentTotal, todayStr } from "@/lib/ssw/calc";
 import { currentWage, hourlyFromMonthly, monthlyFromHourly, wageText } from "@/lib/wage";
-import { formatHoursDecimal, parseHoursMinutes, rosaiMeasureText, weeklyHoursText } from "@/lib/organization-intake";
+import { financialsWithSalesNewestFirst, formatHoursDecimal, parseHoursMinutes, rosaiMeasureText, weeklyHoursText } from "@/lib/organization-intake";
 import { effectiveResidencePeriod } from "@/lib/residence-card";
 import { CUSTODIAN_INFO, type CustodianInfo, type SupportOrgInterpreter } from "@/lib/custody";
 import { RESUME_LANG_JA } from "@/lib/resume-tool/i18n";
 import { resumeLangForNationality } from "@/lib/resume-tool/share";
-import { contractPeriodEnd, formatYmdJa } from "@/lib/support-plan-dates";
+import { contractPeriodEnd, contractYearsOf, formatYmdJa } from "@/lib/support-plan-dates";
 import { JLPT_LEVELS, normalizeCertExams, type WorkerCertExam } from "@/lib/cert-exam";
 import { JISSHU_SHOKUSHU_LIST } from "@/lib/jisshu-shokushu";
 import { businessCategoryOptions } from "@/lib/online-business-categories";
@@ -166,19 +166,22 @@ export function industryFieldName(s: string | null | undefined): string {
 export interface ApplicationCopyInput {
   worker: CopyWorker;
   org: Pick<Organization, "name" | "industry" | "business_category" | "address" | "contact" | "corporate_no"> &
-    Partial<Pick<Organization, "main_industry">> | null;
+    Partial<Pick<Organization, "main_industry" | "annual_work_hours">> | null;
   orgId?: string | null; // 申請準備中の所属機関のID（賃金をこの機関のものに絞る）
   intake: OrganizationIntake | null;
   wages: WorkerWage[];
   histories: WorkHistory[]; // 職歴（calc の形）
   planDates: Record<string, string>; // 支援計画書の日付（es = 雇用開始日 など）
   desiredStatus?: string; // 希望する在留資格（申請種別から）
-  agentName?: string; // 申請準備の申請取次士（取次者の氏名に使う。無ければ登録支援機関の申請取次者）
+  agentName?: string; // 申請準備の申請取次士（取次者の氏名に使う。未定ならオンライン申請の順でエラーを出す）
+  selfApply?: boolean; // 本人申請（取次者の氏名は登録支援機関の申請取次者）
   assen?: string; // あっせんの有無（'' / あり / なし。申請準備のTODOから。職業紹介事業者 2.30〜2.37 を出すか決める）
   appType?: string; // 申請種別（認定 / 変更 / 更新。認定のとき取次機関 2.38〜2.42 を入れる）
   custodian?: CustodianInfo; // 登録支援機関の情報（無ければ既定値 CUSTODIAN_INFO）
   interpreters?: SupportOrgInterpreter[]; // 対応可能言語ごとの通訳者（登録支援機関の情報）
   today?: string;
+  // この所属機関にいま「在籍中」で登録している人数（在留資格ごと）。常勤職員数の確認用
+  orgWorkerCounts?: { ssw1: number; ssw2: number; trainee: number; katsudo: number; other: number } | null;
 }
 
 // YYYY-MM-DD → ["1995", "4", "2"]（欄が年・月・日に分かれている申請書用）
@@ -192,6 +195,24 @@ export function ymdParts(ymd: string | null | undefined): string[] | undefined {
 export function ymdCompact(ymd: string | null | undefined): string | undefined {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((ymd ?? "").trim());
   return m ? `${m[1]}${m[2]}${m[3]}` : undefined;
+}
+
+// 28 職歴は勤務先ごとの入社・退社なので、在留資格ごとに分けて登録した職歴（技能実習→特定活動→特定技能1号→2号 など）でも、
+// 続けて同じ会社なら1件にまとめる（入社は最初の開始日、退社は最後の終了日。継続中があれば継続中）。
+// 間に別の会社をはさむときは、別の件のまま
+const companyKey = (org: string) => (org ?? "").normalize("NFKC").replace(/\s+/g, "");
+export function mergeCareersByCompany<T extends Pick<WorkHistory, "start" | "end" | "org">>(histories: T[]): T[] {
+  const out: T[] = [];
+  for (const h of [...histories].sort((a, b) => (a.start < b.start ? -1 : 1))) {
+    const prev = out[out.length - 1];
+    if (prev && companyKey(h.org) !== "" && companyKey(prev.org) === companyKey(h.org)) {
+      const end = !prev.end || !h.end ? null : prev.end > h.end ? prev.end : h.end;
+      out[out.length - 1] = { ...prev, end };
+      continue;
+    }
+    out.push({ ...h });
+  }
+  return out;
 }
 
 // 年月だけ（職歴の入社・退社）: "2017-11-01" → ["2017", "11"]
@@ -252,6 +273,25 @@ function councilItems(
 
 const yen = (n: number | null | undefined) => (n == null || !Number.isFinite(n) ? "" : String(Math.round(n)));
 
+// 常勤職員数の注記: 登録した内訳（日本人・技能実習・特定技能・特定活動）と、
+// アプリにいま「在籍中」で登録している人数を並べて、登録が古くなっていないか確かめられるようにする
+export function staffCountNote(
+  intake: OrganizationIntake | null,
+  counts: { ssw1: number; ssw2: number; trainee: number; katsudo: number; other: number } | null | undefined,
+): string {
+  const v = (s: string | undefined) => ((s ?? "").trim() ? (s ?? "").trim() : "未");
+  const parts = [
+    `登録した内訳: 日本人${v(intake?.staff_japanese)}・技能実習${v(intake?.staff_trainee)}・特定技能1号${v(intake?.staff_ssw1)}・2号${v(intake?.staff_ssw2)}・特定活動${v(intake?.staff_katsudo)}（所属機関 ＞ 常勤職員数で登録します）`,
+  ];
+  if (counts) {
+    const live = counts.ssw1 + counts.ssw2;
+    parts.push(
+      `アプリの在籍（いま）: 特定技能${live}人（1号${counts.ssw1}・2号${counts.ssw2}）・技能実習${counts.trainee}人・特定活動${counts.katsudo}人${counts.other > 0 ? `・そのほか${counts.other}人` : ""}。登録した数と違うときは直してください`,
+    );
+  }
+  return parts.join("。");
+}
+
 // 常勤職員数（日本人・技能実習生・特定技能・特定活動の合計）
 export function totalStaff(intake: OrganizationIntake | null): string {
   if (!intake) return "";
@@ -292,12 +332,27 @@ function wageAtEmploymentStart(wages: WorkerWage[], es: string | null): WorkerWa
 // 月額報酬と基本給の時間換算額（登録している賃金と所定労働時間から）
 // 申請準備中の所属機関（orgId）の賃金があればそれに絞る（転職先の賃金を入れているとき）。無ければ全部から。
 // employmentStartOn は 2.1 の雇用契約期間（始期）と同じ雇用開始日（支援計画書の日付、無ければ外国人の雇用開始日）
+export function applicationAnnualHours(
+  w: Pick<WorkerWage, "detail"> | null,
+  intake: OrganizationIntake | null,
+  orgAnnualWorkHours?: number | null,
+): number {
+  const own = Number(w?.detail?.annual_hours) || 0;
+  if (own > 0) return own;
+  const posting = Number.parseFloat((intake?.posting_annual_hours ?? "").replace(/[^0-9.]/g, "")) || 0;
+  if (posting > 0) return posting;
+  if (orgAnnualWorkHours && orgAnnualWorkHours > 0) return orgAnnualWorkHours;
+  const monthly = parseHoursMinutes(intake?.posting_monthly_hours ?? "");
+  return monthly ? Math.round(monthly * 12 * 10) / 10 : 0;
+}
+
 export function wageForApplication(
   wages: WorkerWage[],
   intake: OrganizationIntake | null,
   employmentStartOn: string | null,
   orgId?: string | null,
   orgName?: string,
+  orgAnnualWorkHours?: number | null, // 所属機関の年間所定労働時間（外国人詳細の賃金の換算で登録する値）
 ): { monthly: string; hourly: string; note: string } {
   const scoped = orgId ? wages.filter((x) => x.organization_id === orgId) : [];
   const w = wageAtEmploymentStart(scoped.length > 0 ? scoped : wages, employmentStartOn || null);
@@ -310,7 +365,9 @@ export function wageForApplication(
       : orgId
         ? `申請準備中の所属機関の賃金が未登録のため、いちばん新しい賃金（${wageText(w.kind, w.amount)}）から。${at}`
         : at;
-  const annual = Number.parseFloat(intake?.posting_annual_hours ?? "") || 0;
+  // 換算に使う年間所定労働時間。賃金ごとの値（1-6号別紙）→ 求人票に記載する内容の年間 → 所属機関の年間所定労働時間
+  // （外国人詳細の賃金の換算で登録する値）→ 求人票に記載する内容の月平均×12 の順（どこかに入っていれば換算する）
+  const annual = applicationAnnualHours(w, intake, orgAnnualWorkHours);
   if (w.kind === "月給") {
     const h = hourlyFromMonthly(w.amount, annual);
     return {
@@ -335,6 +392,7 @@ export function wageForApplication(
 export function japaneseStaffMonthly(
   intake: OrganizationIntake | null,
   orgName: string,
+  orgAnnualWorkHours?: number | null,
 ): { monthly: string; note: string; index: number; staff: OrgJapaneseStaff | null } {
   const rows = intake?.japanese_staff ?? [];
   const index = Math.max(
@@ -348,7 +406,7 @@ export function japaneseStaffMonthly(
   const amount = Number.parseInt(pay.replace(/[^\d]/g, ""), 10);
   if (!Number.isFinite(amount) || amount <= 0) return { monthly: "", note: `${who}の報酬「${pay}」から金額が読み取れません`, index, staff: st };
   if (/時給/.test(pay)) {
-    const annual = Number.parseFloat(intake?.posting_annual_hours ?? "") || 0;
+    const annual = applicationAnnualHours(null, intake, orgAnnualWorkHours);
     const m = monthlyFromHourly(amount, annual);
     return {
       monthly: yen(m),
@@ -371,9 +429,10 @@ export function buildApplicationCopyGroups(input: ApplicationCopyInput): CopyGro
   const docY = docMonths ? String(Math.floor(docMonths / 12)) : "";
   const docM = docMonths ? String(docMonths % 12) : "";
   const es = planDates.es || w.employment_start_on || "";
-  const ee = es ? contractPeriodEnd(es) : "";
-  const wage = wageForApplication(wages, intake, es || null, input.orgId, org?.name);
-  const jpStaff = japaneseStaffMonthly(intake, org?.name ?? "");
+  const eeYears = contractYearsOf(planDates); // 雇用契約の年数（既定2年。申請準備で3年を選べる）
+  const ee = es ? contractPeriodEnd(es, eeYears) : "";
+  const wage = wageForApplication(wages, intake, es || null, input.orgId, org?.name, org?.annual_work_hours);
+  const jpStaff = japaneseStaffMonthly(intake, org?.name ?? "", org?.annual_work_hours);
   const weekly = weeklyHoursText(intake);
   const monthlyHours = parseHoursMinutes(intake?.posting_monthly_hours ?? "");
   const lang = resumeLangForNationality(w.nationality);
@@ -524,8 +583,7 @@ export function buildApplicationCopyGroups(input: ApplicationCopyInput): CopyGro
     },
   ];
 
-  const careers: CopyItem[] = [...histories]
-    .sort((a, b) => (a.start < b.start ? -1 : 1))
+  const careers: CopyItem[] = mergeCareersByCompany(histories)
     .map((h) => {
       const [sy, sm] = ymParts(h.start);
       const [ey, em] = h.end ? ymParts(h.end) : ["現在", ""];
@@ -542,7 +600,7 @@ export function buildApplicationCopyGroups(input: ApplicationCopyInput): CopyGro
       label: "2 (1)雇用契約期間",
       value: es ? `${formatYmdJa(es)} から ${formatYmdJa(ee)} まで` : "",
       parts: es ? [...(ymdParts(es) ?? []), ...(ymdParts(ee) ?? [])] : undefined,
-      note: "雇用開始日から2年間（終了日は2年後の前日）。支援計画書の日付の雇用開始日か、外国人の雇用開始日から",
+      note: `雇用開始日から${eeYears}年間（終了日は${eeYears}年後の前日）。支援計画書の日付の雇用開始日か、外国人の雇用開始日から`,
       edit: wkDate("employment_start_on"),
       editValue: w.employment_start_on ?? "",
     },
@@ -635,13 +693,13 @@ export function buildApplicationCopyGroups(input: ApplicationCopyInput): CopyGro
     { label: "3 (6)資本金", value: intake?.capital ?? "", edit: org ? it("capital") : undefined },
     {
       label: "3 (7)年間売上金額（直近年度）",
-      value: intake?.financials.find((f) => f.sales)?.sales ?? "",
+      value: financialsWithSalesNewestFirst(intake?.financials, intake?.fiscal_kind)[0]?.sales ?? "",
       note: "所属機関 ＞ 決算情報（直近3年分）で登録します",
     },
     {
       label: "3 (8)常勤職員数",
       value: totalStaff(intake),
-      note: "日本人・技能実習生・特定技能・特定活動の合計（所属機関 ＞ 常勤職員数で登録します）",
+      note: staffCountNote(intake, input.orgWorkerCounts),
     },
     { label: "3 (9)代表者の氏名", value: intake?.rep_name ?? "", edit: org ? it("rep_name") : undefined },
     { label: "3 (10)勤務させる事業所名", value: org?.name ?? "", edit: org ? og("name") : undefined },

@@ -115,6 +115,7 @@ export const CUSTODIAN_INFO = {
   address: "熊本県熊本市東区小山2丁目13-20 日産共同住宅201号",
   tel: "050-8890-4000",
   mobile: "070-4713-5104",
+  fax: "", // FAX番号（登録支援機関の情報の画面で入れる。参考様式などの記入位置で使う）
   agentName: "秋吉 伽恋",
   agentCertNo: "受-222024800268",
   agentCertExpiry: "2027-06-18",
@@ -260,4 +261,75 @@ export function parseAzkLedger(text: string): { entries: AzkLedgerEntry[]; skipp
     });
   }
   return { entries, skipped };
+}
+
+// ---- 母国語の通訳者 ----
+
+// 国籍 → 母国語（通訳者を引くのに使う。国籍の欄に含まれていれば一致）
+const NATIVE_LANGUAGES: { match: RegExp; language: string }[] = [
+  { match: /ベトナム|viet/i, language: "ベトナム語" },
+  { match: /インドネシア|indonesia/i, language: "インドネシア語" },
+  { match: /カンボジア|cambodia|khmer/i, language: "クメール語" },
+  { match: /フィリピン|philippin|filipin/i, language: "タガログ語" },
+  { match: /ミャンマー|myanmar/i, language: "ミャンマー語" },
+  { match: /ネパール|nepal/i, language: "ネパール語" },
+  { match: /中国|china/i, language: "中国語" },
+  { match: /タイ|thai/i, language: "タイ語" },
+  { match: /モンゴル|mongol/i, language: "モンゴル語" },
+  { match: /スリランカ|sri\s*lanka/i, language: "シンハラ語" },
+];
+export function nativeLanguageOf(nationality: string | null | undefined): string {
+  const n = (nationality ?? "").normalize("NFKC");
+  return NATIVE_LANGUAGES.find((l) => l.match.test(n))?.language ?? "";
+}
+
+// 言語名を比べるための形（「語」と空白を除く。「クメール語（カンボジア語）」→「クメール」）
+const langKey = (s: string) => s.normalize("NFKC").replace(/[（(].*?[）)]/g, "").replace(/語|\s/g, "");
+
+// 本人の母国語の通訳者（登録支援機関の情報で言語ごとに登録した人）。見つからなければ null
+export function interpreterForNationality(
+  interpreters: SupportOrgInterpreter[],
+  nationality: string | null | undefined,
+): { language: string; interpreter: SupportOrgInterpreter | null } {
+  const language = nativeLanguageOf(nationality);
+  if (!language) return { language: "", interpreter: null };
+  const key = langKey(language);
+  const hit = interpreters.find((r) => r.name.trim() && langKey(r.language).includes(key)) ?? null;
+  return { language, interpreter: hit };
+}
+
+// 対応可能言語（「ベトナム語、クメール語、…」）から、通訳者を入れる行を作る（まだ1人も登録していないとき用）
+export function interpreterRowsFromLanguages(languages: string): SupportOrgInterpreter[] {
+  return (languages ?? "")
+    .split(/[、,，・／/\s]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((language) => ({ language, name: "" }));
+}
+
+// ---- 申請取次者の届出済証明書の有効期限 ----
+
+// 更新の手続きの案内（出入国在留管理庁）
+export const AGENT_CERT_RENEWAL_URL = "https://www.moj.go.jp/isa/applications/procedures/nyuukokukanri07_00249.html";
+// 有効期限の何か月前から知らせるか
+export const AGENT_CERT_ALERT_MONTHS = 2;
+
+// 有効期限（YYYY-MM-DD）の2か月前を過ぎていれば、残り日数（期限切れは負）を返す。まだなら null
+export function agentCertAlertDays(certExpiry: string | null | undefined, today: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((certExpiry ?? "").trim());
+  if (!m) return null;
+  const exp = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  const from = new Date(exp);
+  from.setUTCMonth(from.getUTCMonth() - AGENT_CERT_ALERT_MONTHS);
+  const t = new Date(`${today}T00:00:00Z`);
+  if (t < from) return null;
+  return Math.round((exp.getTime() - t.getTime()) / 86400000);
+}
+
+// 知らせる申請取次者（有効期限の2か月前を過ぎた人）
+export function agentCertAlerts(agents: SupportOrgAgent[], today: string): (SupportOrgAgent & { days: number })[] {
+  return agents
+    .map((a) => ({ ...a, days: agentCertAlertDays(a.certExpiry, today) }))
+    .filter((a): a is SupportOrgAgent & { days: number } => a.days !== null)
+    .sort((a, b) => a.days - b.days);
 }

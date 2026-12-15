@@ -9,6 +9,7 @@ export const PREP_DETAIL_SECTIONS = [
   { id: "prep-basic", label: "基本情報・所属機関" },
   { id: "prep-prior", label: "前回の申請" },
   { id: "prep-docs", label: "必要な書類" },
+  { id: "prep-list", label: "提出書類一覧表" },
   { id: "prep-copy", label: "申請書に貼る情報" },
   { id: "prep-sign", label: "署名・賃金・雇用契約書" },
   { id: "prep-assen", label: "あっせん" },
@@ -110,4 +111,17 @@ export function waitingNoteFromMissing(rows: { label: string; who?: string | nul
   return rows
     .map((r) => (r.who && r.who !== "依頼先未入力" ? `${r.label}（${r.who}）` : r.label))
     .join("・");
+}
+
+// あっせん「有り」のときの求職の記録（求職管理簿 job_applications）の確かめ。
+// 準備している所属機関への応募が「採用」で登録されていれば null。
+//  none     … 準備している所属機関への応募（求職の記録）が無い
+//  notHired … 応募はあるが「採用」の登録がまだ
+export function assenJobRecordProblem(
+  apps: { organization_id: string | null; result: string | null }[],
+  prepOrgId: string | null,
+): null | "none" | "notHired" {
+  const atOrg = prepOrgId ? apps.filter((a) => a.organization_id === prepOrgId) : apps;
+  if (atOrg.length === 0) return "none";
+  return atOrg.some((a) => a.result === "採用") ? null : "notHired";
 }

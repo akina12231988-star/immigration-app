@@ -25,6 +25,8 @@ export const SSW_INSURANCE_STATUSES = ["未着手", "申込手続中", "完了"]
 export const SSW_JOIN_APPLYING_STATUS = "申込手続中";
 export const SSW_CANCEL_MAILED_STATUS = "解約書類郵送済み";
 export const SSW_CANCEL_MAILED_MIGRATION = "0194_ssw_cancel_mailed_status.sql";
+// TODOを作ったあとに加入しないことになったとき（完了の扱い。0216 で選択肢を追加）
+export const SSW_TODO_CANCELED_STATUS = "キャンセル";
 
 // 解約書類（変更（解約）届出書）の送付先・問合せ先（保険会社の書類に書いてあるもの）。
 // 解約手続きの表に出し、宛名書き用にコピーできるようにする
@@ -59,6 +61,10 @@ export function sswStatusOptionsFor(task: SswTaskKey, options: TodoStatusOption[
     };
     if (insertAt < 0) list.push(fallback);
     else list.splice(insertAt, 0, fallback);
+  }
+  // 0216 未適用で「キャンセル」がまだ無ければ、最後に足しておく（完了の扱い）
+  if (!list.some((o) => o.name === SSW_TODO_CANCELED_STATUS)) {
+    list.push({ id: "ssw-canceled", kind: SSW_INSURANCE_TODO_KIND, stage: "完了", name: SSW_TODO_CANCELED_STATUS, sort_no: 99 });
   }
   return list;
 }
@@ -95,6 +101,10 @@ export interface SswInsuranceWorker {
   // 解約手続きの郵送（0147）: 変更（解約）届出書を投函した日と追跡番号
   ssw_insurance_cancel_mailed_on?: string | null;
   ssw_insurance_cancel_tracking_no?: string;
+  // 解約金（返戻金）の金額と解約売上No.（0147）、振込日（0225。未適用の環境では undefined）
+  ssw_insurance_refund_amount?: number | null;
+  ssw_insurance_refund_sales_no?: string;
+  ssw_insurance_refund_paid_on?: string | null;
   // 申込（0171）。未適用の環境では undefined
   ssw_insurance_paid_on?: string | null; // 振込日（保険始期希望日は翌日。土日なら翌週の月曜日）
   ssw_insurance_request_no?: string; // 加入依頼 受付番号
@@ -205,7 +215,10 @@ export function sswInsuranceState(
   if (cancelOpen && isSswCancelable(w, today)) return "cancel";
   // 退職した人は、加入したままなら解約手続きが必要（解約が済んだら一覧から外す）。
   // 証明書番号と有効期限が入っている人だけで、有効期限から4か月以上たった人は解約できないので出さない
-  if (w.status === "退職") return isSswCancelable(w, today) && !cancelDone ? "cancel" : "none";
+  // 帰国した人・採用がキャンセルになった人も同じ（加入していなければ一覧に出さない）
+  if (w.status === "退職" || w.status === "帰国" || w.status === "キャンセル") {
+    return isSswCancelable(w, today) && !cancelDone ? "cancel" : "none";
+  }
   // まだ期限に余裕があるうちは、加入しないと決めていても加入中のまま。
   // ただし加入手続きのTODOを作ってある人（更新許可で新しい期間の加入が要る人など）は加入手続きに出す
   if (joined && daysUntil(w.ssw_insurance_expiry_date as string, today) >= SSW_SOON_DAYS) {
@@ -253,7 +266,8 @@ export function sswTodosByWorker(
   const map = new Map<string, SswTodoPair>();
   for (const t of todos) {
     if (t.kind !== SSW_INSURANCE_TODO_KIND || !t.worker_id || t.deleted_at) continue;
-    const stage = stageOfStatus(t.status, opts);
+    // キャンセルは完了の扱い（0216 未適用で選択肢に無くても）
+    const stage: TodoStage = t.status === SSW_TODO_CANCELED_STATUS ? "完了" : stageOfStatus(t.status, opts);
     const ref: SswTodoRef = {
       id: t.id,
       todo_no: t.todo_no,
@@ -280,6 +294,7 @@ export interface SswInsuranceRow {
   burden: string;
   state: SswGroupKey;
   todos: SswTodoPair;
+  permit?: SswPermitInfo; // 特定技能1号の許可（画面で入れる。加入手続きの表に区分と許可日を出す）
 }
 
 // 表示順: 有効期限の早い順（未加入は期限なしなので氏名順で後ろ）
@@ -526,9 +541,6 @@ export function sswDeclineNote(reason: string, other: string): string {
 
 // ---- 加入の申込フォームに入れる内容 ----
 
-// 申込用のファイル（リストの保険期間）で選べる加入月数の上限（1〜60ヶ月）
-export const SSW_MAX_MONTHS = 60;
-
 // YYYY-MM-DD に月を足す（月末は日を丸める。例: 1/31 + 1ヶ月 = 2/28）
 export function addMonthsDate(dateStr: string, months: number): string {
   const d = new Date(`${dateStr}T00:00:00Z`);
@@ -540,16 +552,60 @@ export function addMonthsDate(dateStr: string, months: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+// 保険料（加入タイプA・100％補償期間なし）。加入月数 → 円（利用者からもらった料金表。2026-12-01）。
+// 申込は12ヶ月まで（SSW_APPLY_MAX_MONTHS）
+export const SSW_PREMIUM_A: Record<number, number> = {
+  1: 1480,
+  2: 2040,
+  3: 2790,
+  4: 3500,
+  5: 4140,
+  6: 4830,
+  7: 5470,
+  8: 6140,
+  9: 6840,
+  10: 7500,
+  11: 8180,
+  12: 8820,
+};
+export function sswPremium(months: number | null | undefined): number | null {
+  return months ? (SSW_PREMIUM_A[months] ?? null) : null;
+}
+// 保険料の合計。金額が分からない月数の人は数に入れず、その人数を返す
+export function sswPremiumTotal(monthsList: (number | null)[]): { total: number; counted: number; unknown: number } {
+  let total = 0;
+  let counted = 0;
+  let unknown = 0;
+  for (const m of monthsList) {
+    const yen = sswPremium(m);
+    if (yen == null) unknown += 1;
+    else {
+      total += yen;
+      counted += 1;
+    }
+  }
+  return { total, counted, unknown };
+}
+
+// 申し込む保険期間の上限（12ヶ月。12ヶ月を超える申込はしない。2026-12-01 利用者の指示）
+export const SSW_APPLY_MAX_MONTHS = 12;
+
 // 保険始期希望日（着金日以降）から在留期限までをカバーするのに必要な加入月数。
-// 「始期＋n ヶ月」が在留期限以上になる最小の n（1〜36）を返す。
+// 「始期＋n ヶ月」が在留期限以上になる最小の n を返す。ただし12ヶ月を超えるときは12ヶ月（申込の上限）。
 // 在留期限が未登録のとき、または始期が在留期限を過ぎているときは null
 export function sswInsuranceMonths(startOn: string, residenceExpiry: string | null): number | null {
   if (!startOn || !residenceExpiry) return null;
   if (startOn >= residenceExpiry) return null;
-  for (let m = 1; m <= SSW_MAX_MONTHS; m += 1) {
+  for (let m = 1; m <= SSW_APPLY_MAX_MONTHS; m += 1) {
     if (addMonthsDate(startOn, m) >= residenceExpiry) return m;
   }
-  return null;
+  return SSW_APPLY_MAX_MONTHS;
+}
+
+// 在留期限まで12ヶ月では届かない（上限の12ヶ月で申し込む）か
+export function isSswMonthsCapped(startOn: string, residenceExpiry: string | null): boolean {
+  if (!startOn || !residenceExpiry || startOn >= residenceExpiry) return false;
+  return addMonthsDate(startOn, SSW_APPLY_MAX_MONTHS) < residenceExpiry;
 }
 
 // 申込フォームの日付の書き方（西暦 YYYY/MM/DD）
@@ -683,6 +739,45 @@ export function formatYenInput(n: number | null | undefined): string {
 // 表示（例: 12,340円）
 export function formatYenLabel(n: number | null | undefined): string {
   return n == null ? "" : `${n.toLocaleString("ja-JP")}円`;
+}
+
+// ---- 解約済み・返戻金の記録 ----
+// 解約すると国際研修サービスから「中途解約返戻金明細のご案内」が届き、1人ずつの返戻保険料と振込日が書いてある。
+// 金額・振込日・解約売上No.（freee販売）を1人ずつ残す。
+
+type SswRefundFields = Pick<
+  SswInsuranceWorker,
+  "ssw_insurance_refund_amount" | "ssw_insurance_refund_paid_on" | "ssw_insurance_refund_sales_no"
+>;
+
+// 「解約済み・返戻金」の表に出す人か（解約手続きのTODOが完了した人と、返戻金・振込日を入れた人）
+export function isSswRefundRecord(w: SswRefundFields, cancelDone: boolean): boolean {
+  return cancelDone || w.ssw_insurance_refund_amount != null || !!w.ssw_insurance_refund_paid_on;
+}
+
+// 解約売上No.の入力が残っているか（返戻金が1円以上で、売上No.が空）
+export function needsSswRefundSalesNo(w: SswRefundFields): boolean {
+  return (w.ssw_insurance_refund_amount ?? 0) > 0 && !(w.ssw_insurance_refund_sales_no ?? "").trim();
+}
+
+// 並び順: 振込日の新しい順（振込日が無い人は先頭＝まだ明細が来ていない人）→ 氏名
+export function compareSswRefundRecords(
+  a: SswRefundFields & { name: string },
+  b: SswRefundFields & { name: string },
+): number {
+  const pa = a.ssw_insurance_refund_paid_on ?? "";
+  const pb = b.ssw_insurance_refund_paid_on ?? "";
+  if (pa !== pb) {
+    if (!pa) return -1;
+    if (!pb) return 1;
+    return pb.localeCompare(pa);
+  }
+  return a.name.localeCompare(b.name, "ja");
+}
+
+// 返戻金の合計（未入力の人は数えない）
+export function sumSswRefunds(list: SswRefundFields[]): number {
+  return list.reduce((sum, w) => sum + (w.ssw_insurance_refund_amount ?? 0), 0);
 }
 
 // ---- 申込用のファイル（申込サイトにアップロードする「特定技能名簿」） ----
@@ -857,4 +952,96 @@ export function sswCancelFormCells(rows: SswCancelFormRow[], today: string): Rec
   }
   cells[SSW_CANCEL_FORM_TOTAL_CELL] = list.length;
   return cells;
+}
+
+// ---- 特定技能1号の許可が下りているか ----
+// 加入手続き（未加入・意思確認）に出すのは、特定技能1号への在留資格の変更許可か、
+// 特定技能1号の在留期間の更新許可が下りた人だけ（申請中で許可がまだの人は出さない）。
+export interface SswPermitApplication {
+  worker_id: string | null;
+  content: string | null; // 在留資格の変更許可 / 在留期間の更新許可 / 在留認定許可申請
+  approved: boolean | null;
+  approval_date: string | null;
+  granted_permit_date: string | null;
+  visa_at_grant: string | null;
+  withdrawn_on: string | null;
+  organization_id?: string | null; // どの所属機関での申請か
+  status?: string | null; // 申請の進み具合（申請済・LINE報告済・通知書到着＝審査中）
+  application_date?: string | null; // 申請日
+}
+
+// 審査中の申請（申請済〜通知書到着で、許可も取下げもされていない）
+export const SSW_REVIEW_STATUSES = ["申請済", "LINE報告済", "通知書到着"];
+export interface SswReviewInfo {
+  orgId: string | null;
+  appliedOn: string | null;
+  content: string;
+}
+
+export type SswPermitKind = "変更許可" | "更新許可" | "許可（申請の記録なし）";
+export interface SswPermitInfo {
+  ok: boolean; // 特定技能1号の許可が下りている
+  kind: SswPermitKind | null;
+  permitDate: string | null;
+  reason: string; // ok でないときの理由（画面の説明用）
+  orgId: string | null; // どの所属機関での許可か（申請の記録が無いときは null）
+  reviewing: SswReviewInfo | null; // いま審査中の申請（あれば）
+  orgName?: string; // 許可の所属機関名（画面で入れる。申請の記録が無いときは現在の所属機関）
+  reviewOrgName?: string; // 審査中の申請の所属機関名（画面で入れる）
+}
+
+const norm = (s: string | null | undefined) => (s ?? "").normalize("NFKC").replace(/[\s　]/g, "");
+
+// その外国人の申請の記録（取下げを除く）から、特定技能1号の許可が下りているかを決める。
+//  ・許可が下りた申請のうちいちばん新しいものが、特定技能1号（変更・更新）なら ok
+//    （許可時の在留資格が未入力の古い記録は、申請内容が変更・更新で在留資格が特定技能1号なら ok）
+//  ・許可が下りた申請が無く、許可待ちの申請があれば ng（申請中）
+//  ・申請の記録が無い人は、在留許可日が入っていて在留資格が特定技能1号なら ok（このアプリを使う前の許可）
+export function sswPermitInfo(
+  w: Pick<SswInsuranceWorker, "residence_status" | "residence_permit_date">,
+  apps: SswPermitApplication[],
+): SswPermitInfo {
+  const live = apps.filter((a) => !a.withdrawn_on);
+  // いま審査中の申請（いちばん新しいもの）
+  const review = live
+    .filter((a) => !a.granted_permit_date && !a.approved && SSW_REVIEW_STATUSES.includes(a.status ?? ""))
+    .sort((x, y) => (y.application_date ?? "").localeCompare(x.application_date ?? ""))[0];
+  const reviewing: SswReviewInfo | null = review
+    ? { orgId: review.organization_id ?? null, appliedOn: review.application_date ?? null, content: review.content ?? "" }
+    : null;
+  const granted = live
+    .filter((a) => a.granted_permit_date || a.approved)
+    .map((a) => ({ a, date: a.granted_permit_date || a.approval_date || "" }))
+    .sort((x, y) => y.date.localeCompare(x.date));
+  const is1go = (s: string | null | undefined) => norm(s).startsWith("特定技能1号");
+  if (granted.length > 0) {
+    const { a, date } = granted[0];
+    const content = norm(a.content);
+    const kind: SswPermitKind | null = content.includes("更新") ? "更新許可" : content.includes("変更") ? "変更許可" : null;
+    const visa = norm(a.visa_at_grant);
+    const ok = visa ? is1go(visa) : !!kind && is1go(w.residence_status);
+    const orgId = a.organization_id ?? null;
+    if (ok) return { ok: true, kind: kind ?? (norm(a.visa_at_grant).includes("更新") ? "更新許可" : "変更許可"), permitDate: date || null, reason: "", orgId, reviewing };
+    return { ok: false, kind: null, permitDate: date || null, reason: `最後の許可が特定技能1号ではありません（${a.visa_at_grant || a.content || "不明"}）`, orgId, reviewing };
+  }
+  if (live.length > 0) return { ok: false, kind: null, permitDate: null, reason: "申請中（許可がまだ）", orgId: null, reviewing };
+  if (w.residence_permit_date && is1go(w.residence_status)) {
+    return { ok: true, kind: "許可（申請の記録なし）", permitDate: w.residence_permit_date, reason: "", orgId: null, reviewing };
+  }
+  return { ok: false, kind: null, permitDate: null, reason: "特定技能1号の許可の記録がありません", orgId: null, reviewing };
+}
+
+// 外国人ID → 申請の記録
+export function groupPermitApplications(apps: SswPermitApplication[]): Map<string, SswPermitApplication[]> {
+  const map = new Map<string, SswPermitApplication[]>();
+  for (const a of apps) {
+    if (!a.worker_id) continue;
+    (map.get(a.worker_id) ?? map.set(a.worker_id, []).get(a.worker_id)!).push(a);
+  }
+  return map;
+}
+
+// 加入手続きに出すか（未加入・意思確認の人だけ許可を見る。加入中・期限切れ・解約などはそのまま）
+export function needsSswPermitCheck(state: SswGroupKey): boolean {
+  return state === "notJoined" || state === "willCheck";
 }

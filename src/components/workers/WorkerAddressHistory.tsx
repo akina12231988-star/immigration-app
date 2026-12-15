@@ -6,6 +6,7 @@ import { Check, Eye, Loader2, MapPin, Paperclip, Pencil, Plus, Trash2, X } from 
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { FileDropArea } from "@/components/ui/FileDropArea";
+import { PostalCode } from "@/components/workers/PostalCode";
 import { createClient } from "@/lib/supabase/client";
 import { compressImage } from "@/lib/image-compress";
 import {
@@ -25,6 +26,7 @@ import {
 import { updateWorker } from "@/lib/supabase/queries/workers";
 import { dbErrorMessage } from "@/lib/errors";
 import { followupsOf, moveinDoneByAddress } from "@/lib/worker-followups";
+import { completeOpenMovingTodos } from "@/lib/supabase/queries/procedure-todos";
 import type { WorkerAddress } from "@/lib/worker-address";
 
 const INPUT =
@@ -59,6 +61,8 @@ export function WorkerAddressHistory({
     if (!done) return;
     try {
       await updateWorker(createClient(), workerId, { followups: done });
+      // 住所・保険の手続きのTODO（転出・転入）も完了にする（0217 未適用なら何もしない）
+      await completeOpenMovingTodos(createClient(), workerId).catch(() => 0);
       setNotice(
         `転入日（${registeredMovedOn}）が転入手続きの依頼日（${done.moving.movein_requested_on}）以降なので、あとでやる手続きの転居手続き（転入手続き）を「完了」にしました。`,
       );
@@ -426,7 +430,10 @@ export function WorkerAddressHistory({
                   <div className="flex items-center gap-2.5">
                     <span className="shrink-0 tabular-nums text-muted">{r.moved_on}</span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate font-bold">{r.address}</span>
+                      <span className="block truncate font-bold">
+                        <PostalCode address={r.address} className="font-normal text-muted" />
+                        {r.address}
+                      </span>
                       {r.kind && <span className="block text-[11px] text-muted">{r.kind}</span>}
                     </span>
                     {canEdit && (

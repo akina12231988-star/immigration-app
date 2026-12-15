@@ -14,7 +14,7 @@ import { PREP_APP_TYPE_LABELS, SSW2_RENEWAL_APP_CONTENT, type PrepAppType } from
 import { honorificFor } from "@/lib/reminder-letter";
 import type { OrgSalesItem } from "@/types/db";
 import type { CustodianInfo } from "@/lib/custody";
-import type { StampFeePayer } from "@/lib/stamp-fee";
+import { STAMP_FEE_COMPANY_ONLY_MAX, stampFeeBilledToCompany, type StampFeePayer } from "@/lib/stamp-fee";
 
 // ---- 収入印紙代（在留許可手数料。改正入管法施行令第25条第1項） ----
 
@@ -220,7 +220,14 @@ export interface Estimate {
   issuedOn: string; // 見積日（YYYY-MM-DD）
   number: string; // 見積書番号（TODO番号から。'' = 番号なし）
   addressee: { address: string; orgLine: string; repLine: string }; // 宛先（住所・機関名＋御中/様・代表者 様）
-  issuer: { name: string; address: string; tel: string; registrationNo: string; invoiceRegistrationNo: string };
+  issuer: {
+    name: string;
+    address: string;
+    tel: string;
+    registrationNo: string;
+    invoiceRegistrationNo: string;
+    placementLicense: string; // 職業紹介事業の許可番号の行（例: 有料職業紹介事業 許可番号 43-ユ-300259。無ければ ''）
+  };
   subject: string; // 件名
   items: EstimateItem[];
   subtotalTaxable: number; // 10%対象（税抜）
@@ -258,12 +265,16 @@ export function buildEstimate(input: EstimateInput): Estimate {
   const applies = stampFeeApplies(input.appType);
   const revised = usesRevisedStampFee(input.plannedAppOn, input.today);
   const stampAmount = stampFeeAmount(input.bandKey, input.method, revised);
-  const included = input.stampFeePayer === "会社負担" && applies;
+  // 6,000円以下（改定前の手数料など）は負担の設定にかかわらず会社負担。
+  // それを超えるときは会社負担・会社立替（実質本人負担）なら明細に入れる
+  const companyOnly = stampAmount > 0 && stampAmount <= STAMP_FEE_COMPANY_ONLY_MAX;
+  const included = applies && (companyOnly || stampFeeBilledToCompany(input.stampFeePayer));
+  const tatekae = included && !companyOnly && input.stampFeePayer === "会社立替";
   if (included) {
     const band = stampFeeBand(input.bandKey);
     items.push({
       name: revised
-        ? `収入印紙代（申請手数料・${input.method}申請。在留期間「${band.key}」で許可された場合）`
+        ? `収入印紙代（申請手数料・${input.method}申請${tatekae ? "・会社立替" : ""}。在留期間「${band.key}」で許可された場合）`
         : `収入印紙代（申請手数料・${input.method}申請・改定前）`,
       qty: "1件",
       unitPrice: stampAmount,
@@ -288,7 +299,8 @@ export function buildEstimate(input: EstimateInput): Estimate {
   const { subtotalTaxable, tax, taxFree, taxFreeLabel, total } = estimateTotals(items);
 
   const notes: string[] = [];
-  if (applies && input.stampFeePayer === "会社負担") {
+  if (included) {
+    if (tatekae) notes.push("収入印紙代は会社立替です（実質本人負担）。");
     if (revised) {
       notes.push(
         `収入印紙代（申請手数料）は、許可される在留期間によって金額が変わります（${estimateDateText(STAMP_FEE_REVISION_DATE)}改定）。` +
@@ -304,7 +316,7 @@ export function buildEstimate(input: EstimateInput): Estimate {
     }
   } else if (applies && input.stampFeePayer === "本人負担") {
     notes.push(
-      "収入印紙代（申請手数料）はご本人の負担のため、この見積には含めていません。" +
+      "印紙代は本人負担です。収入印紙代（申請手数料）はご本人の負担のため、この見積には含めていません。" +
         "（参考）申請手数料は許可される在留期間によって金額が変わります。下の表をご確認ください。",
     );
   } else if (!applies && input.appType === "認定") {
@@ -341,6 +353,7 @@ export function buildEstimate(input: EstimateInput): Estimate {
       tel: input.custodian.tel,
       registrationNo: input.custodian.registrationNo,
       invoiceRegistrationNo: input.custodian.invoiceRegistrationNo,
+      placementLicense: placementLicenseLine(input.custodian),
     },
     subject,
     items,
@@ -375,4 +388,34 @@ export function estimateYen(n: number): string {
 export function estimateDateText(ymd: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
   return m ? `${Number(m[1])}年${Number(m[2])}月${Number(m[3])}日` : ymd;
+}
+
+// 許可のときの収入印紙代の目安（申請詳細で実際の金額を入れるときの初期値に使う）。
+//  ・在留資格認定証明書の交付申請は手数料なし（0円）
+//  ・許可された在留期間（在留許可日〜在留期限日、または注意事項の期間）と申請方法（窓口／オンライン）で改定後の表から引く
+//  ・改定日（2026年10月1日）より前の受付は改定前の一律の金額
+// 期間が分からないときは null（手で入れてもらう）
+export function approvalStampFeeSuggestion(p: {
+  content: string; // 申請内容（認定は手数料なし）
+  method: string; // 窓口 / オンライン
+  receivedOn: string; // 申請日（受付日）
+  period: string | null; // 許可された在留期間（例: 1年 / 6月）
+}): { amount: number; label: string } | null {
+  if (/認定/.test(p.content)) return { amount: 0, label: "在留資格認定証明書の交付申請は手数料なし" };
+  const method: StampFeeMethod = p.method === "オンライン" ? "オンライン" : "窓口";
+  const revised = !p.receivedOn || p.receivedOn >= STAMP_FEE_REVISION_DATE;
+  if (!revised) return { amount: stampFeeAmount("", method, false), label: `${method}・改定前（${STAMP_FEE_REVISION_DATE}より前の受付）` };
+  const key = stampFeeBandKeyOfPeriod(p.period);
+  if (!key) return null;
+  return { amount: stampFeeAmount(key, method, true), label: `${method}・許可期間 ${p.period}（${key}）` };
+}
+
+
+// 見積書に書く職業紹介事業の許可番号の行（登録支援機関の情報の「許可・届出受理番号」と区分から作る）。
+// 例: 「有料職業紹介事業 許可番号 43-ユ-300259」。番号が無ければ ''
+export function placementLicenseLine(c: { placementLicenseNo?: string; placementKind?: string }): string {
+  const no = (c.placementLicenseNo ?? "").trim();
+  if (!no) return "";
+  const kind = (c.placementKind ?? "").trim().replace(/者$/, "") || "有料職業紹介事業";
+  return `${kind} 許可番号 ${no}`;
 }

@@ -1,7 +1,9 @@
 "use client";
 
+import { buildWorkerOptions, type WorkerLite } from "@/lib/worker-label";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { FileDropArea } from "@/components/ui/FileDropArea";
 import { Building2, ExternalLink, Printer, Upload } from "lucide-react";
 import { AttachedFileButton } from "@/components/ui/AttachedFileButton";
 import { Combobox } from "@/components/ui/Combobox";
@@ -46,6 +48,7 @@ import {
   staffCountUpdatedNote,
   weeklyHoursText,
   councilSubmissionsLine,
+  financialsWithSalesNewestFirst,
 } from "@/lib/organization-intake";
 import { listWorkerWages } from "@/lib/supabase/queries/wages";
 import { sortWages, wageStartedOnLabel } from "@/lib/wage";
@@ -54,10 +57,14 @@ import {
   listPlanDates,
   updatePlanDates,
   upsertPlanDates,
+  planDatesIsForTodo,
   type SavedPlanDates,
 } from "@/lib/supabase/queries/plan-dates";
 import {
+  CONTRACT_YEAR_CHOICES,
+  CONTRACT_YEARS_KEY,
   contractPeriodEnd,
+  contractYearsOf,
   formatYmdJa,
   isTokuteiKatsudoContent,
   planDateGroupsFor,
@@ -76,6 +83,8 @@ import { uploadOrgFiles } from "@/lib/org-file-upload";
 import { ASSEN_NONE_REASONS, ASSEN_OTHER, assenReasonChoice } from "@/lib/prep-detail";
 // 循環 import になるが、使うのは描画のときだけなので問題ない（PrepSupportOrgSection も OrgAttachmentPreview をここから使う）
 import { PlacementAgencyCard } from "@/components/workers/PrepSupportOrgSection";
+import { useCurrentPath } from "@/hooks/useCurrentPath";
+import { supportPrintHref } from "@/lib/support-print-link";
 import type {
   Organization,
   OrganizationFileRow,
@@ -602,6 +611,8 @@ export function PrepOrgInfo({
   currentOrganizationId?: string | null; // 現在の所属機関（これを選ぶと「転職先の指定なし」に戻す）
   onOrgChanged?: (orgId: string | null) => void; // 保存後に呼ぶ（application_prep_organization_id の新しい値）
 }) {
+  // 支援体制の印刷ページの「←」で、この申請準備の画面へ戻れるようにする
+  const currentPath = useCurrentPath();
   const [error, setError] = useState<string | null>(null);
   // 所属機関の選び直し用の一覧（workerId を渡された画面だけ読む）
   const [orgChoices, setOrgChoices] = useState<{ id: string; name: string }[]>([]);
@@ -715,7 +726,7 @@ export function PrepOrgInfo({
   if (!org) return null;
 
   // 直近の売上高（決算情報のうち売上が入っている行。例: 「令和7年分 13,903,547円」）
-  const sales = intake.financials.filter((f) => f.sales).slice(0, 2);
+  const sales = financialsWithSalesNewestFirst(intake.financials, intake.fiscal_kind).slice(0, 2);
   // 農業の会社は農業特定技能加入通知書、1年単位の変形労働時間制の会社は年間カレンダー・労使協定書を
   // 最新版（いちばん新しいアップロード日の分）だけ表示する
   const isAgri = isAgricultureIndustry(org.industry);
@@ -737,12 +748,12 @@ export function PrepOrgInfo({
     uploadKindRef.current = kind;
     uploadInputRef.current?.click();
   };
-  const handleUpload = async (list: FileList | null) => {
-    if (!list || list.length === 0 || !uploadKindRef.current) return;
+  const handleUpload = async (list: FileList | null, kind = uploadKindRef.current) => {
+    if (!list || list.length === 0 || !kind) return;
     setUploading(true);
     setError(null);
     try {
-      await uploadOrgFiles(org.id, uploadKindRef.current, list);
+      await uploadOrgFiles(org.id, kind, list);
       setReloadKey((k) => k + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : "アップロードに失敗しました");
@@ -797,7 +808,7 @@ export function PrepOrgInfo({
         </Link>
         {/* この機関の支援責任者・支援担当者を「支援業務を行う体制についての説明」としてA4で印刷する */}
         <a
-          href={`/support-org/print?org=${encodeURIComponent(org.id)}`}
+          href={supportPrintHref(org.id, currentPath || null)}
           target="_blank"
           rel="noopener"
           className="inline-flex items-center gap-1 rounded-full bg-brand px-2 py-0.5 text-[10px] font-bold text-brand-foreground"
@@ -885,15 +896,28 @@ export function PrepOrgInfo({
           />
         </>
       )}
+      {/* 画像・PDF をこの枠にドラッグ＆ドロップしても添付できる（所属機関の添付に保存される） */}
       {isAgri && (
-        <OrgAttachmentPreview
-          label={ORG_FILE_KIND_AGRI_NOTICE}
-          latest={agriNotice}
-          onPreview={preview}
-          printHref={orgFilesPrintHref(org.id, [ORG_FILE_KIND_AGRI_NOTICE])}
-          printLabel="印刷（A4縦）"
-          onUpload={fill && !uploading ? () => startUpload(ORG_FILE_KIND_AGRI_NOTICE) : undefined}
-        />
+        <FileDropArea
+          disabled={!fill || uploading}
+          onFiles={(files) => void handleUpload(files, ORG_FILE_KIND_AGRI_NOTICE)}
+          title="農業特定技能加入通知書の画像・PDFをここにドロップしても添付できます"
+          className="rounded-lg"
+        >
+          <OrgAttachmentPreview
+            label={ORG_FILE_KIND_AGRI_NOTICE}
+            latest={agriNotice}
+            onPreview={preview}
+            printHref={orgFilesPrintHref(org.id, [ORG_FILE_KIND_AGRI_NOTICE])}
+            printLabel="印刷（A4縦）"
+            onUpload={fill && !uploading ? () => startUpload(ORG_FILE_KIND_AGRI_NOTICE) : undefined}
+          />
+          {fill && (
+            <p className="mt-0.5 text-[10px] text-muted">
+              {uploading ? "アップロード中…" : "画像・PDFをこの枠にドラッグ＆ドロップしても添付できます"}
+            </p>
+          )}
+        </FileDropArea>
       )}
       {councilDateMissing("council_office_submissions") ? (
         <OrgInfoLine
@@ -908,7 +932,7 @@ export function PrepOrgInfo({
         label="協力確認書（事業所の所在地）"
         value={councilLine(intake.council_office_submissions)}
         canFill={fill}
-        inputs={[{ placeholder: "提出先（例: 農業特定技能協議会）" }, { type: "date" }]}
+        inputs={[{ placeholder: "提出先（例: 熊本県八代市）" }, { type: "date" }]}
         onSave={saveCouncil("council_office_submissions")}
       />
       )}
@@ -1211,18 +1235,17 @@ export function JointApplicationField({
   useEffect(() => {
     if (row.joint_kind !== "連名" || workers !== null) return;
     let cancelled = false;
-    void createClient()
-      .from("workers")
-      .select("id, name")
-      .order("name")
-      .then(({ data }) => {
-        if (cancelled) return;
-        setWorkers(
-          (((data as { id: string; name: string }[] | null) ?? []) as { id: string; name: string }[])
-            .filter((w) => w.id !== workerId)
-            .map((w) => ({ id: w.id, label: w.name })),
-        );
-      });
+    const supabase = createClient();
+    // 同姓同名は「氏名（所属機関名）」で区別する（ほかの外国人の選択欄と同じ）
+    void Promise.all([
+      supabase.from("workers").select("id, name, current_organization_id").order("name"),
+      supabase.from("organizations").select("id, name"),
+    ]).then(([w, o]) => {
+      if (cancelled) return;
+      const all = (w.data as WorkerLite[] | null) ?? [];
+      const orgs = (o.data as { id: string; name: string }[] | null) ?? [];
+      setWorkers(buildWorkerOptions(all, orgs).filter((x) => x.id !== workerId));
+    });
     return () => {
       cancelled = true;
     };
@@ -1249,27 +1272,52 @@ export function JointApplicationField({
     ? (workers?.find((w) => w.id === row.joint_worker_id)?.label ?? null)
     : null;
 
+  // 単独申請か連名申請かは必須（あっせんの有無と同じく、大きなボタンで選ぶ）
+  const kindBtn = (active: boolean) =>
+    `min-h-[48px] flex-1 rounded-xl border-2 px-4 text-base font-bold disabled:opacity-60 ${
+      active ? "border-brand bg-brand text-brand-foreground" : "border-border bg-surface text-foreground"
+    }`;
+  const kindMissing = !row.joint_kind;
+
   return (
-    <div className="mt-2 rounded-lg bg-surface/60 p-2.5">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[11px] font-bold text-muted">この番号の申請</span>
-        <select
-          value={row.joint_kind}
-          disabled={!canEdit}
-          onChange={(e) => onChange({ joint_kind: e.target.value })}
-          className={INPUT}
-        >
-          <option value="">未選択</option>
-          <option value="単独">単独申請</option>
-          <option value="連名">連名申請</option>
-        </select>
+    <div
+      className={`mt-3 rounded-xl border-2 p-3 ${kindMissing ? "border-seal/50 bg-seal/5" : "border-border bg-surface/60"}`}
+    >
+      <div className="flex flex-col gap-1.5">
+        <p className="flex items-center gap-2 text-sm font-bold">
+          この申請は単独申請ですか？連名申請ですか？
+          {kindMissing && (
+            <span className="rounded-md bg-seal px-2 py-0.5 text-[11px] font-bold text-seal-foreground">必須</span>
+          )}
+        </p>
+        <div className="flex max-w-md gap-2">
+          <button
+            type="button"
+            disabled={!canEdit}
+            aria-pressed={row.joint_kind === "単独"}
+            onClick={() => onChange({ joint_kind: "単独" })}
+            className={kindBtn(row.joint_kind === "単独")}
+          >
+            単独申請
+          </button>
+          <button
+            type="button"
+            disabled={!canEdit}
+            aria-pressed={row.joint_kind === "連名"}
+            onClick={() => onChange({ joint_kind: "連名" })}
+            className={kindBtn(row.joint_kind === "連名")}
+          >
+            連名申請
+          </button>
+        </div>
+        {kindMissing && <p className="text-xs font-bold text-seal">どちらかを選んでください（必須）。</p>}
         {row.joint_kind === "単独" && (
-          <span className="text-[11px] text-muted">単独申請のため、リストの追加はしません。</span>
+          <span className="text-xs text-muted">単独申請のため、連名相手の設定はありません。</span>
         )}
       </div>
       {row.joint_kind === "連名" && (
-        <div className="mt-2 space-y-1.5">
-          <p className="text-[11px] text-muted">
+        <div className="mt-3 space-y-2 border-t border-dashed border-border pt-3">
+          <p className="text-xs text-muted">
             どの人と連名申請をするか名前で検索して選ぶと、その人のTODO番号と紐づきます。
           </p>
           {canEdit && (
@@ -1280,7 +1328,7 @@ export function JointApplicationField({
               placeholder="連名相手を氏名で検索して選択"
             />
           )}
-          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
             <span className="font-bold text-muted">連名相手:</span>
             {row.joint_worker_id ? (
               <Link
@@ -1305,7 +1353,7 @@ export function JointApplicationField({
             />
           </div>
           {/* 筆頭者の選択。相手側の申請準備TODOにも自動で表示される */}
-          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
             <span className="font-bold text-muted">筆頭者:</span>
             <select
               value={row.joint_lead}
@@ -1480,18 +1528,20 @@ export function SavedPlanDatesSection({
   canEdit,
   workerName = "",
   appContent = "",
+  renewal = false,
   onSaved,
 }: {
   workerId: string;
   todoNo: string;
   canEdit: boolean;
+  renewal?: boolean; // 在留期間の更新申請（支援計画書・支援委託契約書の枠を出さない）
   workerName?: string; // 名刺サイズの画像の見出しとファイル名に使う
   appContent?: string; // 申請の内容。特定活動なら 1-5号・1-6号・その他だけを出し、日付計算なしで直接入力できる
   onSaved?: () => void; // 保存したあと（同じページの１－１７号・申請書に貼る情報を読み直したいとき）
 }) {
   // 特定活動の申請は支援計画書の日付計算を使わないので、この欄で直接入力して保存する
   const tokuteiKatsudo = isTokuteiKatsudoContent(appContent);
-  const groups = planDateGroupsFor(tokuteiKatsudo);
+  const groups = planDateGroupsFor(tokuteiKatsudo, renewal);
   const [saved, setSaved] = useState<SavedPlanDates | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [dates, setDates] = useState<Record<string, string>>({});
@@ -1516,36 +1566,104 @@ export function SavedPlanDatesSection({
     };
   }, [workerId, todoNo]);
 
-  const save = async () => {
+  // 入力したら自動で保存する（少し待ってから。続けて入れたら最後の内容で1回）。
+  // 保存ボタンを押さずにページを移ると消えていたため（2026-11-30）
+  const AUTOSAVE_MS = 700;
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pending = useRef<Record<string, string> | null>(null);
+  const savedRef = useRef<SavedPlanDates | null>(null);
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  useEffect(() => {
+    savedRef.current = saved;
+  }, [saved]);
+
+  const persist = async (all: Record<string, string>) => {
+    // 空にした項目は消して保存する
+    const next = Object.fromEntries(Object.entries(all).filter(([, v]) => v));
+    const cur = savedRef.current;
+    if (cur && planDatesIsForTodo(cur, todoNo)) {
+      await updatePlanDates(createClient(), cur.id, next);
+    } else {
+      // この申請（外国人×TODO番号）の保存記録がまだ無いとき（特定活動で直接入力したとき・
+      // 前の申請の日付を初期値として出しているとき）は、このTODO番号で新しく作る
+      await upsertPlanDates(createClient(), {
+        worker_id: workerId,
+        todo_no: todoNo,
+        name: cur?.name || workerName,
+        org: cur?.org ?? "",
+        is_legal: cur?.is_legal ?? false,
+        inputs: cur?.inputs ?? {},
+        dates: next,
+      });
+      const rows = await listPlanDates(createClient(), workerId);
+      const hit = rows.find((r) => planDatesIsForTodo(r, todoNo)) ?? null;
+      savedRef.current = hit;
+      setSaved(hit);
+    }
+  };
+
+  // 保存を順番に行う（前の保存が終わってから次）
+  const save = (all?: Record<string, string>) => {
+    if (timer.current) {
+      clearTimeout(timer.current);
+      timer.current = null;
+    }
+    const target = all ?? pending.current;
+    pending.current = null;
+    if (!target) return queue.current;
     setBusy(true);
     setError(null);
-    try {
-      // 空にした項目は消して保存する
-      const next = Object.fromEntries(Object.entries(dates).filter(([, v]) => v));
-      if (saved) {
-        await updatePlanDates(createClient(), saved.id, next);
-      } else {
-        // 保存記録がまだ無いとき（特定活動で直接入力したとき）は、この外国人×TODO番号で新しく作る
-        await upsertPlanDates(createClient(), {
-          worker_id: workerId,
-          todo_no: todoNo,
-          name: workerName,
-          org: "",
-          is_legal: false,
-          inputs: {},
-          dates: next,
-        });
-        const rows = await listPlanDates(createClient(), workerId);
-        setSaved(findPlanDatesForTodo(rows, todoNo));
-      }
-      setDates(next);
-      setDirty(false);
-      onSaved?.();
-    } catch (err) {
-      setError(dbErrorMessage(err, "0107_support_plan_dates.sql", "日付の保存に失敗しました"));
-    } finally {
-      setBusy(false);
-    }
+    queue.current = queue.current
+      .then(() => persist(target))
+      .then(() => {
+        if (!pending.current) setDirty(false);
+        onSaved?.();
+      })
+      .catch((err) => {
+        setError(dbErrorMessage(err, "0107_support_plan_dates.sql", "日付の保存に失敗しました"));
+      })
+      .finally(() => {
+        if (!pending.current) setBusy(false);
+      });
+    return queue.current;
+  };
+
+  const change = (next: Record<string, string>) => {
+    setDates(next);
+    setDirty(true);
+    if (!canEdit) return;
+    pending.current = next;
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => void save(), AUTOSAVE_MS);
+  };
+
+  // まだ保存していない入力があるうちにページを閉じる・移るときは確かめる。
+  // 画面の中の移動（このコンポーネントが消えるとき）は、待たずにすぐ保存する
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty]);
+  const saveRef = useRef(save);
+  useEffect(() => {
+    saveRef.current = save;
+  });
+  useEffect(
+    () => () => {
+      if (pending.current) void saveRef.current();
+    },
+    [],
+  );
+
+  // 雇用契約の年数（既定2年）。3年を選ぶと雇用終了日を雇用開始日の3年後の前日にする
+  const eeYears = contractYearsOf(dates);
+  const chooseContractYears = (years: number) => {
+    const next: Record<string, string> = { ...dates, [CONTRACT_YEARS_KEY]: years === 2 ? "" : String(years) };
+    if (dates.es) next.eeEnd = contractPeriodEnd(dates.es, years);
+    change(next);
   };
 
   if (!loaded) return null;
@@ -1590,12 +1708,12 @@ export function SavedPlanDatesSection({
         <div className="space-y-1">
           {!saved && !tokuteiKatsudo && (
             <p className="text-[11px] text-muted">
-              保存された日付はまだありません。ここに直接入力して「日付の変更を保存」を押すか、日付計算で算出して「この結果を保存」してください。
+              保存された日付はまだありません。ここに直接入力すると自動で保存されます（日付計算で算出して「この結果を保存」することもできます）。
             </p>
           )}
           {tokuteiKatsudo && (
             <p className="text-[11px] text-muted">
-              特定活動の申請は支援計画書の日付計算を使わないため、ここに直接入力して「日付の変更を保存」を押してください。
+              特定活動の申請は支援計画書の日付計算を使わないため、ここに直接入力してください（自動で保存されます）。
             </p>
           )}
           {/* 参考様式ごとの枠に分けた一覧表。同じ日付が2つの枠に出ることがある（雇用契約日＝支援委託契約日） */}
@@ -1610,15 +1728,37 @@ export function SavedPlanDatesSection({
                   </tr>
                   {g.rows.map((r) => {
                     // 契約期間は保存した日付から自動で出す。
-                    // 雇用契約期間は雇用開始日から2年間、支援委託契約の契約期間は支援委託契約日から5年間（終了はその前日）
+                    // 雇用契約期間は雇用開始日から2年間（3年も選べる）、支援委託契約の契約期間は支援委託契約日から5年間（終了はその前日）
                     if (r.key === "period" || r.key === "scPeriod") {
                       const start = r.key === "period" ? dates.es : dates.con;
-                      const years = r.key === "period" ? undefined : SUPPORT_CONTRACT_YEARS;
+                      const years = r.key === "period" ? eeYears : SUPPORT_CONTRACT_YEARS;
                       const period = start ? `${formatYmdJa(start)} から ${formatYmdJa(contractPeriodEnd(start, years))} まで` : "";
                       const hint = r.key === "period" ? "雇用開始日を入れると自動で出ます" : "支援委託契約日を入れると自動で出ます";
                       return (
                         <tr key={r.key} className="border-t border-border">
-                          <th className="w-[45%] px-2 py-1 text-left font-normal">{r.label}</th>
+                          <th className="w-[45%] px-2 py-1 text-left font-normal">
+                            {r.key === "period" ? `雇用契約期間（${eeYears}年間契約）` : r.label}
+                            {/* 雇用契約の年数（既定2年）。選ぶと雇用終了日も自動で入る */}
+                            {r.key === "period" && (
+                              <span className="mt-0.5 flex flex-wrap gap-1">
+                                {CONTRACT_YEAR_CHOICES.map((y) => (
+                                  <button
+                                    key={y}
+                                    type="button"
+                                    disabled={!canEdit}
+                                    onClick={() => chooseContractYears(y)}
+                                    className={`rounded-full border px-2 py-0.5 text-[10px] font-bold disabled:opacity-50 ${
+                                      eeYears === y
+                                        ? "border-brand bg-brand text-brand-foreground"
+                                        : "border-border bg-surface text-brand"
+                                    }`}
+                                  >
+                                    {y}年
+                                  </button>
+                                ))}
+                              </span>
+                            )}
+                          </th>
                           <td className="px-2 py-1 font-bold">{period || <span className="font-normal text-muted">{hint}</span>}</td>
                           <td className="w-8 px-1 py-1">{period && <CopyButton value={period} label={`${r.label}をコピー`} size={13} />}</td>
                         </tr>
@@ -1636,9 +1776,9 @@ export function SavedPlanDatesSection({
                             type="date"
                             value={value}
                             disabled={!canEdit}
-                            onChange={(e) => {
-                              setDates((prev) => ({ ...prev, [r.key]: e.target.value }));
-                              setDirty(true);
+                            onChange={(e) => change({ ...dates, [r.key]: e.target.value })}
+                            onBlur={() => {
+                              if (pending.current) void save();
                             }}
                             className="min-h-[32px] rounded-lg border border-border bg-surface px-2 text-xs tabular-nums disabled:opacity-60"
                           />
@@ -1654,15 +1794,9 @@ export function SavedPlanDatesSection({
               ))}
             </tbody>
           </table>
-          {canEdit && dirty && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void save()}
-              className="mt-1 rounded-lg bg-brand px-3 py-1.5 text-xs font-bold text-brand-foreground disabled:opacity-50"
-            >
-              {busy ? "保存中…" : "日付の変更を保存"}
-            </button>
+          {/* 入力すると自動で保存する。保存の状態だけ出す */}
+          {canEdit && (busy || dirty) && (
+            <p className="mt-1 text-[11px] font-bold text-muted">{busy ? "保存中…" : "まもなく保存します…"}</p>
           )}
         </div>
       )}
@@ -1678,10 +1812,12 @@ export function PrepEmploymentSection({
   workerId,
   canEdit,
   showWages,
+  showContracts = true,
 }: {
   workerId: string;
   canEdit: boolean;
   showWages: boolean; // 外国人詳細では賃金の記録が別カードにあるため、モーダル表示のときだけ出す
+  showContracts?: boolean; // 雇用契約書・雇用条件書も出すか（所属機関からの返答の下では賃金だけを出す）
 }) {
   const [orgs, setOrgs] = useState<Organization[] | null>(null);
   const [info, setInfo] = useState<{
@@ -1761,6 +1897,7 @@ export function PrepEmploymentSection({
       )}
       {/* 雇用契約書・雇用条件書（日付なし版・正式版）は申請準備の中で保管する。
           登録先の会社は申請準備の所属機関を自動入力する */}
+      {showContracts && (
       <WorkerContracts
         workerId={workerId}
         canEdit={canEdit}
@@ -1769,6 +1906,7 @@ export function PrepEmploymentSection({
         currentOrganizationId={prepOrgId}
         orgEmploymentStarts={info.org_employment_starts}
       />
+      )}
     </>
   );
 }
@@ -1802,8 +1940,12 @@ export function PrepAssenSection({
   canEdit,
   onError,
   onChanged,
+  part = "all",
 }: {
   workerId: string;
+  // choice: 有無のボタンと無しの理由だけ（基本情報の単独／連名申請の下に置く）
+  // detail: 有りのときの中身（職業紹介事業者の情報・採用の流れ）だけ。有りでなければ案内だけ出す
+  part?: "all" | "choice" | "detail";
   todo: TodoRow | null; // あっせんの有無はTODOに保存して /todos と共有する
   isRenewal?: boolean; // 更新申請（あっせんは自動で「なし」、理由は「特定技能の更新申請のため」）
   mismatch?: boolean; // true: 準備リストの番号と違う番号のTODO（この外国人の申請準備TODO）に保存している
@@ -1829,6 +1971,7 @@ export function PrepAssenSection({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isRenewal, canEdit, todo?.id, todo?.assen, todo?.assen_note]);
   const [flows, setFlows] = useState<PrepJobFlow[]>([]);
+  const [flowsLoaded, setFlowsLoaded] = useState(false);
   const [note, setNote] = useState(todo?.assen_note ?? "");
   const [prevNote, setPrevNote] = useState(todo?.assen_note ?? "");
   if ((todo?.assen_note ?? "") !== prevNote) {
@@ -1871,6 +2014,7 @@ export function PrepAssenSection({
             postingJobType: r.job_postings?.job_type ?? "",
           })),
         );
+        setFlowsLoaded(true);
       });
     return () => {
       cancelled = true;
@@ -1916,8 +2060,22 @@ export function PrepAssenSection({
       active ? "border-brand bg-brand text-brand-foreground" : "border-border bg-surface text-foreground"
     }`;
 
+  const showChoice = part !== "detail";
+  const showDetail = part !== "choice";
+  if (part === "detail" && todo?.assen !== "あり") {
+    return (
+      <p className="rounded-xl bg-background px-3 py-2.5 text-xs text-muted">
+        {todo?.assen === "なし"
+          ? "あっせん無しのため、職業紹介事業者の情報はいりません。"
+          : "上の「基本情報・所属機関」の「あっせんは有りましたか？」で「有り」を選ぶと、ここに職業紹介事業者の情報と採用の流れが出ます。"}
+      </p>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-3">
+      {showChoice && (
+      <>
       <div className="flex flex-col gap-1.5">
         <p className="text-sm font-bold">あっせんは有りましたか？</p>
         <div className="flex max-w-md gap-2">
@@ -2013,8 +2171,53 @@ export function PrepAssenSection({
           )}
         </fieldset>
       )}
-      {todo?.assen === "あり" && <PlacementAgencyCard />}
-      {todo?.assen === "あり" && (
+      {part === "choice" && todo?.assen === "あり" && (
+        <>
+          {/* 求職の記録（求職管理簿）があるか。無ければ求職一覧で登録してもらう */}
+          {flowsLoaded &&
+            (flows.length === 0 ? (
+              <p className="rounded-lg bg-seal/10 px-2.5 py-1.5 text-xs font-bold text-seal">
+                求職の記録（求職管理簿）がありません。
+                <Link href="/jobs" className="ml-1 underline">
+                  求職一覧
+                </Link>
+                で応募・採用を登録してください。
+              </p>
+            ) : (
+              <div
+                className={`rounded-lg px-2.5 py-1.5 text-xs ${
+                  shownFlows.length > 0 && (hiredAtPrepOrg || !prepOrgId) ? "bg-status-approved-bg text-status-approved-fg" : "bg-seal/10 text-seal"
+                }`}
+              >
+                <p className="font-bold">
+                  求職の記録あり（{flows.length}件）
+                  {hiredAtPrepOrg
+                    ? `・${hiredAtPrepOrg.orgName || prepOrgName}で採用（${hiredAtPrepOrg.result_on ?? "採用年月日未登録"}）`
+                    : shownFlows.length === 0 && prepOrgId
+                      ? `・準備している所属機関（${prepOrgName || "選択中の機関"}）への応募はありません`
+                      : hired.length === 0
+                        ? "・「採用」の登録がまだありません"
+                        : ""}
+                </p>
+                {shownFlows.slice(0, 3).map((f) => (
+                  <p key={f.id} className="text-[11px]">
+                    {f.orgName}：紹介年月日 {f.applied_on} → {f.result || "結果未登録"} {f.result_on ?? ""}
+                  </p>
+                ))}
+              </div>
+            ))}
+          <p className="text-[11px] font-bold text-brand">
+            あっせん有りのため、下の「あっせんについて」に職業紹介事業者の情報と採用の流れが出ます。
+            <a href="#prep-assen" className="ml-1 underline">
+              見る →
+            </a>
+          </p>
+        </>
+      )}
+      </>
+      )}
+      {showDetail && todo?.assen === "あり" && <PlacementAgencyCard />}
+      {showDetail && todo?.assen === "あり" && (
         <div className="rounded-lg bg-surface/60 p-2">
           {/* あっせん有りの申請では、雇用の経緯に係る説明書（参考様式1-16号）が必要 */}
           <p className="mb-2 rounded-lg bg-status-notice-bg px-2.5 py-1.5 text-xs font-bold text-status-notice-fg">

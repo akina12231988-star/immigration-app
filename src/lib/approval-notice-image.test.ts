@@ -24,13 +24,14 @@ const app = {
   applicationContent: "在留期間の更新許可" as const,
   approvalDate: "2026-10-17",
   residenceExpiryAtApply: "2026-11-15",
+  stampFeeAmount: 33000,
 };
 
 describe("許可のお知らせ画像のデータ", () => {
   it("申請から1枠ぶんの項目を作る（空は — や未登録にする）", () => {
     const items = buildApprovalNoticeItems(
-      [app, { ...app, id: "a2", organizationName: null, assignee: "", applicationNumber: "", applicationContent: "", approvalDate: undefined, residenceExpiryAtApply: undefined }],
-      { today: "2026-10-18", via: "はがき", custodyNoLabel: (a) => (a.id === "a1" ? "012" : "—"), tantouLabel: (a) => (a.id === "a1" ? "野口" : ""), todoNoLabel: (a) => (a.id === "a1" ? "T-245" : "") },
+      [app, { ...app, id: "a2", stampFeeAmount: undefined, organizationName: null, assignee: "", applicationNumber: "", applicationContent: "", approvalDate: undefined, residenceExpiryAtApply: undefined }],
+      { today: "2026-10-18", via: "はがき", custodyNoLabel: (a) => (a.id === "a1" ? "012" : "—"), tantouLabel: (a) => (a.id === "a1" ? "野口" : ""), todoNoLabel: (a) => (a.id === "a1" ? "T-245" : ""), stampPayerOf: (a) => (a.id === "a1" ? "会社立替" : "") },
     );
     expect(items[0]).toEqual({
       id: "a1",
@@ -47,14 +48,17 @@ describe("許可のお知らせ画像のデータ", () => {
       via: "はがき",
       visaExpiry: "2026-11-15",
       receiveBy: "2027-01-15",
+      stampFee: "33,000円（オンラインは 27,000円）",
+      stampPayer: "会社立替（実質本人負担）",
     });
-    expect(items[1]).toMatchObject({ org: "所属機関未設定", todoNo: "—", tantou: "—", assignee: "—", custodyNo: "—", applicationNo: "未登録", content: "未登録", noticeDate: "2026-10-18", visaExpiry: "未登録", receiveBy: "" });
+    expect(items[1]).toMatchObject({ org: "所属機関未設定", todoNo: "—", tantou: "—", assignee: "—", custodyNo: "—", applicationNo: "未登録", content: "未登録", noticeDate: "2026-10-18", visaExpiry: "未登録", receiveBy: "", stampPayer: "未設定" });
     // 枠の項目: 1行目に連絡が来た日・TODO番号・担当者、2行目に申請日・申請番号・申請内容、3行目に取次士（薄い赤）・預り番号
     const rows = fieldRowsOf(items[0]);
     expect(rows.map((r) => r.map((f) => f.label))).toEqual([
       ["許可の連絡が来た日", "TODO番号", "担当者"],
       ["申請日", "申請番号", "申請内容"],
       ["取次士", "預り番号", "現在のビザ期限日"],
+      ["収入印紙代", "印紙代の負担"],
     ]);
     expect(rows[2][2].value).toBe("2026-11-15");
     // 受け取り期限（ビザ期限日の2か月後）を赤字で出す。期限日が無ければ出さない

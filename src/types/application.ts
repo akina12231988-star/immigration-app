@@ -1,6 +1,7 @@
 // docs/00_system_design.md の列構成に対応する型定義（保存先は Supabase immigration_applications）
 
 import type { ExtraShipment } from "@/lib/extra-shipments";
+import type { StampFeeCollection } from "@/lib/stamp-fee-collection";
 
 export type ApplicationStatus =
   | "申請前"
@@ -114,6 +115,8 @@ export interface Application {
   noticeImageUrl?: string; // （旧）通知書画像URL
   residenceCardImageUrl?: string; // （旧）在留カード画像URL
   approvalDate?: string; // 許可日（フロー用）
+  stampFeeAmount?: number | null; // 許可のときにかかった収入印紙代（円。0213。未入力は null）
+  stampFeeCollection?: StampFeeCollection; // 本人負担の収入印紙代を本人から受け取った記録（0247）
   receiptScheduledOn?: string; // 受取予定日
   receiptReason?: string; // 受取理由
   grantedCardNo?: string; // 許可時 在留カード番号
@@ -124,6 +127,8 @@ export interface Application {
   visaAtGrant?: string; // 許可時の在留資格
   reportOrgHonorific: OrgHonorific; // 御中 / 様
   cardReceivedOn?: string; // 在留カード受領日
+  // 在留カードの受け取りを郵送から窓口へ変更した日（0224。未適用・変更なしは undefined）
+  cardReceiptChangedOn?: string;
   withdrawnOn?: string; // 取下げ日
   approvalReported: boolean; // 許可のLINE報告済
   lineReported: boolean; // 申請のLINE報告済
@@ -140,25 +145,29 @@ export interface Application {
 // ---- 追加資料の提出依頼（0083_application_extra_requests.sql） ----
 //
 // 審査中に入管から「この資料も出してください」と言われたときの記録。
-// 書類（追加資料提出通知書）で来る場合と、電話で来る場合がある。
+// 書類（追加資料提出通知書）で来る場合と、電話で来る場合、オンライン申請ではメールで来る場合がある（メール・0229）。
 
-export const EXTRA_REQUEST_METHODS = ["書類", "電話"] as const;
+export const EXTRA_REQUEST_METHODS = ["書類", "電話", "メール"] as const;
 export type ExtraRequestMethod = (typeof EXTRA_REQUEST_METHODS)[number];
 
-// 対応の進み具合。レターパックで送ったら「郵送済み」＝完了
+// 対応の進み具合。レターパックで送ったら「郵送済み」、
+// オンライン申請で追加資料をオンラインシステムから出したら「オンラインで提出済み」（0229）＝完了
 export const EXTRA_REQUEST_STATUSES = [
   "本人へ依頼中",
   "本人から受領",
   "書類作成中",
   "郵送済み",
+  "オンラインで提出済み",
 ] as const;
+export const EXTRA_REQUEST_DONE_STATUSES: readonly string[] = ["郵送済み", "オンラインで提出済み"];
 export type ExtraRequestStatus = (typeof EXTRA_REQUEST_STATUSES)[number];
 
 export interface ApplicationExtraRequest {
   id: string;
   application_id: string;
   requested_on: string; // 依頼が来た日 YYYY-MM-DD
-  method: ExtraRequestMethod; // 書類 / 電話
+  method: ExtraRequestMethod; // 書類 / 電話 / メール（オンライン申請）
+  mail_link?: string; // 依頼のメールのリンク（メールのとき。0229。未適用の環境では undefined）
   officer: string; // 入管の審査担当者
   due_on: string | null; // 提出期限
   items: string; // 求められた資料

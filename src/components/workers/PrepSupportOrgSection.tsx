@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { FileDropArea } from "@/components/ui/FileDropArea";
+import { useCurrentPath } from "@/hooks/useCurrentPath";
+import { supportPrintHref } from "@/lib/support-print-link";
 import { Briefcase, Printer, Upload } from "lucide-react";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { createClient } from "@/lib/supabase/client";
@@ -14,7 +17,14 @@ import { getOrgFilePreviewUrl } from "@/app/(app)/organizations/actions";
 import { getSupportOrgFilePreviewUrl, listSupportOrgFiles, type SupportOrgFileView } from "@/app/(app)/support-org/actions";
 import { AttachedFileButton } from "@/components/ui/AttachedFileButton";
 import { SUPPORT_ORG_LISTING_FILE_KIND } from "@/lib/support-org-info";
-import { CUSTODIAN_SETTING_KEY, mergeCustodianInfo, type CustodianInfo } from "@/lib/custody";
+import {
+  CUSTODIAN_SETTING_KEY,
+  interpreterForNationality,
+  mergeCustodianInfo,
+  mergeSupportOrgLists,
+  type CustodianInfo,
+  type SupportOrgInterpreter,
+} from "@/lib/custody";
 import {
   WORKERS_PER_SUPPORT_STAFF,
   isActiveEmployee,
@@ -121,7 +131,7 @@ interface PlanWorker {
 //  3. 支援している特定技能外国人の人数
 //  4. 支援責任者・支援担当者の名簿（A4で印刷）
 //  5. 事前ガイダンスの実施日（支援計画書の日付から）
-//  6. 住居（A 自分で契約／B 社宅・自己所有物件／C 社宅・賃貸物件 のどれにするかを選ぶ。未選択なら 1-6号別紙の居住費から。
+//  6. 住居（A 自分で契約／B 社宅・賃貸物件／C 社宅・自己所有物件 のどれにするかを選ぶ。未選択なら 1-6号別紙の居住費から。
 //     選んだ欄に雇用開始日、できなかったときに対応予定の候補の欄に「○の社宅入居に合意しなかった場合、実施予定」）
 //  7. 生活オリエンテーションの実施日（支援計画書の日付から）
 //  8. 所属機関の協力確認書: 提出先・提出日
@@ -131,14 +141,20 @@ export function Prep117Section({
   todoNo = "",
   refreshKey = 0,
   canEdit = false,
+  rosterPrintedOn = null,
+  onRosterPrinted,
 }: {
   orgId: string | null;
   workerIds: string[];
+  rosterPrintedOn?: string | null; // 名簿を印刷した日（申請準備ごと。未印刷なら null）
+  onRosterPrinted?: () => void; // 名簿の印刷ボタンを押したとき（印刷した日を記録する）
   todoNo?: string; // 支援計画書の日付（事前ガイダンス・雇用開始日・生活オリエンテーション）を引くTODO番号
   refreshKey?: number; // 値が変わると読み直す（同じページで支援計画書の日付などを保存したとき）
   canEdit?: boolean; // 住居の選択（6. 住居）をこの場で保存できるか
 }) {
   const workerKey = workerIds.join(",");
+  // 名簿の印刷ページの「←」で、この申請準備の画面へ戻れるようにする
+  const currentPath = useCurrentPath();
   const [data, setData] = useState<{
     key: string;
     workers: PlanWorker[];
@@ -148,6 +164,7 @@ export function Prep117Section({
     planDates: Record<string, string>; // 保存済みの支援計画書の日付（es / guid / orient など）
     wage: WorkerWage | null; // 1-6号別紙（居住費）を見る賃金の記録
     housingPlan: HousingPlan; // 6. 住居の選択（workers.housing_plan。0209）
+    interpreters: SupportOrgInterpreter[]; // 登録支援機関の情報で言語ごとに登録した通訳者
   } | null>(null);
   // 6. 住居の選択の保存中・エラー
   const [housingBusy, setHousingBusy] = useState(false);
@@ -187,7 +204,11 @@ export function Prep117Section({
               normalizeHousingPlan(error ? null : (row as { housing_plan?: unknown } | null)?.housing_plan),
             )
         : Promise.resolve(normalizeHousingPlan(null)),
-    ]).then(([workers, employees, supportWorkers, org, planDates, wages, housingPlan]) => {
+      // 言語ごとの通訳者（登録支援機関の情報）
+      getAppSetting<Record<string, unknown>>(supabase, CUSTODIAN_SETTING_KEY)
+        .then((v) => mergeSupportOrgLists(v).interpreters)
+        .catch(() => [] as SupportOrgInterpreter[]),
+    ]).then(([workers, employees, supportWorkers, org, planDates, wages, housingPlan, interpreters]) => {
       if (cancelled) return;
       // 本人を先に、連名の方をあとに並べる
       const order = new Map(ids.map((id, i) => [id, i]));
@@ -201,6 +222,7 @@ export function Prep117Section({
         planDates,
         wage: pickPrepWage(wages, orgId),
         housingPlan,
+        interpreters,
       });
     });
     return () => {
@@ -209,7 +231,7 @@ export function Prep117Section({
   }, [orgId, workerKey, todoNo, refreshKey]);
 
   if (!data || data.key !== `${orgId ?? ""}|${workerKey}|${todoNo}`) return null;
-  const { workers, employees, supportWorkers, org, planDates, wage, housingPlan } = data;
+  const { workers, employees, supportWorkers, org, planDates, wage, housingPlan, interpreters } = data;
   const employStart = planDates.es ?? "";
   const housing = housingPatternOf(wage?.detail ?? null, normalizeOrganizationIntake(org?.intake).lodgings);
   const mainWorkerId = workerIds[0] ?? "";
@@ -351,14 +373,30 @@ export function Prep117Section({
       <div>
         {heading(
           "4. 支援責任者・支援担当者の名簿",
-          <a
-            href={`/support-org/print${orgId ? `?org=${encodeURIComponent(orgId)}` : ""}`}
-            target="_blank"
-            rel="noopener"
-            className="rounded-full bg-brand px-2.5 py-1 text-[10px] font-bold text-brand-foreground"
-          >
-            名簿をA4で印刷
-          </a>,
+          <span className="flex flex-wrap items-center gap-1.5">
+            {rosterPrintedOn ? (
+              <span className="rounded-full bg-status-approved-bg px-2 py-0.5 text-[10px] font-bold text-status-approved-fg">✓ 印刷済み（{rosterPrintedOn}）</span>
+            ) : (
+              <span className="rounded-full bg-seal px-2 py-0.5 text-[10px] font-bold text-seal-foreground">必ず印刷</span>
+            )}
+            <a
+              href={supportPrintHref(orgId, currentPath ? `${currentPath}#prep-plan` : null)}
+              target="_blank"
+              rel="noopener"
+              onClick={() => onRosterPrinted?.()}
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold text-brand-foreground ${
+                rosterPrintedOn ? "bg-brand" : "bg-seal ring-2 ring-seal/30 animate-pulse"
+              }`}
+            >
+              <Printer size={11} />
+              名簿をA4で印刷
+            </a>
+          </span>,
+        )}
+        {!rosterPrintedOn && (
+          <p className="mb-1.5 rounded-lg border border-seal/40 bg-seal/5 px-2.5 py-1.5 text-xs font-bold text-seal">
+            まだ名簿を印刷していません。申請書類と一緒に提出するので、必ず「名簿をA4で印刷」を押して印刷してください。
+          </p>
         )}
         <div className="overflow-hidden rounded-xl border border-border">
           {managers.length === 0 && <CopyRow label="支援責任者" value="" />}
@@ -377,6 +415,32 @@ export function Prep117Section({
               所属機関の画面
             </Link>
             の「支援体制」で行います。
+          </p>
+        )}
+      </div>
+
+      {/* 4-2. 母国語の通訳者（登録支援機関の情報で言語ごとに登録した通訳者から、本人の国籍の言語の人を出す） */}
+      <div>
+        {heading("4-2. 母国語の通訳者")}
+        <div className="overflow-hidden rounded-xl border border-border">
+          {workers.map((w) => {
+            const { language, interpreter } = interpreterForNationality(interpreters, w.nationality);
+            return (
+              <CopyRow
+                key={`interp-${w.id}`}
+                label={`${workers.length > 1 ? `${w.name} ` : ""}${language || "母国語（国籍が未登録）"}`}
+                value={interpreter?.name ?? ""}
+              />
+            );
+          })}
+        </div>
+        {workers.some((w) => !interpreterForNationality(interpreters, w.nationality).interpreter) && (
+          <p className="mt-1 text-[11px] text-muted">
+            通訳者が見つからない言語があります。
+            <Link href="/support-org" className="mx-1 font-bold text-brand hover:underline">
+              登録支援機関の画面
+            </Link>
+            の「編集」で、言語ごとに通訳者の氏名を登録してください。
           </p>
         )}
       </div>
@@ -502,7 +566,7 @@ export function Prep117Section({
               </p>
               {housing.key !== "A" && <p>居住費 月額 {formatYen(housing.amount)}円</p>}
               {/* 賃貸物件は、所属機関に保存している賃貸契約書を印刷できる */}
-              {housing.key === "C" && housing.lodging && orgId && (
+              {housing.key === "B" && housing.lodging && orgId && (
                 <a
                   href={orgFilesPrintHref(orgId, [lodgingContractKind(housing.lodging)])}
                   target="_blank"
@@ -557,14 +621,25 @@ export function Prep117Section({
 }
 
 // 所属機関の農業特定技能加入通知書（添付データ）。未登録ならこの場で添付でき、所属機関にも保存される
-export function PrepAgriNoticeSection({
+export function PrepAgriNoticeSection(props: { orgId: string; canEdit: boolean; onChanged?: () => void }) {
+  return <PrepOrgFileSection {...props} kind={ORG_FILE_KIND_AGRI_NOTICE} linkLabel="所属機関の画面で加入通知書を見る・添付する →" newLabel="新しい通知書を添付" />;
+}
+
+// 所属機関に登録する添付ファイル（種類ごと・最新版）を申請準備で見せ、その場で添付もできる欄
+export function PrepOrgFileSection({
   orgId,
   canEdit,
   onChanged,
+  kind,
+  linkLabel,
+  newLabel,
 }: {
   orgId: string;
   canEdit: boolean;
   onChanged?: () => void;
+  kind: string;
+  linkLabel: string;
+  newLabel: string;
 }) {
   const [files, setFiles] = useState<OrganizationFileRow[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -597,7 +672,7 @@ export function PrepAgriNoticeSection({
     setBusy(true);
     setError(null);
     try {
-      await uploadOrgFiles(orgId, ORG_FILE_KIND_AGRI_NOTICE, list);
+      await uploadOrgFiles(orgId, kind, list);
       setReloadKey((k) => k + 1);
       onChanged?.();
     } catch (err) {
@@ -608,21 +683,34 @@ export function PrepAgriNoticeSection({
   };
 
   if (!files) return null;
-  const latest = latestOrgFiles(files, ORG_FILE_KIND_AGRI_NOTICE);
+  const latest = latestOrgFiles(files, kind);
   return (
-    <div className="flex flex-col gap-2 text-[11px] leading-relaxed">
+    // 画像・PDF をこの枠にドラッグ＆ドロップしても添付できる
+    <FileDropArea
+      disabled={!canEdit || busy}
+      onFiles={(list) => void upload(list)}
+      title={`${kind}の画像・PDFをここにドロップしても添付できます`}
+      className="flex flex-col gap-2 rounded-lg text-[11px] leading-relaxed"
+    >
       {error && <p className="rounded-lg bg-seal/10 px-2.5 py-1.5 text-xs text-seal">{error}</p>}
       {latest ? (
         <OrgAttachmentPreview
-          label={ORG_FILE_KIND_AGRI_NOTICE}
+          label={kind}
           latest={latest}
           onPreview={preview}
-          printHref={orgFilesPrintHref(orgId, [ORG_FILE_KIND_AGRI_NOTICE])}
+          printHref={orgFilesPrintHref(orgId, [kind])}
           printLabel="印刷（A4縦）"
         />
       ) : (
         <p className="text-sm font-bold text-seal">所属機関にまだ登録されていません。ここで添付すると、所属機関にも保存されます。</p>
       )}
+      <Link
+        href={`/organizations/${orgId}`}
+        target="_blank"
+        className="self-start text-xs font-bold text-brand underline"
+      >
+        {linkLabel}
+      </Link>
       {canEdit && (
         <>
           <button
@@ -632,7 +720,7 @@ export function PrepAgriNoticeSection({
             className="flex min-h-[44px] items-center gap-1.5 self-start rounded-lg bg-brand px-4 text-sm font-bold text-brand-foreground disabled:opacity-50"
           >
             <Upload size={15} />
-            {busy ? "アップロード中…" : latest ? "新しい通知書を添付" : "ファイルを選んで添付"}
+            {busy ? "アップロード中…" : latest ? newLabel : "ファイルを選んで添付"}
           </button>
           <input
             ref={inputRef}
@@ -647,7 +735,8 @@ export function PrepAgriNoticeSection({
           />
         </>
       )}
-    </div>
+      {canEdit && <p className="text-[10px] text-muted">画像・PDFをこの枠にドラッグ＆ドロップしても添付できます</p>}
+    </FileDropArea>
   );
 }
 

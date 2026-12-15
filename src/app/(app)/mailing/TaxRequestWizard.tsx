@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { Check, MapPin, Plus } from "lucide-react";
 import { Card } from "@/components/ui/Card";
@@ -15,7 +16,6 @@ import { taxSaveBlockers } from "@/lib/mailing-save-check";
 import { dbErrorMessage } from "@/lib/errors";
 import {
   collectionLabel,
-  formatDateJP,
   fiscalYearLabel,
   todayISO,
   yearWithReiwa,
@@ -27,6 +27,7 @@ import {
   type RecipientType,
   type RequestMethod,
   type YearType,
+  municipalityMigrationFor,
 } from "@/lib/tax-cert";
 import {
   buildTaxRequestPlan,
@@ -37,6 +38,15 @@ import {
   yearMoneyOrderGroup,
 } from "@/lib/tax-request-plan";
 import { MailingRecordAttachments } from "@/components/mailing/MailingRecordAttachments";
+import { MunicipalityFormLink } from "@/components/mailing/MunicipalityFormLink";
+import {
+  MunicipalCertFormPanel,
+  uploadMunicipalFormFiles,
+  type MunicipalFormFiles,
+} from "@/components/mailing/MunicipalCertFormPanel";
+import { MUNICIPAL_FORM_DOCS } from "@/lib/municipal-form";
+import { nhiInOtherMunicipality, splitNhiRecord } from "@/lib/mailing-split";
+import { PersonCopyPanel } from "@/components/mailing/PersonCopyPanel";
 import { MoneyOrderFields } from "./MoneyOrderFields";
 import {
   buildMethodInfo,
@@ -93,6 +103,7 @@ function WizardBody({
   showToast,
   onReset,
 }: Props & { onReset: () => void }) {
+  const router = useRouter();
   const [step, setStep] = useState(1);
   const [appDate, setAppDate] = useState(todayISO());
   const appDateObj = new Date((appDate || todayISO()) + "T00:00:00");
@@ -153,6 +164,15 @@ function WizardBody({
   const [recipient, setRecipient] = useState<RecipientType>("self");
   const [agent, setAgent] = useState("");
   const [moneyOrders, setMoneyOrders] = useState<MoneyOrder[]>([]);
+  // 国保税の納税証明書の受け取り方。課税証明書・市県民税の納税証明書と違う方法
+  // （例: 課税・市県民税は郵送請求、国保税は代理人が窓口で取得）にするときは、記録を2つに分けて保存する
+  // （進捗・添付が受け取り方ごとに別になるように）
+  const [nhiSameChoice, setNhiSame] = useState(true);
+  // 受け取り方の初期値: 国保の自治体が課税証明書と違うなら郵送請求、同じなら代理人が窓口
+  const [nhiMethodChoice, setNhiMethod] = useState<RequestMethod | null>(null);
+  const [nhiMailDate, setNhiMailDate] = useState(todayISO());
+  const [nhiRecipient, setNhiRecipient] = useState<RecipientType>("self");
+  const [nhiAgent, setNhiAgent] = useState("");
   const [mainAlt, setMainAlt] = useState("");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<JudgmentRecord | null>(null);
@@ -164,17 +184,20 @@ function WizardBody({
     if (slot === "new" || slot === "prev") setMuniIds((m) => ({ ...m, [slot]: id }));
     else setNhiMuniIds((m) => ({ ...m, [slot === "nhi-new" ? "new" : "prev"]: id }));
   };
-  const createMunicipality = async (form: MunicipalityInput) => {
+  const createMunicipality = async (form: MunicipalityInput, files: MunicipalFormFiles = {}) => {
     if (!addFor) return;
     setAddBusy(true);
     try {
-      const created = await insertMunicipality(createClient(), form);
+      const inserted = await insertMunicipality(createClient(), form);
+      const up = await uploadMunicipalFormFiles(inserted, files);
+      if (up.errors.length) showToast(`PDFのアップロードに失敗: ${up.errors.join("／")}`);
+      const created = up.municipality;
       setMunicipalities([...municipalities, created].sort((a, b) => a.name.localeCompare(b.name, "ja")));
       pickSlot(addFor.slot, created.id);
       setAddFor(null);
       showToast(`自治体マスタに「${created.name}」を登録し、選択しました`);
     } catch (e) {
-      showToast(dbErrorMessage(e, "0145_municipality_prefecture.sql", "自治体の登録に失敗しました"));
+      showToast(dbErrorMessage(e, municipalityMigrationFor(e), "自治体の登録に失敗しました"));
     } finally {
       setAddBusy(false);
     }
@@ -230,6 +253,11 @@ function WizardBody({
     ...(sameMuni === false && !prevMuni ? ["前年度の自治体を選んでください"] : []),
   ];
 
+  // 国保に加入していた自治体が課税証明書の自治体と違うときは、別の市役所への請求なので必ず別の記録にする
+  const nhiOtherMuni = !!plan && nhiInOtherMunicipality({ yearRequests: plan.years, nhiYears: plan.nhiYears });
+  const nhiSame = nhiSameChoice && !nhiOtherMuni;
+  const nhiMethod: RequestMethod = nhiMethodChoice ?? (nhiOtherMuni ? "mail" : "agent_window");
+
   const saveReasons = [
     ...taxSaveBlockers({
       canEdit,
@@ -239,12 +267,12 @@ function WizardBody({
       mailDate,
       recipient,
       agent,
-      hasNhi: false,
-      nhiSameAsMain: true,
-      nhiMethod: method,
-      nhiMailDate: mailDate,
-      nhiRecipient: recipient,
-      nhiAgent: agent,
+      hasNhi: !!plan && plan.nhiYears.length > 0,
+      nhiSameAsMain: nhiSame,
+      nhiMethod,
+      nhiMailDate,
+      nhiRecipient,
+      nhiAgent,
     }),
     ...(plan && plan.docs.length === 0 ? ["請求する書類（課税証明書・市県民税納税証明書・国保税の納税証明書）を1つ以上選んでください"] : []),
   ];
@@ -297,12 +325,23 @@ function WizardBody({
       // 今の判定結果に無い年度の分は残さない
       moneyOrders: method === "mail" ? moneyOrders.filter((o) => groups.has(o.group ?? "")) : [],
     };
+    // 国保税だけ別の受け取り方にしたとき・国保の自治体が違うときは、国保税の分を別の記録に分ける
+    const splitNhi = !nhiSame && plan.nhiYears.length > 0;
+    const parts = splitNhi ? splitNhiRecord(record, buildMethodInfo(nhiMethod, nhiMailDate, nhiRecipient, nhiAgent)) : null;
+    const mainRecord: JudgmentRecord | null = parts ? parts.main : record;
+    const nhiRecord: JudgmentRecord | null = parts ? parts.nhi : null;
     setBusy(true);
     try {
-      const created = await insertJudgmentRecord(createClient(), record);
-      setRecords([created, ...records]);
+      const createdMain = mainRecord ? await insertJudgmentRecord(createClient(), mainRecord) : null;
+      const createdNhi = nhiRecord ? await insertJudgmentRecord(createClient(), nhiRecord) : null;
+      const created = (createdMain ?? createdNhi) as JudgmentRecord;
+      setRecords([...(createdNhi ? [createdNhi] : []), ...(createdMain ? [createdMain] : []), ...records]);
       setSaved(created);
-      showToast("請求を記録しました");
+      showToast(createdMain && createdNhi ? "請求を記録しました（国保税の納税証明書は別の記録にしました）" : "請求を記録しました");
+      // 記録したら、その記録の詳細ページを開く（国保税を分けたときは、もう一方の記録へのリンクも出す）
+      router.push(
+        `/mailing/records/${created.id}?saved=1${createdMain && createdNhi ? `&other=${createdNhi.id}` : ""}`,
+      );
     } catch (e) {
       showToast("保存に失敗しました: " + (e instanceof Error ? e.message : String(e)));
     } finally {
@@ -364,27 +403,11 @@ function WizardBody({
           <div className="rounded-xl border border-border bg-background p-3 text-xs leading-relaxed">
             <p className="mb-1 flex items-center gap-1 text-sm font-bold">
               <MapPin size={14} />
-              住所の記録
+              年度ごとの住所と申請書
             </p>
-            <p>
-              <span className="font-bold">現在の住所：</span>
-              {currentAddress || <span className="text-muted">未登録</span>}
+            <p className="text-muted">
+              年度ごとの請求先の自治体の申請書をダウンロードし、下の「申請書に書く本人の情報」をコピーして書いてください。
             </p>
-            {addresses === null ? (
-              <p className="mt-1 text-muted">住所歴を読み込み中…</p>
-            ) : addresses.length === 0 ? (
-              <p className="mt-1 text-muted">住所歴が未登録です（外国人詳細の住所歴で転入日ごとに登録できます）。</p>
-            ) : (
-              <ul className="mt-1 flex flex-col gap-0.5">
-                {[...addresses]
-                  .sort((a, b) => b.moved_on.localeCompare(a.moved_on))
-                  .map((a) => (
-                    <li key={a.id}>
-                      <span className="tabular-nums text-muted">{formatDateJP(a.moved_on)} 転入</span>　{a.address}
-                    </li>
-                  ))}
-              </ul>
-            )}
             {addresses !== null && (
               <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {YEARS.map((y) => {
@@ -406,11 +429,44 @@ function WizardBody({
                           <span className="text-muted">自治体マスタに当てはまるものがありません（次の手順で選ぶか登録）</span>
                         )}
                       </p>
+                      {/* その自治体の申請書のページ（自治体マスタ。未登録ならその場で登録できる） */}
+                      <MunicipalityFormLink
+                        municipality={ya.suggested}
+                        canEdit={canEdit}
+                        onSaved={(m) => setMunicipalities(municipalities.map((x) => (x.id === m.id ? m : x)))}
+                      />
+                      {/* 申請書PDF（自治体マスタ）に本人の情報を書き込んでダウンロード。未登録ならその場で登録できる */}
+                      {(["cert", "nozei", "proxy"] as const)
+                        // 納税証明書の別の申請書は、登録してあるか、納税証明書が別に要る自治体のときだけ出す
+                        .filter(
+                          (doc) =>
+                            doc !== "nozei" ||
+                            !!ya.suggested?.nozei_form_pdf_path ||
+                            !!ya.suggested?.needs_tax_payment_cert,
+                        )
+                        .map((doc) => (
+                        <MunicipalCertFormPanel
+                          key={doc}
+                          municipality={ya.suggested}
+                          doc={doc}
+                          canEdit={canEdit}
+                          workerId={workerId}
+                          fiscalYear={fy[y]}
+                          agentName={agent}
+                          onChanged={(m) => setMunicipalities(municipalities.map((x) => (x.id === m.id ? m : x)))}
+                        />
+                      ))}
                     </div>
                   );
                 })}
               </div>
             )}
+          </div>
+        )}
+        {/* 申請書に書く本人の情報（氏名・生年月日・住所・住所歴）。押すとコピー */}
+        {workerId && (
+          <div className="mt-3 rounded-xl border border-border bg-surface p-3">
+            <PersonCopyPanel workerId={workerId} years={[fy.new, fy.prev]} />
           </div>
         )}
         {step === 1 && (
@@ -573,6 +629,47 @@ function WizardBody({
               setAgent={setAgent}
             />
 
+            {/* 国保税の納税証明書だけ受け取り方を変える（例: 課税・市県民税は郵送、国保税は代理人が窓口） */}
+            {plan.nhiYears.length > 0 && (
+              <div className="rounded-xl border border-border p-3">
+                <p className="text-sm font-bold">国民健康保険税の納税証明書の受領方法</p>
+                {nhiOtherMuni ? (
+                  <p className="mt-1 rounded-lg bg-status-notice-bg px-2.5 py-1.5 text-xs font-bold text-status-notice-fg">
+                    国保に加入していた自治体（{plan.nhiYears.map((n) => n.municipalityName).join("・")}）は課税証明書の自治体と違うので、
+                    別の市役所への請求として別の記録にします。受け取り方を選んでください。
+                  </p>
+                ) : (
+                  <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+                    <Pill active={nhiSame} onClick={() => setNhiSame(true)}>
+                      上の受領方法と同じ
+                    </Pill>
+                    <Pill active={!nhiSame} onClick={() => setNhiSame(false)}>
+                      別の方法にする（例: 代理人が窓口で取得）
+                    </Pill>
+                  </div>
+                )}
+                {!nhiSame && (
+                  <>
+                    <MethodToggleSection
+                      title="国保税の納税証明書の受領方法"
+                      method={nhiMethod}
+                      setMethod={setNhiMethod}
+                      mailDate={nhiMailDate}
+                      setMailDate={setNhiMailDate}
+                      recipient={nhiRecipient}
+                      setRecipient={setNhiRecipient}
+                      agent={nhiAgent}
+                      setAgent={setNhiAgent}
+                    />
+                    <p className="mt-2 text-[11px] text-muted">
+                      保存すると「課税証明書・市県民税の納税証明書」と「国保税の納税証明書」を別の記録にします。
+                      進捗（郵送待ち／代理人の発行待ち）・添付・申請準備への表示が、それぞれの受け取り方で分かれます。
+                    </p>
+                  </>
+                )}
+              </div>
+            )}
+
             {YEARS.map((y) => {
               const g = plan.groups.find((x) => x.yearType === y);
               const req = plan.years.find((x) => x.yearType === y);
@@ -609,11 +706,28 @@ function WizardBody({
                       <>
                         <MunicipalitySiteLinks municipalities={municipalities} ids={Array.from(new Set(g.docs.map((d) => d.municipalityId ?? "")))} />
                         <DocList docs={g.docs} />
+                        {/* 判定した年度の自治体の申請書（自動入力）。登録してある申請書だけ、ここでも開いて確認・印刷できる */}
+                        {workerId &&
+                          yearMuni[y] &&
+                          (["cert", "nozei", "proxy"] as const)
+                            .filter((doc) => !!(yearMuni[y]?.[MUNICIPAL_FORM_DOCS[doc].pathCol] ?? "").trim())
+                            .map((doc) => (
+                              <MunicipalCertFormPanel
+                                key={doc}
+                                municipality={yearMuni[y] ?? null}
+                                doc={doc}
+                                canEdit={canEdit}
+                                workerId={workerId}
+                                fiscalYear={fy[y]}
+                                agentName={agent}
+                                onChanged={(m) => setMunicipalities(municipalities.map((x) => (x.id === m.id ? m : x)))}
+                              />
+                            ))}
                         {method === "mail" && (
                           <div>
                             <p className="mb-1.5 text-sm font-bold text-muted">{yearLabelOf(y)}の分として同封した定額小為替</p>
                             <MoneyOrderFields
-                              titles={g.docs.map((d) => d.title)}
+                              titles={g.docs.filter((d) => nhiSame || !d.isNhi).map((d) => d.title)}
                               orders={moneyOrders}
                               onChange={setMoneyOrders}
                               group={yearMoneyOrderGroup(y)}
@@ -680,7 +794,7 @@ function WizardBody({
           initialName={addFor.name}
           busy={addBusy}
           onClose={() => setAddFor(null)}
-          onSave={(form) => void createMunicipality(form)}
+          onSave={(form, files) => void createMunicipality(form, files)}
         />
       )}
     </div>

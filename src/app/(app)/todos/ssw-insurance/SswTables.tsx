@@ -24,12 +24,29 @@ import {
   sswRowTodo,
   sswStartOnFromPaidOn,
   sswInsuranceMonths,
+  isSswMonthsCapped,
   sswUploadCells,
+  sswPremium,
+  sswPremiumTotal,
   sswUploadRow,
+  formatYenInput,
+  formatYenLabel,
+  parseYenDigits,
   type SswInsuranceRow,
   type SswInsuranceWorker,
+  type SswPermitInfo,
 } from "@/lib/ssw-insurance";
+
+// 中途解約返戻金明細の1人ぶん（返戻保険料。未入力は null）
+export interface SswRefundEntry {
+  workerId: string;
+  amount: number | null;
+}
 import { updateSswInsurance } from "@/lib/supabase/queries/ssw-insurance";
+import { updateTodo } from "@/lib/supabase/queries/todos";
+
+// 特定技能総合保険のTODOの完了の経過（0139）
+const SSW_JOIN_DONE_STATUS = "完了";
 import { registerSswCert } from "./actions";
 
 // 特定技能総合保険の画面（案A）の部品。申込サイトの2つの画面と同じ並びにする。
@@ -65,11 +82,17 @@ const CELL_INPUT =
 const SMALL_BTN =
   "rounded-lg border border-border bg-background px-2 py-1 text-[11px] font-bold text-brand hover:border-brand disabled:opacity-50";
 
-export type SswTabKey = "join" | "cancel" | "active" | "declined";
+export type SswTabKey = "join" | "cancel" | "refund" | "active" | "declined";
 
 // 氏名の欄（加入手続き・解約手続きの表で共通）。
 // 氏名のリンク・コピーの下に、本人への連絡用に Messenger のリンクを出す（外国人情報に登録があるときだけ）
-function SswNameCell({ worker: w }: { worker: Pick<SswInsuranceWorker, "id" | "name" | "messenger_link"> }) {
+function SswNameCell({
+  worker: w,
+  permit,
+}: {
+  worker: Pick<SswInsuranceWorker, "id" | "name" | "messenger_link">;
+  permit?: SswPermitInfo;
+}) {
   return (
     <div>
       <span className="flex items-center gap-1">
@@ -90,6 +113,22 @@ function SswNameCell({ worker: w }: { worker: Pick<SswInsuranceWorker, "id" | "n
           Messenger
         </a>
       )}
+      {/* 特定技能1号の許可（変更許可・更新許可）・許可日・どの所属機関での許可か */}
+      {permit?.ok && (
+        <span className="mt-0.5 block text-[10px] font-bold text-status-approved-fg">
+          1号{permit.kind}
+          {permit.permitDate ? `（${permit.permitDate.replace(/-/g, "/")}）` : ""}
+          {permit.orgName && <span className="ml-1 font-medium text-foreground">{permit.orgName}</span>}
+        </span>
+      )}
+      {/* いま審査中の申請があれば、どの所属機関で審査中か */}
+      {permit?.reviewing && (
+        <span className="mt-0.5 inline-flex flex-wrap items-center gap-1 text-[10px] font-bold">
+          <span className="rounded-full bg-status-notice-bg px-1.5 py-0.5 text-status-notice-fg">審査中</span>
+          {permit.reviewOrgName && <span className="text-foreground">{permit.reviewOrgName}</span>}
+          {permit.reviewing.appliedOn && <span className="font-medium text-muted">（申請 {permit.reviewing.appliedOn.replace(/-/g, "/")}）</span>}
+        </span>
+      )}
     </div>
   );
 }
@@ -106,6 +145,7 @@ export function SswTabBar({
   const tabs: { key: SswTabKey; label: string }[] = [
     { key: "join", label: "加入手続き" },
     { key: "cancel", label: "解約手続き" },
+    { key: "refund", label: "解約済み・返戻金" },
     { key: "active", label: "加入中" },
     { key: "declined", label: "加入しない" },
   ];
@@ -315,6 +355,15 @@ export function SswJoinTable({
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [exporting, setExporting] = useState(false);
   const allPicked = rows.length > 0 && rows.every((r) => picked.has(r.worker.id));
+  // チェックした人の保険料の合計（加入タイプA・100％補償期間なし）
+  const pickedPremium = sswPremiumTotal(
+    rows
+      .filter((r) => picked.has(r.worker.id))
+      .map((r) => {
+        const st = sswStartOnFromPaidOn(r.worker.ssw_insurance_paid_on);
+        return st ? sswInsuranceMonths(st, r.worker.residence_expiry_date) : null;
+      }),
+  );
 
   const toggle = (id: string) =>
     setPicked((prev) => {
@@ -382,8 +431,20 @@ export function SswJoinTable({
           チェックした人（{picked.size}人）を申込用のファイルに出力
         </button>
       </div>
+      {picked.size > 0 && (
+        <p className="rounded-lg bg-brand/5 px-3 py-2 text-sm">
+          チェックした人の保険料の合計（A・なし）:{" "}
+          <b className="text-base tabular-nums text-brand">{pickedPremium.total.toLocaleString("ja-JP")}円</b>
+          <span className="ml-1 text-xs text-muted">（{pickedPremium.counted}人分）</span>
+          {pickedPremium.unknown > 0 && (
+            <span className="ml-2 text-xs font-bold text-seal">
+              金額が出せない人 {pickedPremium.unknown}人（振込日・在留期限が未入力か、料金表に無い月数）は入っていません
+            </span>
+          )}
+        </p>
+      )}
       <p className="text-[11px] leading-relaxed text-muted">
-        振込日を入れると、保険始期希望日（振込日の翌日。土日なら翌週の月曜日）と保険期間（在留期限まで）が自動で入ります。加入タイプは全員A、100％補償期間は「なし」で出力します。
+        振込日を入れると、保険始期希望日（振込日の翌日。土日なら翌週の月曜日）と保険期間（在留期限まで。12ヶ月を超えるときは12ヶ月）が自動で入ります。加入タイプは全員A、100％補償期間は「なし」で出力します。
       </p>
       <div className="overflow-x-auto rounded-xl border border-[#9fd3e0] bg-surface">
         <table className="w-full min-w-[68rem] border-collapse text-xs">
@@ -405,6 +466,7 @@ export function SswJoinTable({
               <th className={TH}>振込日</th>
               <th className={TH}>保険始期希望日</th>
               <th className={TH}>保険期間</th>
+              <th className={TH}>保険料（A・なし）</th>
               <th className={`${TH} text-left`}>特定技能所属機関名</th>
               <th className={TH}>いまの状態</th>
               <th className={TH}>保険売上No.</th>
@@ -431,7 +493,7 @@ export function SswJoinTable({
                       />
                     </td>
                     <td className={TD}>
-                      <SswNameCell worker={w} />
+                      <SswNameCell worker={w} permit={row.permit} />
                     </td>
                     <td className={`${TD} text-center`}>{w.nationality || <span className="text-seal">未登録</span>}</td>
                     <td className={`${TD} text-center`}>{w.gender || <span className="text-seal">未登録</span>}</td>
@@ -449,9 +511,29 @@ export function SswJoinTable({
                         className={CELL_INPUT}
                       />
                     </td>
-                    <td className={`${TD} text-center`}>{startOn ? slashDate(startOn) : <span className="text-muted">振込日から</span>}</td>
+                    <td className={`${TD} text-center`}>
+                      {startOn ? slashDate(startOn) : <span className="text-muted">振込日から</span>}
+                      {/* 在留期限（保険期間はここまで。申込サイトで確かめる用） */}
+                      <span className="mt-0.5 block text-[10px] text-muted">
+                        在留期限 {w.residence_expiry_date ? slashDate(w.residence_expiry_date) : <span className="text-seal">未登録</span>}
+                      </span>
+                    </td>
                     <td className={`${TD} text-center font-bold text-brand`}>
                       {months ? `${months}ヶ月` : <span className="font-normal text-muted">{startOn && !w.residence_expiry_date ? "在留期限なし" : "―"}</span>}
+                      {months && isSswMonthsCapped(startOn, w.residence_expiry_date) && (
+                        <span className="block text-[10px] font-normal text-muted">上限（在留期限まで届かない）</span>
+                      )}
+                    </td>
+                    <td className={`${TD} text-right tabular-nums`}>
+                      {months ? (
+                        sswPremium(months) != null ? (
+                          `${sswPremium(months)!.toLocaleString("ja-JP")}円`
+                        ) : (
+                          <span className="text-[10px] text-seal">料金表に未登録</span>
+                        )
+                      ) : (
+                        <span className="text-muted">―</span>
+                      )}
                     </td>
                     <td className={TD}>{row.orgName || <span className="text-seal">未設定</span>}</td>
                     <td className={TD}>
@@ -484,7 +566,7 @@ export function SswJoinTable({
                   </tr>
                   {open && (
                     <tr>
-                      <td colSpan={13} className="border border-border bg-background p-2">
+                      <td colSpan={14} className="border border-border bg-background p-2">
                         {renderDetail(row)}
                       </td>
                     </tr>
@@ -563,8 +645,14 @@ function SswResultRow({
   const [requestedOn, setRequestedOn] = useState(w.ssw_insurance_requested_on ?? "");
   // 保険始期は、まだ入っていなければ振込日から出した保険始期希望日を入れておく
   const [startOn, setStartOn] = useState(w.ssw_insurance_start_on || sswStartOnFromPaidOn(w.ssw_insurance_paid_on));
-  const [endOn, setEndOn] = useState("");
-  const [certNo, setCertNo] = useState("");
+  // 加入依頼のあとに保険終期・被保険者証がもう記録されている人（以前に登録したのにTODOが残った人）は、
+  // その内容を入れておく（もう一度「登録」を押せばTODOが完了して②から外れる）
+  const registeredAfterRequest =
+    !!w.ssw_insurance_expiry_date &&
+    !!w.ssw_insurance_no &&
+    (!w.ssw_insurance_requested_on || w.ssw_insurance_expiry_date > w.ssw_insurance_requested_on);
+  const [endOn, setEndOn] = useState(registeredAfterRequest ? (w.ssw_insurance_expiry_date ?? "") : "");
+  const [certNo, setCertNo] = useState(registeredAfterRequest ? (w.ssw_insurance_no ?? "") : "");
   const [invoiceUrl, setInvoiceUrl] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -604,6 +692,12 @@ function SswResultRow({
           invoiceUrl: url,
         });
         if (!res.ok) throw new Error(res.message);
+        // 加入の結果（保険終期・被保険者証）が入ったら、加入手続きのTODOを「完了」にする。
+        // TODOが「申込手続中」のままだと、加入中になってもこの表（②）から消えないため
+        const joinTodo = row.todos.join;
+        if (joinTodo && !joinTodo.done) {
+          await updateTodo(createClient(), joinTodo.id, { status: SSW_JOIN_DONE_STATUS });
+        }
       }
       onSaved();
     } catch (err) {
@@ -616,7 +710,7 @@ function SswResultRow({
   return (
     <tr>
       <td className={TD}>
-        <SswNameCell worker={w} />
+        <SswNameCell worker={w} permit={row.permit} />
       </td>
       <td className={TD}>{row.orgName}</td>
       <td className={TD}>
@@ -664,6 +758,7 @@ export function SswCancelTable({
   onCancelled,
   onExported,
   onSaveMailing,
+  onSaveRefunds,
   today,
   onError,
 }: {
@@ -680,6 +775,8 @@ export function SswCancelTable({
   onExported: (workerIds: string[]) => Promise<void>;
   // 投函日・追跡番号をまとめて保存する（workers.ssw_insurance_cancel_mailed_on / _tracking_no）
   onSaveMailing: (workerIds: string[], mailedOn: string | null, trackingNo: string) => Promise<void>;
+  // 中途解約返戻金明細の返戻金（1人ずつ）と振込日をまとめて保存する。markDone なら解約済みにする
+  onSaveRefunds: (entries: SswRefundEntry[], paidOn: string | null, markDone: boolean) => Promise<void>;
   today: string;
   onError: (message: string | null) => void;
 }) {
@@ -713,6 +810,42 @@ export function SswCancelTable({
       setSavingMailing(false);
     }
   };
+
+  // 中途解約返戻金明細が届いた人。返戻金を1人ずつ、振込日はまとめて入れる
+  const [refundIds, setRefundIds] = useState<string[]>([]);
+  const [refundTexts, setRefundTexts] = useState<Record<string, string>>({});
+  const [refundPaidOn, setRefundPaidOn] = useState("");
+  const [refundMarkDone, setRefundMarkDone] = useState(true);
+  const [savingRefund, setSavingRefund] = useState(false);
+  const refundRows = rows.filter((r) => refundIds.includes(r.worker.id));
+  const refundTotal = refundRows.reduce((sum, r) => sum + (parseYenDigits(refundTexts[r.worker.id] ?? "") ?? 0), 0);
+  const openRefund = (ids: string[]) => {
+    const targets = rows.filter((r) => ids.includes(r.worker.id));
+    setRefundIds(ids);
+    setRefundTexts(
+      Object.fromEntries(targets.map((r) => [r.worker.id, formatYenInput(r.worker.ssw_insurance_refund_amount ?? null)])),
+    );
+    setRefundPaidOn(targets.find((r) => r.worker.ssw_insurance_refund_paid_on)?.worker.ssw_insurance_refund_paid_on ?? "");
+    setRefundMarkDone(true);
+  };
+  const saveRefund = async () => {
+    if (refundRows.length === 0) return;
+    setSavingRefund(true);
+    try {
+      await onSaveRefunds(
+        refundRows.map((r) => ({ workerId: r.worker.id, amount: parseYenDigits(refundTexts[r.worker.id] ?? "") })),
+        refundPaidOn || null,
+        refundMarkDone,
+      );
+      setRefundIds([]);
+      setPicked(new Set());
+    } catch {
+      /* エラーは画面の上に出る。入力は残す */
+    } finally {
+      setSavingRefund(false);
+    }
+  };
+
   const allPicked = rows.length > 0 && rows.every((r) => picked.has(r.worker.id));
   const toggle = (id: string) =>
     setPicked((prev) => {
@@ -786,6 +919,18 @@ export function SswCancelTable({
             チェックした人の投函日・追跡番号を入力
           </button>
         )}
+        {canEdit && (
+          <button
+            type="button"
+            disabled={pickedCount === 0 || exporting}
+            onClick={() => openRefund(rows.filter((r) => picked.has(r.worker.id)).map((r) => r.worker.id))}
+            className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-bold text-brand disabled:opacity-50"
+            title="国際研修サービスから届いた「中途解約返戻金明細のご案内」の返戻保険料と振込日を入れます"
+          >
+            <Receipt size={14} />
+            チェックした人の返戻金（明細）を入力
+          </button>
+        )}
       </div>
       <p className="text-[11px] leading-relaxed text-muted">
         被保険者証明書番号と有効期限が入っていて、有効期限から4か月たっていない人だけを出しています（それより後は解約できません）。特定技能2号へ移行した人は、随時報告書の支援委託終了を記録すると解約手続きのTODOが自動で入ってここに出ます（退職日の欄は空のまま）。解約の手続きが済んだら「解約済み」を押してください。
@@ -847,6 +992,93 @@ export function SswCancelTable({
           </div>
         </div>
       )}
+      {/* 中途解約返戻金明細の返戻金（1人ずつ）と振込日 */}
+      {refundRows.length > 0 && (
+        <div className="rounded-xl border border-brand/40 bg-brand/5 p-3">
+          <p className="flex items-center gap-1.5 text-xs font-black">
+            <Receipt size={14} className="text-brand" />
+            中途解約返戻金明細の返戻金を入力（{refundRows.length}人）
+          </p>
+          <p className="mt-0.5 text-[11px] text-muted">
+            明細（変更（解約）届出書の「返戻保険料」の欄）の金額を1人ずつ入れ、振込日（ご案内に書かれた日）を入れてください。返戻金が無い人は 0 を入れます。
+            解約売上No.は「解約済み・返戻金」のタブで入れられます。
+          </p>
+          <div className="mt-2 overflow-x-auto">
+            <table className="w-full min-w-[28rem] border-collapse text-xs">
+              <thead>
+                <tr>
+                  <th className={`${TH} text-left`}>被保険者名</th>
+                  <th className={TH}>被保険者証</th>
+                  <th className={TH}>返戻保険料（円）</th>
+                </tr>
+              </thead>
+              <tbody>
+                {refundRows.map((r) => (
+                  <tr key={r.worker.id}>
+                    <td className={TD}>{r.worker.name}</td>
+                    <td className={`${TD} text-center tabular-nums`}>{r.worker.ssw_insurance_no}</td>
+                    <td className={TD}>
+                      <input
+                        inputMode="numeric"
+                        value={refundTexts[r.worker.id] ?? ""}
+                        onChange={(e) => {
+                          const v = e.target.value.normalize("NFKC").replace(/[^\d,]/g, "");
+                          setRefundTexts((prev) => ({ ...prev, [r.worker.id]: v }));
+                        }}
+                        onBlur={(e) => {
+                          const v = formatYenInput(parseYenDigits(e.target.value));
+                          setRefundTexts((prev) => ({ ...prev, [r.worker.id]: v }));
+                        }}
+                        placeholder="例: 1320"
+                        aria-label={`${r.worker.name}の返戻保険料`}
+                        className={`${CELL_INPUT} text-right tabular-nums`}
+                      />
+                    </td>
+                  </tr>
+                ))}
+                <tr>
+                  <td className={`${TD} text-right font-bold`} colSpan={2}>
+                    合計 {refundRows.length}人
+                  </td>
+                  <td className={`${TD} text-right font-black tabular-nums`}>{formatYenLabel(refundTotal)}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div className="mt-2 flex flex-wrap items-end gap-2">
+            <label className="block">
+              <span className="mb-0.5 block text-[11px] text-muted">振込日（ご案内に書かれた日）</span>
+              <input
+                type="date"
+                value={refundPaidOn}
+                onChange={(e) => setRefundPaidOn(e.target.value)}
+                className={`${CELL_INPUT} min-w-[9rem]`}
+              />
+            </label>
+            <label className="flex min-h-[36px] items-center gap-1.5 text-[11px] font-bold">
+              <input
+                type="checkbox"
+                checked={refundMarkDone}
+                onChange={(e) => setRefundMarkDone(e.target.checked)}
+                className="h-4 w-4"
+              />
+              あわせて解約済みにする
+            </label>
+            <button
+              type="button"
+              disabled={savingRefund || !canEdit}
+              onClick={() => void saveRefund()}
+              className="flex min-h-[36px] items-center gap-1.5 rounded-lg bg-brand px-3 text-xs font-bold text-brand-foreground disabled:opacity-50"
+            >
+              {savingRefund && <Loader2 size={14} className="animate-spin" />}
+              {refundRows.length}人に保存
+            </button>
+            <button type="button" disabled={savingRefund} onClick={() => setRefundIds([])} className={SMALL_BTN}>
+              閉じる
+            </button>
+          </div>
+        </div>
+      )}
       {rows.length === 0 ? (
         <p className="rounded-xl border border-border bg-background p-4 text-center text-[11px] text-muted">解約手続きが必要な人はいません。</p>
       ) : (
@@ -890,7 +1122,7 @@ export function SswCancelTable({
                         />
                       </td>
                       <td className={TD}>
-                        <SswNameCell worker={w} />
+                        <SswNameCell worker={w} permit={row.permit} />
                       </td>
                       <td className={TD}>{row.orgName}</td>
                       <td className={`${TD} text-center`}>{w.leaving_on ? slashDate(w.leaving_on) : "―"}</td>

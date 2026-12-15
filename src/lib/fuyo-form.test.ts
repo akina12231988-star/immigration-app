@@ -265,6 +265,20 @@ describe("fillFuyoForm", () => {
     expect(form.getTextField("Text8").getText()).toBe("058796259394");
   }, 30000);
 
+  it("全角の空白入りの個人番号も詰めて12桁で書き込まれる", async () => {
+    const template = await readFile(path.join(process.cwd(), "public", "forms", "fuyo-r8.pdf"));
+    const font = await readFile(path.join(process.cwd(), "public", "fonts", "NotoSansJP-Regular.ttf"));
+    const bytes = await fillFuyoForm(
+      template,
+      font,
+      { ...DATA, worker: { ...DATA.worker, myNumber: "6975　0036　3372" } },
+      TODAY,
+      { flatten: false },
+    );
+    const form = (await PDFDocument.load(bytes)).getForm();
+    expect(form.getTextField("Text8").getText()).toBe("697500363372");
+  }, 30000);
+
   it("flattenすると編集不可の確定版になる", async () => {
     const template = await readFile(path.join(process.cwd(), "public", "forms", "fuyo-r8.pdf"));
     const font = await readFile(
@@ -304,4 +318,39 @@ describe("日本語フォントの埋め込み形式", () => {
     // 本文が読み取れる（フォント埋め込みが壊れていない）こと
     expect(raw.includes(Buffer.from("NotoSansJP", "latin1"))).toBe(true);
   }, 60000);
+});
+
+describe("compactMyNumber（個人番号の空白・ハイフンを詰める）", () => {
+  it("半角・全角の空白やハイフンを詰め、全角数字は半角にする", async () => {
+    const { compactMyNumber } = await import("./fuyo-form");
+    expect(compactMyNumber("1234 5678 9012")).toBe("123456789012");
+    expect(compactMyNumber("１２３４　５６７８　９０１２")).toBe("123456789012");
+    expect(compactMyNumber(" 1234-5678-9012 ")).toBe("123456789012");
+    expect(compactMyNumber(null)).toBe("");
+  });
+  it("本人・扶養親族の個人番号欄に詰めて入る", async () => {
+    const { buildFuyoFieldValues } = await import("./fuyo-form");
+    const v = buildFuyoFieldValues(
+      {
+        kind: "入社時",
+        worker: { name: "A", kana: "", birth: null, address: "", myNumber: "1234 5678 9012", hasSpouse: "" },
+        householdHead: "A",
+        headRelation: "本人",
+        dependents: [],
+      },
+      "2026-11-09",
+    );
+    expect(v.texts["Text8"]).toBe("123456789012");
+  });
+});
+
+describe("myNumberIssue（個人番号が空欄・12桁でないか）", () => {
+  it("空欄・桁違いを見分ける（空白入りでも12桁なら問題なし）", async () => {
+    const { myNumberIssue } = await import("./fuyo-form");
+    expect(myNumberIssue("")).toBe("空欄");
+    expect(myNumberIssue(null)).toBe("空欄");
+    expect(myNumberIssue("  ")).toBe("空欄");
+    expect(myNumberIssue("1234 5678 901")).toBe("12桁ではない");
+    expect(myNumberIssue("1234 5678 9012")).toBeNull();
+  });
 });

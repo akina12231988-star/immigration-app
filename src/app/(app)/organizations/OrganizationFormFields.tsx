@@ -1,5 +1,6 @@
 "use client";
 
+import { STAMP_FEE_PAYERS, isStampFeePayer, stampFeePayerLabel } from "@/lib/stamp-fee";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ExternalLink, Loader2, Printer, Trash2, Upload } from "lucide-react";
 import { openCaseWindow } from "@/lib/case-window";
@@ -10,6 +11,7 @@ import { createClient } from "@/lib/supabase/client";
 import { OrgTabPanel } from "@/components/organizations/OrgTabs";
 import { compressImage } from "@/lib/image-compress";
 import { formatAmountInput } from "@/lib/amount-format";
+import { NEW_HIRE_WAGE_COMMON, NEW_HIRE_WAGE_STATUSES, amountText } from "@/lib/hire-check";
 import { formatPostal } from "@/lib/org-address-label";
 import { listOrganizationFiles } from "@/lib/supabase/queries/organization-files";
 import {
@@ -26,6 +28,7 @@ import { EMPTY_SSW2_DUTIES, ssw2DutiesOf } from "@/lib/org-ssw2-duties";
 import {
   emptyCouncilSubmission,
   emptyFinancialYear,
+  sortedFinancialIndices,
   emptyJapaneseStaff,
   emptyLodging,
   emptyOfficer,
@@ -40,7 +43,6 @@ import {
   parseHoursMinutes,
   lodgingContractKind,
   normalizeOrganizationIntake,
-  lodgingCalcNote,
   lodgingCalcText,
   lodgingCharge,
   ownedMonthlyRent,
@@ -65,9 +67,12 @@ import {
 import { orgYearlyFileGroups, orgYearlyKind } from "@/lib/org-yearly-files";
 import {
   ORG_FILE_KIND_AGRI_NOTICE,
+  ORG_FILE_KIND_CHANGE_APP_ANNEX,
   ORG_FILE_KIND_LABOR_AGREEMENT,
+  ORG_FILE_KIND_OWNER_ID,
   ORG_FILE_KIND_YEAR_CALENDAR,
   isAgricultureIndustry,
+  orgFilesPrintHref,
 } from "@/lib/org-attachments";
 import { SUPPORT_CONTRACT_STATUSES } from "@/types/db";
 import type {
@@ -76,6 +81,7 @@ import type {
   OrgFinancialYear,
   OrgJapaneseStaff,
   OrgLodging,
+  OrgNewHireWage,
   OrgOfficer,
   OrgSalesItem,
   Organization,
@@ -150,6 +156,7 @@ interface FieldLocks {
   lodging: (i: number, key: keyof OrgLodging) => boolean;
   officerField: (i: number, key: "kana" | "name" | "title") => boolean;
   officerRow: (i: number) => boolean;
+  newHireWage: (i: number) => boolean; // 新人の時給の決まりの行（金額が入っていれば表示のみ）
 }
 
 const NO_LOCKS: FieldLocks = {
@@ -161,6 +168,7 @@ const NO_LOCKS: FieldLocks = {
   lodging: () => false,
   officerField: () => false,
   officerRow: () => false,
+  newHireWage: () => false,
 };
 
 function filled(v: unknown): boolean {
@@ -437,6 +445,98 @@ function IntakeYen({
   );
 }
 
+// 新人（新規採用）の時給（月給）の決まり（在留資格ごと）と、社宅・寮の居住費用の決まり。
+// 決まっていれば、申請準備の「所属機関への採用条件の確認」で LINE に送る文章が
+// 「時給は〇円、社宅の家賃・光熱費などは〇〇でよろしいでしょうか？」になる
+function NewHireRulesField({
+  wages,
+  housing,
+  paySystem,
+  onChange,
+  locks,
+}: {
+  wages: OrgNewHireWage[];
+  housing: string;
+  paySystem: string;
+  onChange: (patch: Partial<OrganizationIntake>) => void;
+  locks: FieldLocks;
+}) {
+  const word = paySystem === "月給制" ? "月給" : paySystem === "時給制" ? "時給" : "時給（月給）";
+  const setRow = (i: number, patch: Partial<OrgNewHireWage>) =>
+    onChange({ new_hire_wages: wages.map((r, idx) => (idx === i ? { ...r, ...patch } : r)) });
+  const used = new Set(wages.map((r) => r.status));
+  const nextStatus = NEW_HIRE_WAGE_STATUSES.find((st) => !used.has(st)) ?? NEW_HIRE_WAGE_COMMON;
+  return (
+    <div className="flex flex-col gap-2 rounded-xl border border-border p-2.5">
+      <p className="text-xs font-bold text-muted">新人（新規採用）の{word}の決まり（在留資格ごと）</p>
+      <p className={HINT_CLASS}>
+        決まっている会社だけ入れてください。申請準備の「所属機関への採用条件の確認」で、LINEに送る文章が「{word}は〇円でよろしいでしょうか？」の確認になります。
+        在留資格の行が無いときは「共通」の行を使います。
+      </p>
+      {wages.map((r, i) =>
+        locks.newHireWage(i) ? (
+          <p key={i} className="text-sm">
+            <span className="font-bold">{r.status || NEW_HIRE_WAGE_COMMON}</span>: {amountText(r.amount)}
+            {r.note && <span className="text-xs text-muted">（{r.note}）</span>}
+          </p>
+        ) : (
+          <div key={i} className="flex flex-wrap items-center gap-2">
+            <select
+              value={r.status || NEW_HIRE_WAGE_COMMON}
+              onChange={(e) => setRow(i, { status: e.target.value })}
+              className={INPUT_CLASS.replace("w-full", "w-auto")}
+              aria-label="在留資格"
+            >
+              {NEW_HIRE_WAGE_STATUSES.map((st) => (
+                <option key={st} value={st}>
+                  {st === NEW_HIRE_WAGE_COMMON ? "共通（在留資格を問わない）" : st}
+                </option>
+              ))}
+            </select>
+            <input
+              value={r.amount}
+              onChange={(e) => setRow(i, { amount: e.target.value })}
+              placeholder={paySystem === "月給制" ? "例: 200,000" : "例: 1,100"}
+              aria-label={`${r.status || NEW_HIRE_WAGE_COMMON}の新人の${word}`}
+              className={INPUT_CLASS.replace("w-full", "w-32")}
+            />
+            <span className="text-xs text-muted">{r.amount.trim() ? amountText(r.amount) : "円"}</span>
+            <input
+              value={r.note}
+              onChange={(e) => setRow(i, { note: e.target.value })}
+              placeholder="メモ（文章には入りません）"
+              className={INPUT_CLASS.replace("w-full", "min-w-[10rem] flex-1")}
+            />
+            <button
+              type="button"
+              aria-label="この行を削除"
+              onClick={() => onChange({ new_hire_wages: wages.filter((_, idx) => idx !== i) })}
+              className="rounded-lg p-2 text-muted hover:text-seal"
+            >
+              <Trash2 size={14} />
+            </button>
+          </div>
+        ),
+      )}
+      <button
+        type="button"
+        onClick={() => onChange({ new_hire_wages: [...wages, { status: nextStatus, amount: "", note: "" }] })}
+        className="self-start rounded-lg border border-dashed border-brand px-3 py-1.5 text-xs font-bold text-brand"
+      >
+        ＋ 在留資格ごとの{word}を追加
+      </button>
+      <IntakeField
+        label="社宅・寮の居住費用の決まり（新人が社宅・寮に住むとき）"
+        value={housing}
+        onChange={(v) => onChange({ new_hire_housing: v })}
+        placeholder="例: 家賃 月20,000円・水道光熱費は実費（月5,000円程度）"
+        hint="決まっていれば、LINEに送る文章が「社宅の家賃・光熱費などは「〇〇」でよろしいでしょうか？」になります。"
+        locked={locks.intake("new_hire_housing")}
+      />
+    </div>
+  );
+}
+
 // 申込書の1入力欄（選択式）
 function IntakeSelect({
   label,
@@ -554,6 +654,7 @@ export function OrganizationFormBody({
       staff: (i, key) => filled(snapIntake.japanese_staff[i]?.[key]),
       lodging: (i, key) => filled(snapIntake.lodgings[i]?.[key]),
       officerField: (i, key) => filled(snapIntake.officers[i]?.[key]),
+      newHireWage: (i) => filled(snapIntake.new_hire_wages?.[i]?.amount),
       officerRow: (i) => {
         const row = snapIntake.officers[i];
         return !!row && (filled(row.kana) || filled(row.name) || filled(row.title));
@@ -678,6 +779,26 @@ export function OrganizationFormBody({
           )}
         </div>
       )}
+      {/* 在留資格変更許可申請書に毎回付ける別紙（申請準備の提出書類一覧表の3番に出て、まとめた PDF にも入る） */}
+      <div className="flex flex-col gap-1 sm:col-span-2">
+        <span className="text-xs font-bold text-muted">{ORG_FILE_KIND_CHANGE_APP_ANNEX}</span>
+        {orgId ? (
+          <>
+            <OrgFileAttachments
+              orgId={orgId}
+              kind={ORG_FILE_KIND_CHANGE_APP_ANNEX}
+              addLabel={`${ORG_FILE_KIND_CHANGE_APP_ANNEX}を追加（画像・PDF）`}
+            />
+            <p className={HINT_CLASS}>
+              この会社の在留資格変更の申請で、申請書に添える別紙です。申請準備の「添付した書類をまとめて PDF でダウンロード」で、申請書のすぐ後に入ります（いちばん新しい日に添付した分）。
+            </p>
+          </>
+        ) : (
+          <p className={HINT_CLASS}>
+            {ORG_FILE_KIND_CHANGE_APP_ANNEX}は、会社・機関を登録したあとに編集画面から添付できます。
+          </p>
+        )}
+      </div>
       {/* 郵便番号は住所のテープ印刷（〒の行）に使う。空なら住所印刷の画面で住所から自動で探せる */}
       {locks.top("postal_code") ? (
         <StaticValue label="郵便番号" value={formatPostal(form.postal_code)} />
@@ -762,7 +883,7 @@ export function OrganizationFormBody({
           value={intake.support_contract_status}
           onChange={(v) => setIntake({ support_contract_status: v })}
           options={[...SUPPORT_CONTRACT_STATUSES]}
-          hint="「支援委託中」「特定技能1号の許可後に支援委託開始」を選ぶと、委託を受けている機関として数えます（支援責任者1人当たり10機関未満）。所属機関の一覧からも切り替えられます。"
+          hint="「支援委託中」「特定技能1号の許可後に支援委託開始」を選ぶと、委託を受けている機関として数えます（支援責任者1人当たり10機関未満）。見積書を出しただけで委託に至らなかった会社は「見積書のみで終了（委託に至らず）」にしてください（委託の数には入りません）。所属機関の一覧からも切り替えられます。"
           locked={locks.intake("support_contract_status")}
         />
         <p className="text-xs leading-relaxed text-muted">
@@ -865,6 +986,10 @@ function IntakeSection({
   // 資本金・決算月は法人だけの欄。個人事業主のときは入力させない
   const isSoleProprietor = intake.fiscal_kind === "個人事業主";
 
+  // 決算情報の期の並び（画面の表示だけ。保存されている順番は変えない）。既定は新しい期が上
+  const [finOrder, setFinOrder] = useState<"desc" | "asc">("desc");
+  const finIndices = sortedFinancialIndices(intake.financials, intake.fiscal_kind, finOrder);
+
   const setFinancial = (i: number, patch: Partial<OrgFinancialYear>) =>
     setIntake({
       financials: intake.financials.map((row, idx) => (idx === i ? { ...row, ...patch } : row)),
@@ -956,7 +1081,23 @@ function IntakeSection({
             hint="賃金（1-6号別紙）の入力画面に表示されます。"
             locked={locks.intake("pay_method")}
           />
+          <IntakeSelect
+            label="給与の形態（月給制／時給制）"
+            value={intake.pay_system ?? ""}
+            onChange={(v) => setIntake({ pay_system: v })}
+            options={["月給制", "時給制"]}
+            hint="申請準備の「所属機関への採用条件の確認」で、時給と月給のどちらを聞くかに使います。"
+            locked={locks.intake("pay_system")}
+          />
         </div>
+        {/* 新人（新規採用）の時給と社宅・寮の費用の決まり。申請準備の「所属機関への採用条件の確認」の文章に入る */}
+        <NewHireRulesField
+          wages={intake.new_hire_wages ?? []}
+          housing={intake.new_hire_housing ?? ""}
+          paySystem={intake.pay_system ?? ""}
+          onChange={setIntake}
+          locks={locks}
+        />
         {/* 会社の所在地・連絡先と同じことが多いので、「同上」を押せば入力しなくてよい */}
         <SameAsAboveField
           label="作業する住所（会社の住所と別の場合）"
@@ -1010,6 +1151,28 @@ function IntakeSection({
             onChange={(v) => setIntake({ rep_name: v })}
             placeholder="例: 代表取締役 ◯◯ ◯◯"
             locked={locks.intake("rep_name")}
+          />
+          {/* 英字の名称・代表者（雇用契約書などの外国語版のひな形に置ける） */}
+          <IntakeField
+            label="会社の名称（英字）"
+            value={intake.name_en ?? ""}
+            onChange={(v) => setIntake({ name_en: v })}
+            placeholder="例: Sample Farm Co., Ltd."
+            locked={locks.intake("name_en")}
+          />
+          <IntakeField
+            label="代表者の役職（英字）"
+            value={intake.rep_title_en ?? ""}
+            onChange={(v) => setIntake({ rep_title_en: v })}
+            placeholder="例: President / Representative Director"
+            locked={locks.intake("rep_title_en")}
+          />
+          <IntakeField
+            label="代表者の氏名（英字）"
+            value={intake.rep_name_en ?? ""}
+            onChange={(v) => setIntake({ rep_name_en: v })}
+            placeholder="例: Taro Yamada"
+            locked={locks.intake("rep_name_en")}
           />
           {/* 資本金・決算月は法人だけの欄。個人事業主のときは入力しない */}
           {isSoleProprietor ? (
@@ -1109,7 +1272,29 @@ function IntakeSection({
             ))}
           </div>
         )}
-        {intake.financials.map((row, i) => (
+        {intake.financials.length > 1 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-bold text-muted">期の並び:</span>
+            {(
+              [
+                ["desc", "新しい期が上（降順）"],
+                ["asc", "古い期が上（昇順）"],
+              ] as const
+            ).map(([v, label]) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => setFinOrder(v)}
+                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+                  finOrder === v ? "border-brand bg-brand text-brand-foreground" : "border-border bg-surface text-brand"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+        {finIndices.map((i) => ({ row: intake.financials[i], i })).map(({ row, i }) => (
           <div key={i} className="rounded-xl border border-border p-2.5">
             {/* 期の表記: 個人事業主は「令和◯年分売上情報」、法人は「◯期分（令和◯年◯月分〜令和◯年◯月分）」 */}
             {intake.fiscal_kind === "法人" ? (
@@ -1181,13 +1366,37 @@ function IntakeSection({
                   locked={locks.fin(i, "net")}
                 />
               )}
-              <IntakeField
-                label="純資産"
-                value={row.assets}
-                onChange={(v) => setFinancial(i, { assets: v })}
-                locked={locks.fin(i, "assets")}
-              />
+              {intake.fiscal_kind === "個人事業主" && row.no_bs ? (
+                <div className="flex flex-col gap-1">
+                  <span className="text-xs font-bold text-muted">純資産</span>
+                  <p className="flex min-h-[44px] items-center rounded-xl bg-border/30 px-3 text-[11px] leading-tight text-muted">
+                    貸借対照表なし（評価書が必要）
+                  </p>
+                </div>
+              ) : (
+                <IntakeField
+                  label="純資産"
+                  value={row.assets}
+                  onChange={(v) => setFinancial(i, { assets: v })}
+                  locked={locks.fin(i, "assets")}
+                />
+              )}
             </div>
+            {/* 個人事業主で貸借対照表が無い（青色申告特別控除が10万円・白色申告）年は、純資産（元入金）が書けない。
+                税理士等による企業評価の書面が要るので、定期報告書の証明書リストに自動で足す */}
+            {intake.fiscal_kind === "個人事業主" && (
+              <label className="mt-1.5 flex items-center gap-1.5 text-[11px] font-bold">
+                <input
+                  type="checkbox"
+                  checked={!!row.no_bs}
+                  disabled={locks.detail}
+                  onChange={(e) => setFinancial(i, { no_bs: e.target.checked })}
+                  className="h-4 w-4"
+                />
+                貸借対照表なし（青色申告特別控除が10万円・白色申告など）
+                <span className="font-normal text-muted">… 税理士等による評価書が必要になります</span>
+              </label>
+            )}
             {!locks.detail && intake.financials.length > 1 && (
               <button
                 type="button"
@@ -1216,6 +1425,18 @@ function IntakeSection({
           hint="数字だけを入力してください（例: 20000）。在留カード受領後の売上登録・退職時の日割り計算に使います。"
           locked={locks.intake("support_fee")}
         />
+        <label className="flex flex-col gap-1">
+          <span className="text-xs font-bold text-muted">よく使う紹介手数料（円・いくつでも）</span>
+          <input
+            value={intake.referral_fees ?? ""}
+            onChange={(e) => setIntake({ referral_fees: e.target.value })}
+            placeholder="例: 300000、250000"
+            className={INPUT_CLASS}
+          />
+          <span className={HINT_CLASS}>
+            「、」で区切って複数入れられます。申請準備で参考様式第1-16号（雇用の経緯に係る説明書）を作るとき、今回の手数料をボタンで選べます。
+          </span>
+        </label>
         {locks.intake("posting_note") ? (
           <StaticValue
             label="求人で必須としている他条件（求人情報の画面で注意喚起として表示されます）"
@@ -1600,6 +1821,40 @@ function IntakeSection({
             placeholder="例: 国民の祝日、年末年始（12/29〜1/3）"
           />
         </div>
+        {/* 非定例日（雇用条件書 V. 休日 2.「週・月当たり○日、その他（　）」） */}
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <label className="flex flex-col gap-1">
+            <span className="text-xs font-bold text-muted">非定例日</span>
+            <span className="flex items-center gap-1.5 text-sm">
+              <select
+                value={intake.job_holiday_irregular_unit ?? ""}
+                onChange={(e) => setIntake({ job_holiday_irregular_unit: e.target.value })}
+                className={`${INPUT_CLASS} w-24`}
+                aria-label="非定例日の単位（週・月）"
+              >
+                <option value="">週・月</option>
+                <option value="週">週</option>
+                <option value="月">月</option>
+              </select>
+              当たり
+              <input
+                inputMode="numeric"
+                value={intake.job_holiday_irregular_days ?? ""}
+                onChange={(e) => setIntake({ job_holiday_irregular_days: e.target.value })}
+                placeholder="例: 2"
+                className={`${INPUT_CLASS} w-20`}
+                aria-label="非定例日の日数"
+              />
+              日
+            </span>
+          </label>
+          <IntakeField
+            label="非定例日のその他"
+            value={intake.job_holiday_irregular_other ?? ""}
+            onChange={(v) => setIntake({ job_holiday_irregular_other: v })}
+            placeholder="例: シフトにより決定"
+          />
+        </div>
         <div className="flex flex-col gap-1">
           <span className="text-xs font-bold text-muted">年間合計休日日数（365日 − 年間所定労働日数）</span>
           <p className="flex min-h-[44px] items-center rounded-xl bg-border/30 px-3 text-sm font-bold">
@@ -1910,6 +2165,36 @@ function IntakeSection({
             </div>
           );
         })}
+        {/* 収入印紙代（申請手数料）の負担。6,000円以下は会社負担で決まり、6,000円を超えるときの負担の既定をここで選ぶ。
+            申請準備の詳細の「収入印紙代」で未選択のときにこの負担を使う（申請ごとに選び直せる） */}
+        <div className="rounded-xl border border-border p-2.5">
+          <p className="mb-1 text-xs font-bold">収入印紙代（申請手数料）</p>
+          <p className={HINT_CLASS}>
+            6,000円以下（改定前の手数料など）は会社負担として請求します。6,000円を超える場合の負担を選んでください。
+            申請準備の詳細の「収入印紙代」で選んでいない申請は、この負担を使います。本人負担のときは請求書に印紙代を入れず、「印紙代は本人負担です。」と備考に書きます。
+          </p>
+          {locks.intake("stamp_fee_payer") ? (
+            <StaticValue label="6,000円を超える場合の負担" value={stampFeePayerLabel(isStampFeePayer(intake.stamp_fee_payer) ? intake.stamp_fee_payer : "")} />
+          ) : (
+            <div className="mt-1.5 flex flex-wrap gap-2">
+              {STAMP_FEE_PAYERS.map((p) => {
+                const active = intake.stamp_fee_payer === p;
+                return (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setIntake({ stamp_fee_payer: active ? "" : p })}
+                    className={`min-h-[40px] rounded-xl border px-3 text-xs font-bold ${
+                      active ? "border-brand bg-brand text-brand-foreground" : "border-border bg-background text-foreground"
+                    }`}
+                  >
+                    {stampFeePayerLabel(p)}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
         </OrgTabPanel>
 
         <OrgTabPanel tab="support">
@@ -2024,6 +2309,36 @@ function IntakeSection({
             hint="末尾4桁は割り振られている場合のみ記入。"
             locked={locks.intake("koyo_no")}
           />
+          {/* 事業主の確認書類（名刺・住民票・免許証の画像）。どの所属機関でも添付できる。
+              雇用保険の適用事業所でない会社は、外国人雇用状況届出書（雇入れ・離職）に添えてハローワークへ出す */}
+          <div className="flex flex-col gap-1 sm:col-span-2">
+            <span className="text-xs font-bold text-muted">
+              {ORG_FILE_KIND_OWNER_ID}（名刺・住民票・免許証のどれかの画像）
+            </span>
+            <p className={HINT_CLASS}>
+              雇用保険の適用事業所でない会社は、外国人雇用状況届出書（ハローワーク）に添えます。随時報告書（退職）の届出書作成画面から入れた画像もここに出ます。
+            </p>
+            {orgId ? (
+              <>
+                <OrgFileAttachments
+                  orgId={orgId}
+                  kind={ORG_FILE_KIND_OWNER_ID}
+                  addLabel="名刺・住民票・免許証の画像を追加"
+                />
+                <a
+                  href={orgFilesPrintHref(orgId, [ORG_FILE_KIND_OWNER_ID])}
+                  target="_blank"
+                  rel="noopener"
+                  className="inline-flex min-h-[40px] items-center gap-1.5 self-start rounded-lg border border-brand px-3 text-xs font-bold text-brand hover:bg-brand/5"
+                >
+                  <Printer size={14} />
+                  確認書類を印刷（A4縦・中央に配置）
+                </a>
+              </>
+            ) : (
+              <p className={HINT_CLASS}>確認書類は、会社・機関を登録したあとに編集画面から添付できます。</p>
+            )}
+          </div>
         </div>
         </OrgTabPanel>
 
@@ -2267,14 +2582,13 @@ function IntakeSection({
                 {/* 計算の内容を文章にしたもの。申請書の別紙や入管への説明にそのまま貼れる。
                     自動で作った文を手で直せる（直した文は所属機関に保存され、以後はその文を使う）。
                     詳細表示のときも直して保存できる（現在の入居人数で書いている機関などに合わせる） */}
-                {lodgingCalcNote(lodging) && (
-                  <LodgingCalcNoteBox
-                    auto={lodgingCalcText(lodging)}
-                    note={lodging.calc_note ?? ""}
-                    canEdit
-                    onChange={(calc_note) => setLodging(i, { calc_note })}
-                  />
-                )}
+                {/* 自動の文が作れないとき（家賃も上限も未入力）でも、手で書けるように枠は出しておく */}
+                <LodgingCalcNoteBox
+                  auto={lodgingCalcText(lodging)}
+                  note={lodging.calc_note ?? ""}
+                  canEdit
+                  onChange={(calc_note) => setLodging(i, { calc_note })}
+                />
               </>
             )}
             {!locks.detail && intake.lodgings.length > 1 && (
@@ -2324,7 +2638,8 @@ function IntakeSection({
         </div>
         </OrgTabPanel>
         <OrgTabPanel tab="docs">
-        <p className={GROUP_CLASS}>協力確認書の提出（提出先・提出日・確認方法）</p>
+        {/* 申請書に貼る情報のフリー欄から #council で開いたときの移動先 */}
+        <p id="council" className={`${GROUP_CLASS} scroll-mt-20`}>協力確認書の提出（提出先・提出日・確認方法）</p>
         <p className={HINT_CLASS}>
           提出先・提出日・確認方法（メール／提出した書面の控え／その他）を分けて記録します。複数ある場合は「＋提出を追加」で行を足してください。協議会の加入通知書などがある場合はコピーをもらってください。
         </p>
@@ -2662,7 +2977,7 @@ function CouncilSubmissionRows({
               <input
                 value={row.to}
                 onChange={(e) => setRow(i, { to: e.target.value })}
-                placeholder="例: 農業特定技能協議会"
+                placeholder="例: 熊本県八代市"
                 className="min-h-[40px] w-full rounded-xl border border-border bg-background px-3 text-sm focus:border-brand focus:outline-none"
               />
             </label>
@@ -3040,6 +3355,7 @@ function LodgingCalcNoteBox({
       </div>
       {editing ? (
         <textarea
+          placeholder="例: 自己所有物件（築年数が古く耐用年数を過ぎているため、家賃は近隣の相場をもとに設定）。家賃 1人あたり 月額 15,000円"
           value={text}
           onChange={(e) => onChange(e.target.value)}
           rows={4}
@@ -3047,8 +3363,13 @@ function LodgingCalcNoteBox({
           aria-label="計算内容の説明"
           className="w-full rounded-lg border border-border bg-surface px-2.5 py-2 text-xs leading-relaxed focus:border-brand focus:outline-none"
         />
-      ) : (
+      ) : text ? (
         <p className="whitespace-pre-wrap text-xs leading-relaxed">{text}</p>
+      ) : (
+        <p className="text-xs leading-relaxed text-muted">
+          家賃（1人あたり）か本人から徴収する上限を入れると自動で文ができます（最大入居人数も入れると按分の式が入ります）。
+          「文章を編集」で直接書くこともできます（総費用・耐用年数は入れなくても保存できます）。
+        </p>
       )}
       {canEdit && (
         <div className="flex flex-wrap items-center gap-2">

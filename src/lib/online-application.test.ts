@@ -117,6 +117,105 @@ describe("buildOnlineApplication", () => {
   const all = sections.flatMap((s) => s.items);
   const get = (label: string) => all.find((i) => i.label === label);
 
+  it("雇用契約を3年で結んだら、終期は3年後の前日・希望する在留期間は3年", () => {
+    const in3 = { ...input, planDates: { es: "2024-05-15", eeYears: "3" } };
+    const items = buildOnlineApplication(in3, buildApplicationCopyGroups(in3)).flatMap((s) => s.items);
+    const g = (label: string) => items.find((i) => i.label === label);
+    expect(g("特定技能雇用契約 (1)雇用契約期間(終期)")?.value).toBe("20270514");
+    expect(g("希望する在留期間")?.value).toBe("3年");
+    // 2年（既定）のときは終期は2年後の前日
+    expect(get("特定技能雇用契約 (1)雇用契約期間(終期)")?.value).toBe("20260514");
+  });
+
+  it("特定活動への資格変更は、希望する在留期間を6月にする", () => {
+    const tk = { ...input, desiredStatus: "特定活動", appType: "変更", planDates: { es: "2024-05-15", eeYears: "3" } };
+    const items = buildOnlineApplication(tk, buildApplicationCopyGroups(tk)).flatMap((s) => s.items);
+    expect(items.find((i) => i.label === "希望する在留期間")?.value).toBe("6月");
+  });
+
+  it("認定申請は認定の申請書の番号・順で出す（身分事項1〜21・区分V 23〜34）", () => {
+    const ni = { ...input, appType: "認定", worker: { ...input.worker, relatives_in_japan: "有", relatives: [{ name: "Tran Van A", birth: "1990-01-02", workplace: "ABC", residence_card_no: "ab12345678cd", lives_together: "同居" } as never] } };
+    const secs = buildOnlineApplication(ni, buildApplicationCopyGroups(ni));
+    expect(secs.map((s) => s.title)).toEqual([
+      "申請人等作成用 1（1〜21 身分事項）", "申請人等作成用 2・3 V（23〜34 技能水準・日本語・職歴など）", "取次者",
+      "所属機関等作成用 1・2 V（2 特定技能雇用契約 2.1〜2.42）", "所属機関等作成用 2〜4 V（3 特定技能所属機関 3.1〜3.57）",
+      "所属機関等作成用 4 V（4 1号特定技能外国人支援計画 4.1〜4.16）", "所属機関等作成用 4 V（5 登録支援機関 5.1〜5.16）", "受領方法等・フリー欄",
+    ]);
+    const items = secs.flatMap((s) => s.items);
+    const g = (label: string) => items.find((i) => i.label === label);
+    expect(secs[0].items.map((i) => i.no).filter(Boolean).slice(0, 22)).toEqual([
+      "1", "2", "3", "4", "5", "6", "7", "8", "9.1", "9.2", "9.3", "9.4", "9.5", "9.6", "10.1", "10.2", "11", "12", "13.1", "14.1", "14.2", "15",
+    ]);
+    expect(g("入国予定年月日")?.value).toBe("２０２４年５月１５日");
+    // エクセルの認定申請書の書き方: 連絡先は所属機関、入国目的は特定技能（1号）、福岡空港、ベトナムはハノイ
+    expect(g("日本における連絡先 居住地")?.value).toBe("熊本県八代市郡築三番町１７５番地２");
+    expect(g("日本における連絡先 電話番号")?.value).toBe("0965370901");
+    expect(g("入国目的")?.value).toBe("Ｖ「特定技能（1号）」");
+    expect(g("上陸予定港")?.value).toBe("福岡空港");
+    expect(g("査証申請予定地")?.value).toBe("HA NOI - VIET NAM");
+    expect(g("過去の出入国歴 有無")?.value).toBe("有");
+    expect(g("良好に修了したことの証明")?.no).toBe("25");
+    expect(g("滞在予定期間(年数)")?.value).toBe("2");
+    expect(g("犯罪を理由とする処分を受けたことの有無")?.no).toBe("19");
+    expect(g("在日親族及び同居者 有無")?.no).toBe("21.1");
+    expect(g("同居予定の有無")).toMatchObject({ no: "21.6", value: "有" });
+    expect(g("技能水準 評価区分")?.no).toBe("23.1");
+    expect(g("日本語能力 評価区分")?.no).toBe("24.1");
+    expect(g("申請時における特定技能1号での通算在留期間(年数)")?.no).toBe("26.1");
+    expect(g("保証金の徴収・財産管理・違約金等の支払契約の有無")).toMatchObject({ no: "27.1", value: "無" });
+    expect(g("本邦において定期的に負担する費用について合意していることの有無")).toMatchObject({ no: "30", value: "有" });
+    expect(g("職歴 入社 年月01")?.no).toBe("33.1");
+    expect(items.find((i) => i.no === "34.1〜34.6")?.skip).toBe(true);
+    expect(items.find((i) => i.no === "3.44〜3.57")?.skip).toBe(true);
+    expect(items.find((i) => i.no === "4.1")?.label).toContain("在留資格認定証明書の交付申請前");
+    expect(items.find((i) => i.no === "2.39")?.label).toBe("(14)取次機関 国・地域");
+    // 変更・更新の画面の項目（現に有する在留資格・希望する在留期間など）は出さない
+    expect(g("現に有する在留資格")).toBeUndefined();
+    expect(g("希望する在留期間")).toBeUndefined();
+  });
+
+  it("更新申請は更新の申請書の番号で出す（出生地・希望する在留資格は無く、支援計画は14項目）", () => {
+    const ko = { ...input, appType: "更新" };
+    const secs = buildOnlineApplication(ko, buildApplicationCopyGroups(ko));
+    expect(secs[0].title).toBe("申請人等作成用 1（1〜16 身分事項）");
+    const items = secs.flatMap((s) => s.items);
+    const g = (label: string) => items.find((i) => i.label === label);
+    expect(g("出生地")).toBeUndefined();
+    expect(g("希望する在留資格")).toBeUndefined();
+    expect(g("配偶者の有無")?.no).toBe("5");
+    expect(g("職業")?.no).toBe("6");
+    expect(g("本国における居住地")?.no).toBe("7");
+    expect(g("住居地")?.no).toBe("8");
+    expect(g("電話番号")?.no).toBe("9");
+    expect(g("希望する在留期間")?.no).toBe("13");
+    expect(g("更新の理由")?.no).toBe("14");
+    expect(items.find((i) => i.no === "29")?.skip).toBe(true);
+    const plan = secs.find((s) => s.title.startsWith("所属機関等作成用 4 V（4"))!.items;
+    expect(plan).toHaveLength(14);
+    expect(plan[0]).toMatchObject({ no: "4.1" });
+    expect(plan[0].label).toMatch(/^\(1\)出入国時に港又は飛行場への送迎/);
+    expect(plan[13].no).toBe("4.14");
+  });
+
+  it("特定活動（移行準備）の変更申請は区分U（特定活動）の画面で出す", () => {
+    const tk = { ...input, desiredStatus: "特定活動", appType: "変更" };
+    const secs = buildOnlineApplication(tk, buildApplicationCopyGroups(tk));
+    expect(secs.map((s) => s.title)).toEqual([
+      "身分事項（1〜16）", "区分U（特定活動）申請人に関する情報等（17〜27）", "取次者", "所属機関に関する情報等（1〜8）", "受領方法等・フリー欄",
+    ]);
+    const items = secs.flatMap((s) => s.items);
+    const g = (label: string) => items.find((i) => i.label === label);
+    expect(g("変更の理由")?.value).toBe("「特定技能１号」への移行準備のため");
+    expect(g("活動内容")).toMatchObject({ no: "17.1", value: "「特定技能１号」への移行準備" });
+    expect(g("具体的な在留目的")?.value).toContain("就労予定の受入機関");
+    expect(g("契約の形態")?.value).toBe("雇用");
+    expect(g("就労又は就学予定期間")?.value).toBe("6");
+    expect(g("勤務先、所属機関又は通学先 (1)名称")?.value).toBe("有限会社國崎青果");
+    expect(g("(5)電話番号")?.value).toBe("0965370901");
+    expect(g("フリー欄（協力確認書）")?.skip).toBe(true);
+    expect(items.find((i) => i.no === "2.1")).toBeUndefined();
+  });
+
   it("画面の順に8つの欄に分かれる", () => {
     expect(sections.map((s) => s.title)).toEqual([
       "身分事項（1〜16）", "区分V（18〜28・職歴）", "取次者", "特定技能雇用契約（2.1〜2.42）", "特定技能所属機関（3.1〜3.43）", "1号特定技能外国人支援計画（4.1〜4.16）", "登録支援機関（5.1〜5.16）", "受領方法等・フリー欄",
@@ -221,10 +320,18 @@ describe("buildOnlineApplication", () => {
     expect(s4.flatMap((s) => s.items).find((i) => i.no === "2.5")?.value).toBe("農林漁業従事者");
     expect(industryFieldChoice("農業／畜産農業全般")).toBe("農業分野");
     expect(industryFieldChoice("")).toBe("");
-    // 取次者: 申請準備の申請取次士を優先。無ければ登録支援機関の申請取次者
-    expect(get("取次者(オンラインシステム利用者) (1)氏名")?.value).toBe("秋吉　伽恋");
-    const s3 = buildOnlineApplication({ ...input, agentName: "野口 明菜" }, buildApplicationCopyGroups(input));
-    expect(s3.flatMap((s) => s.items).find((i) => i.label === "取次者(オンラインシステム利用者) (1)氏名")?.value).toBe("野口　明菜");
+    // 取次者: 申請準備の申請取次士。未定なら空欄にしてエラーを出す（登録支援機関の取次者で埋めない）
+    const agentItem = (extra: Record<string, unknown>) =>
+      buildOnlineApplication({ ...input, ...extra }, buildApplicationCopyGroups(input))
+        .flatMap((s) => s.items)
+        .find((i) => i.label === "取次者(オンラインシステム利用者) (1)氏名");
+    expect(get("取次者(オンラインシステム利用者) (1)氏名")).toMatchObject({ value: "" });
+    expect(get("取次者(オンラインシステム利用者) (1)氏名")?.error).toContain("申請取次士が未定");
+    expect(agentItem({ agentName: "野口 明菜" })?.value).toBe("野口　明菜");
+    expect(agentItem({ agentName: "野口 明菜" })?.error).toBeUndefined();
+    // 本人申請のときは登録支援機関の申請取次者
+    expect(agentItem({ selfApply: true })?.value).toBe("秋吉　伽恋");
+    expect(agentItem({ selfApply: true })?.error).toBeUndefined();
   });
 
   it("2.7・2.8 所定労働時間は小数点以下を切り捨て、注意書きを出す", () => {
@@ -331,7 +438,8 @@ describe("buildOnlineApplication", () => {
     expect(get("(7)登録年月日")?.value).toBe("20210324");
     expect(get("(4)電話番号")?.value).toBe("05088904000");
     expect(get("申請対象者の住居地（都道府県）")?.value).toBe("熊本県");
-    expect(get("フリー欄（協力確認書）")?.value).toContain("八代市長");
+    // 國崎青果は提出先が多いので、別紙の添付ファイルのとおりと書く
+    expect(get("フリー欄（協力確認書）")?.value).toContain("添付ファイルのとおり");
     // 通知送信用メールアドレスはオンラインシステムの利用者（取次者）のメール
     expect(get("通知送信用メールアドレス")?.value).toBe("thanhktc2017.visa@gmail.com");
   });
@@ -358,10 +466,56 @@ describe("buildOnlineApplication", () => {
     expect(mail.find((i) => i.label === "受領官署")).toMatchObject({ value: "", skip: true });
   });
 
+  it("認定申請は認定証明書の受領方法をメールか郵送から選び、受領官署は選ばない", () => {
+    const items = (w: Partial<typeof input.worker>) =>
+      buildOnlineApplication({ ...input, appType: "認定", worker: { ...input.worker, ...w } }, buildApplicationCopyGroups(input)).flatMap(
+        (s) => s.items,
+      );
+    const blank = items({});
+    expect(blank.find((i) => i.label === "在留カードの受領方法")).toBeUndefined();
+    const method = blank.find((i) => i.label === "在留資格認定証明書の受領方法");
+    expect(method?.edit).toEqual({ target: "worker", column: "card_receipt_method", options: ["メール", "郵送"] });
+    expect(items({ card_receipt_method: "メール" }).find((i) => i.label === "在留資格認定証明書の受領方法")?.value).toBe("メール");
+    // 認定の画面には受領官署・申請対象者の住居地の欄は無い
+    expect(blank.find((i) => i.label === "受領官署")).toBeUndefined();
+    expect(blank.find((i) => i.label === "申請対象者の住居地（都道府県）")).toBeUndefined();
+    expect(cardReceiptLabel("メール")).toBe("受領 メール");
+  });
+
   it("画面で選ぶ項目は値が空で案内が出る", () => {
     const i = get("在日親族及び同居者 有無");
     expect(i).toMatchObject({ no: "16.1", value: "" });
     expect(onlineSectionText(sections[0])).toContain("16.1 在日親族及び同居者 有無: 未登録");
     expect(onlineSectionText(sections[0])).toContain("2 生年月日: 19940710");
+  });
+});
+
+describe("councilFreeItem（フリー欄・協力確認書）", () => {
+  it("所属機関で協力確認書の提出が未入力なら「無」にせずエラーにして、登録画面へのボタンを出す", async () => {
+    const { councilFreeItem } = await import("./online-application");
+    const none = councilFreeItem("株式会社さくら", "o2", [], undefined);
+    expect(none.value).toBe("");
+    expect(none.error).toContain("未入力");
+    expect(none.link?.href).toBe("/organizations/o2#council");
+    const half = councilFreeItem("株式会社さくら", "o2", [{ to: "八代市", on: "2026-04-01" }], []);
+    expect(half.error).toContain("（２）住居地");
+    expect(half.error).not.toContain("（１）");
+  });
+  it("有限会社國崎青果は別紙の添付ファイルのとおりと書き、PDFのダウンロードを案内する", async () => {
+    const { councilFreeItem } = await import("./online-application");
+    const it1 = councilFreeItem("有限会社國崎青果", "o1", [{ to: "八代市", on: "2026-04-01" }], []);
+    expect(it1.value).toBe(
+      "１　有\n２（１）有、所属機関等作成用3 V(別紙）協力確認書の添付ファイルのとおり\n（２）有、所属機関等作成用3 V(別紙）協力確認書の添付ファイルのとおり",
+    );
+    expect(it1.link?.href).toBe("/organizations/o1/council/print?form=3v");
+    expect(it1.value.length).toBeLessThanOrEqual(300);
+  });
+  it("ほかの所属機関はこれまでどおり。300文字を超えたら知らせる", async () => {
+    const { councilFreeItem } = await import("./online-application");
+    expect(councilFreeItem("株式会社さくら", "o2", [{ to: "八代市", on: "2026-04-01" }], [{ to: "八代市", on: "2026-04-01" }]).error).toBeUndefined();
+    const many = Array.from({ length: 20 }, (_, i) => ({ to: `（第${i}営業所）熊本県八代市`, on: "2026-04-01" }));
+    const over = councilFreeItem("株式会社さくら", "o2", many, many);
+    expect(over.error).toContain("300文字を超えています");
+    expect(over.link?.href).toBe("/organizations/o2/council/print?form=3v");
   });
 });

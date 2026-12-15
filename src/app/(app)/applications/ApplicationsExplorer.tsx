@@ -78,7 +78,7 @@ import { ExtraRequestBoard } from "./ExtraRequestBoard";
 import { PostApplyBoard } from "./PostApplyBoard";
 import { listPostApplyEntries } from "@/lib/supabase/queries/application-prep";
 import { openPostApplyCount, type PostApplyEntry } from "@/lib/post-apply";
-import { listAllExtraRequests } from "@/lib/supabase/queries/extra-requests";
+import { listAllExtraRequests, listSupplementMails, registerSupplementRequestsFromMails } from "@/lib/supabase/queries/extra-requests";
 import { countOpenExtraRequests } from "@/lib/extra-request-alerts";
 import { listAllPlanDates, type PlanDatesSummary } from "@/lib/supabase/queries/plan-dates";
 import { employmentStartForApplication, planDatesByWorker } from "@/lib/application-employment-start";
@@ -342,7 +342,13 @@ export function ApplicationsExplorer({
   const [extraRequests, setExtraRequests] = useState<ApplicationExtraRequest[]>([]);
   useEffect(() => {
     let cancelled = false;
-    listAllExtraRequests(createClient())
+    // 前に届いた追完依頼のメールで、まだ登録していないものを追加資料の依頼として登録してから読む
+    // （登録できない人・0083 未適用でも、一覧は読む）
+    const supabase = createClient();
+    listSupplementMails(supabase)
+      .then((mails) => registerSupplementRequestsFromMails(supabase, mails))
+      .catch(() => [])
+      .then(() => listAllExtraRequests(supabase))
       .then((rows) => {
         if (!cancelled) setExtraRequests(rows);
       })
@@ -443,12 +449,16 @@ export function ApplicationsExplorer({
 
   const filtered = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
+    // 所属機関名は「井上農園」「㈲井上」など空白・全角半角の違いがあっても見つかるよう、そろえて比べる
+    const norm = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[\s　]/g, "");
+    const kwNorm = norm(kw);
     const matchesKeyword = (a: Application) =>
       !kw ||
       a.name.toLowerCase().includes(kw) ||
       a.applicationNumber.toLowerCase().includes(kw) ||
       a.applicationContent.toLowerCase().includes(kw) ||
-      a.assignee.toLowerCase().includes(kw);
+      a.assignee.toLowerCase().includes(kw) ||
+      (!!kwNorm && norm(a.organizationName ?? "").includes(kwNorm));
     // 担当者絞り込み: 一覧の担当者の欄（担当者（申請準備））に一致する案件のみ
     const matchesTantou = (a: Application) => matchesApplicationTantou(tantouFilter, tantouOf(a));
 
@@ -654,7 +664,7 @@ export function ApplicationsExplorer({
         <input
           value={keyword}
           onChange={(e) => setKeyword(e.target.value)}
-          placeholder="氏名・申請番号・申請内容・申請取次士で検索"
+          placeholder="氏名・所属機関・申請番号・申請内容・申請取次士で検索"
           className="w-full rounded-xl border border-border bg-surface py-3 pl-10 pr-3 text-sm focus:border-brand focus:outline-none"
         />
       </div>
@@ -995,7 +1005,7 @@ export function ApplicationsExplorer({
                     className="mt-1"
                   />
                   {/* 在留カードの受領方法（申請準備の詳細で選んだもの） */}
-                  <ReceiptMethodBadge method={receiptMethodOf(a)} className="mt-1" />
+                  <ReceiptMethodBadge method={receiptMethodOf(a)} changedOn={a.cardReceiptChangedOn} className="mt-1" />
                   {a.residenceExpiryAtApply && (
                     <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
                       申請時在留期限 {a.residenceExpiryAtApply}
@@ -1217,7 +1227,7 @@ export function ApplicationsExplorer({
                           showApplicant={!isRenewalPlaceholder(a)}
                           className="mt-1 font-normal"
                         />
-                        <ReceiptMethodBadge method={receiptMethodOf(a)} className="mt-1" />
+                        <ReceiptMethodBadge method={receiptMethodOf(a)} changedOn={a.cardReceiptChangedOn} className="mt-1" />
                         {a.workerId && (
                           <span
                             className="mt-1 block"
@@ -1405,7 +1415,7 @@ export function ApplicationsExplorer({
         title="許可済みにします"
         message={
           approveTarget
-            ? `${approveTarget.name} さんの申請（${approveTarget.applicationNumber || "申請番号未登録"}）を許可済みにします。在留カード受け取り待ちに移り、在留許可日は今日（${TODAY}）で入ります。詳細画面であとから直せます。`
+            ? `${approveTarget.name} さんの申請（${approveTarget.applicationNumber || "申請番号未登録"}）を許可済みにします。在留カード受け取り待ちに移ります。在留許可日は、在留カードを受け取ったら申請詳細の「許可情報」で入れてください。`
             : ""
         }
         confirmLabel="許可済みにする"

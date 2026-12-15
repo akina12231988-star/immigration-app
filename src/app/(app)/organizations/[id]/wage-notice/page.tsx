@@ -3,9 +3,8 @@ import { createClient } from "@/lib/supabase/server";
 import { getMyProfile } from "@/lib/supabase/queries/profiles";
 import { getOrganization, getOrgRoster, getOrgUnderReviewWorkers } from "@/lib/supabase/queries/organizations";
 import { listUnderReviewWorkerIdSet } from "@/lib/supabase/queries/applications";
-import { listWorkersForBilling } from "@/lib/supabase/queries/workers";
+import { billedWorkerIdsThisMonth } from "@/lib/supabase/queries/billed-workers";
 import { splitCurrentRoster } from "@/lib/org-roster-groups";
-import { currentMonth, summarizeMonthlyBilling } from "@/lib/monthly-billing";
 import { pickWageNoticeWorkers, wageNoticeExcluded } from "@/lib/wage-notice";
 import { CUSTODIAN_INFO } from "@/lib/custody";
 import { todayStr } from "@/lib/ssw/calc";
@@ -68,24 +67,4 @@ export default async function OrganizationWageNoticePage({ params }: { params: P
       }}
     />
   );
-}
-
-// 今月の請求書作成の名簿で、この機関の行に載る人のID（請求書作成とまったく同じ判定を使う）。
-// 当月中に退職・転職して出ていった人の行（退職精算）は在籍中ではないので除く。
-// 取れないときは空（在籍中・審査中の判定だけで名簿を作る）
-async function billedWorkerIdsThisMonth(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  organizationId: string,
-  today: string,
-): Promise<Set<string>> {
-  try {
-    const workers = await listWorkersForBilling(supabase);
-    const billing = summarizeMonthlyBilling(workers, [], currentMonth(today));
-    const org = billing.orgs.find((o) => o.organizationId === organizationId);
-    return new Set(
-      (org?.rows ?? []).filter((r) => !r.leftThisMonth && !r.transferredOut).map((r) => r.worker.id),
-    );
-  } catch {
-    return new Set();
-  }
 }

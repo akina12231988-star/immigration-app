@@ -1,6 +1,8 @@
+import { normalizeStampFeeCollection } from "@/lib/stamp-fee-collection";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { monthEnd } from "@/lib/sales";
 import { UNDER_REVIEW_STATUSES } from "@/lib/renewal-filter";
+import { dropHiddenPermits } from "@/lib/visa-history";
 import type {
   Application,
   ApplicationContent,
@@ -46,6 +48,8 @@ function toApplication(row: RowWithRefs): Application {
     noticeImageUrl: row.notice_image_url ?? undefined,
     residenceCardImageUrl: row.residence_card_image_url ?? undefined,
     approvalDate: row.approval_date ?? undefined,
+    stampFeeAmount: row.stamp_fee_amount ?? null,
+    stampFeeCollection: normalizeStampFeeCollection(row.stamp_fee_collection),
     receiptScheduledOn: row.receipt_scheduled_on ?? undefined,
     receiptReason: row.receipt_reason ?? undefined,
     grantedCardNo: row.granted_card_no ?? undefined,
@@ -56,6 +60,7 @@ function toApplication(row: RowWithRefs): Application {
     visaAtGrant: row.visa_at_grant ?? undefined,
     reportOrgHonorific: (row.report_org_honorific as OrgHonorific) ?? "御中",
     cardReceivedOn: row.card_received_on ?? undefined,
+    cardReceiptChangedOn: row.card_receipt_changed_on ?? undefined,
     withdrawnOn: row.withdrawn_on ?? undefined,
     approvalReported: row.approval_reported ?? false,
     lineReported: row.line_reported,
@@ -83,6 +88,9 @@ function toRowPatch(patch: Partial<Application>): Record<string, unknown> {
   if (patch.notionSynced !== undefined) row.notion_synced = patch.notionSynced;
   if (patch.approved !== undefined) row.approved = patch.approved;
   if (patch.approvalDate !== undefined) row.approval_date = patch.approvalDate ?? null;
+  if ("stampFeeAmount" in patch) row.stamp_fee_amount = patch.stampFeeAmount ?? null;
+  // 本人負担の収入印紙代の受け取り（0247）。直したときだけ送る
+  if (patch.stampFeeCollection !== undefined) row.stamp_fee_collection = patch.stampFeeCollection;
   if (patch.method !== undefined) row.method = patch.method;
   if (patch.emailLink !== undefined) row.email_link = patch.emailLink;
   // オンライン申請の受付メールの内容（0205）。値を入れたときだけ送る
@@ -105,7 +113,9 @@ function toRowPatch(patch: Partial<Application>): Record<string, unknown> {
   if ("employmentStartOn" in patch) row.employment_start_on = patch.employmentStartOn ?? null;
   if (patch.visaAtGrant !== undefined) row.visa_at_grant = patch.visaAtGrant;
   if (patch.reportOrgHonorific !== undefined) row.report_org_honorific = patch.reportOrgHonorific;
-  if (patch.cardReceivedOn !== undefined) row.card_received_on = patch.cardReceivedOn ?? null;
+  // 在留カード受領の取り消しで null に戻せるよう、キーの存在で判定する
+  if ("cardReceivedOn" in patch) row.card_received_on = patch.cardReceivedOn ?? null;
+  if ("cardReceiptChangedOn" in patch) row.card_receipt_changed_on = patch.cardReceiptChangedOn ?? null;
   // 取下げの取り消しで null に戻せるよう、キーの存在で判定する
   if ("withdrawnOn" in patch) row.withdrawn_on = patch.withdrawnOn ?? null;
   if (patch.approvalReported !== undefined) row.approval_reported = patch.approvalReported;
@@ -195,6 +205,53 @@ export async function listPermitContentsByMonth(
   return out;
 }
 
+// 対象月に許可が下りた申請の、許可のときに入れた収入印紙代（worker_id → 円。未入力は null）。
+// 請求書作成の当月許可者リストの「許可の明細」に使う。0213 未適用なら null を返す（列が無い）
+export async function listPermitStampFeesByMonth(
+  supabase: SupabaseClient,
+  month: string,
+): Promise<Record<string, number | null> | null> {
+  const { data, error } = await supabase
+    .from("immigration_applications")
+    .select("worker_id, stamp_fee_amount, granted_permit_date")
+    .gte("granted_permit_date", `${month}-01`)
+    .lte("granted_permit_date", monthEnd(`${month}-01`))
+    .order("granted_permit_date", { ascending: false });
+  if (error) return null;
+  const out: Record<string, number | null> = {};
+  for (const r of ((data as { worker_id: string | null; stamp_fee_amount: number | null }[] | null) ?? [])) {
+    if (!r.worker_id || r.worker_id in out) continue;
+    out[r.worker_id] = r.stamp_fee_amount ?? null;
+  }
+  return out;
+}
+
+// 対象月に許可が下りた申請（worker_id → 申請ID・申請内容・印紙代）。
+// 請求書作成の当月許可者リストで印紙代をその場で入れて保存するのに使う。0213 未適用なら null
+export interface PermitStampApp {
+  appId: string;
+  content: string;
+  amount: number | null;
+}
+export async function listPermitStampAppsByMonth(
+  supabase: SupabaseClient,
+  month: string,
+): Promise<Record<string, PermitStampApp> | null> {
+  const { data, error } = await supabase
+    .from("immigration_applications")
+    .select("id, worker_id, content, stamp_fee_amount, granted_permit_date")
+    .gte("granted_permit_date", `${month}-01`)
+    .lte("granted_permit_date", monthEnd(`${month}-01`))
+    .order("granted_permit_date", { ascending: false });
+  if (error) return null;
+  const out: Record<string, PermitStampApp> = {};
+  for (const r of ((data as { id: string; worker_id: string | null; content: string | null; stamp_fee_amount: number | null }[] | null) ?? [])) {
+    if (!r.worker_id || r.worker_id in out) continue;
+    out[r.worker_id] = { appId: r.id, content: r.content ?? "", amount: r.stamp_fee_amount ?? null };
+  }
+  return out;
+}
+
 // 審査中（申請済みでまだ許可も取下げもされていない）の申請がある外国人のID一覧。
 // 外国人詳細の「在留更新の対応状況」が審査中になっていなくても、
 // 入管申請の記録から審査中と分かるようにする（請求書作成の期限切れ表示で使う）
@@ -250,14 +307,21 @@ export interface GrantedPermit {
 
 // 申請一覧の許可欄のほかに、外国人詳細の「在留資格の履歴」で手で入れた分（worker_visa_history・0138）と
 // 在留カードを書き換える前の記録（worker_card_history・0137）も、対象月の時点の在留資格を割り出すのに使う。
-// どちらかのテーブルが無い環境でも落とさない（読めなかった分は無しとして扱う）
-export async function listPermitHistoryExtras(supabase: SupabaseClient): Promise<GrantedPermit[]> {
+// どちらかのテーブルが無い環境でも落とさない（読めなかった分は無しとして扱う）。
+// 在留資格の履歴で「削除」した印（hidden・0153）の行は許可として返さず、hidden に分けて返す
+async function readPermitHistoryExtras(
+  supabase: SupabaseClient,
+): Promise<{ permits: GrantedPermit[]; hidden: GrantedPermit[] }> {
   const [manual, cards] = await Promise.all([
+    // hidden（0153）が未適用でも読めるよう select("*")
     supabase
       .from("worker_visa_history")
-      .select("worker_id, permit_date, status, kind")
+      .select("*")
       .then(
-        (r) => (r.error ? [] : ((r.data as { worker_id: string; permit_date: string; status: string | null; kind: string | null }[] | null) ?? [])),
+        (r) =>
+          r.error
+            ? []
+            : ((r.data as { worker_id: string; permit_date: string; status: string | null; kind: string | null; hidden?: boolean | null }[] | null) ?? []),
         () => [],
       ),
     supabase
@@ -272,14 +336,29 @@ export async function listPermitHistoryExtras(supabase: SupabaseClient): Promise
         () => [],
       ),
   ]);
-  return [
-    ...manual
-      .filter((r) => r.worker_id && r.permit_date)
-      .map((r) => ({ workerId: r.worker_id, permitDate: r.permit_date, visa: r.status ?? "", content: r.kind ?? "" })),
-    ...cards
-      .filter((r) => r.worker_id && r.residence_permit_date)
-      .map((r) => ({ workerId: r.worker_id, permitDate: r.residence_permit_date, visa: r.residence_status ?? "", content: "" })),
-  ];
+  const toPermit = (r: (typeof manual)[number]): GrantedPermit => ({
+    workerId: r.worker_id,
+    permitDate: r.permit_date,
+    visa: r.status ?? "",
+    content: r.kind ?? "",
+  });
+  const valid = manual.filter((r) => r.worker_id && r.permit_date);
+  return {
+    permits: [
+      ...valid.filter((r) => r.hidden !== true).map(toPermit),
+      ...cards
+        .filter((r) => r.worker_id && r.residence_permit_date)
+        .map((r) => ({ workerId: r.worker_id, permitDate: r.residence_permit_date, visa: r.residence_status ?? "", content: "" })),
+    ],
+    hidden: valid.filter((r) => r.hidden === true).map(toPermit),
+  };
+}
+
+// 在留許可の履歴（申請一覧の許可欄＋手で入れた履歴＋在留カードの記録）から、
+// 在留資格の履歴で「削除」した許可を外したもの。対象月の時点の在留資格を割り出すのに使う
+export async function listPermitHistory(supabase: SupabaseClient): Promise<GrantedPermit[]> {
+  const [granted, extras] = await Promise.all([listGrantedPermits(supabase), readPermitHistoryExtras(supabase)]);
+  return dropHiddenPermits([...granted, ...extras.permits], extras.hidden);
 }
 
 export async function listGrantedPermits(

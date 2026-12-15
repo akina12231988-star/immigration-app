@@ -103,6 +103,8 @@ export interface Organization {
   address: string;
   postal_code?: string; // 郵便番号（数字7桁・ハイフンなし。住所のテープ印刷に使う。0184 未適用なら undefined）
   main_industry?: string; // 業種 主たる業種（オンライン申請 3.4 のプルダウンの表記。0189 未適用なら undefined）
+  logo_path?: string | null; // ロゴマーク画像の保存先（0221。app-files の org-icons/）
+  rep_photo_path?: string | null; // 代表者の顔写真の保存先（0221）
   contact: string;
   corporate_no: string; // 法人番号（13桁・法人でない場合は空）
   note: string;
@@ -126,6 +128,9 @@ export interface OrgFinancialYear {
   ordinary: string; // 経常損益
   net: string; // 純損益
   assets: string; // 純資産
+  // 個人事業主: 貸借対照表が無い（青色申告特別控除が10万円・白色申告など）。純資産（元入金）が書けないため、
+  // 税理士等の公的資格者による企業評価の書面が要る（定期報告書の証明書リストに自動で足す）
+  no_bs?: boolean;
 }
 
 // 一緒に働く日本人常勤職員（専従者）。定期報告の際に賃金台帳を提出する対象
@@ -161,6 +166,13 @@ export interface OrgLodging {
   calc_note?: string; // 計算内容の説明を手で直した文（空なら自動で作った文を使う）
 }
 
+// 新しく採用する人（新人）の時給（月給）の決まり。在留資格ごとに1行
+export interface OrgNewHireWage {
+  status: string; // 在留資格（共通 / 特定技能1号 / 特定技能2号 / 特定活動）
+  amount: string; // 時給（月給）。数字だけなら「1,100円」と出す。「1,000円（試用期間3か月）」のような文でもよい
+  note: string; // メモ（画面に出すだけ。所属機関へ送る文章には入れない）
+}
+
 // 申請種別ごとの売上明細の1行（freee販売に登録する内容の雛形）
 export interface OrgSalesItem {
   name: string; // 明細項目（例: 申請取次費用）
@@ -171,12 +183,18 @@ export interface OrgSalesItem {
 export type OrgSalesItems = Record<string, OrgSalesItem[]>;
 
 // 支援委託の状況。「支援委託中」と「特定技能1号の許可後に支援委託開始」は、
-// 委託を受けている特定技能所属機関としてカウントする（支援責任者の必要人数に影響する）
+// 委託を受けている特定技能所属機関としてカウントする（支援責任者の必要人数に影響する）。
+// 「見積書を発行」は見積書を出して返事を待っている会社、
+// 「見積書のみで終了」は見積書を出しただけで委託に至らなかった会社（記録として残す。どちらも委託には数えない）
+export const SUPPORT_CONTRACT_ESTIMATE_ISSUED = "見積書を発行";
+export const SUPPORT_CONTRACT_ESTIMATE_ONLY = "見積書のみで終了（委託に至らず）";
 export const SUPPORT_CONTRACT_STATUSES = [
+  SUPPORT_CONTRACT_ESTIMATE_ISSUED,
   "支援委託前",
   "特定技能1号の許可後に支援委託開始",
   "支援委託中",
   "支援委託終了",
+  SUPPORT_CONTRACT_ESTIMATE_ONLY,
 ] as const;
 export type SupportContractStatus = (typeof SUPPORT_CONTRACT_STATUSES)[number];
 
@@ -200,6 +218,7 @@ export interface OrganizationIntake {
   support_staff: string[]; // この機関の支援担当者（複数可・employees.name。支援責任者との兼任可）
   fiscal_kind: string; // 決算情報の区分（個人事業主 / 法人）
   support_fee: string; // 毎月の支援代（月額）
+  referral_fees?: string; // よく使う紹介手数料（円。「300000、250000」のように複数。1-16号を作るときに選ぶ）
   posting_note: string; // 求人で必須としている他条件（求人情報で注意喚起表示）
   posting_gensen: string; // 求人票に記載する源泉所得税（扶養0人・円。徴収しない会社は「なし」。求人票へ自動反映）
   posting_utility_cost: string; // 求人票に記載する水道光熱費（約・円）
@@ -228,6 +247,9 @@ export interface OrganizationIntake {
   job_overtime: string; // 所定時間外労働の有無（'' / 有 / 無）
   job_holiday_weekly: string; // 休日の定例日（毎週○曜日）
   job_holiday_other: string; // 休日のその他
+  job_holiday_irregular_unit: string; // 非定例日の単位（'' / 週 / 月。「週・月当たり○日」）
+  job_holiday_irregular_days: string; // 非定例日の日数（週・月当たり○日）
+  job_holiday_irregular_other: string; // 非定例日のその他
   job_wage_deduction: string; // 労使協定に基づく賃金支払時の控除（'' / 有 / 無）
   job_raise: string; // 昇給（'' / 有 / 無）
   job_raise_note: string; // 昇給の内容（有のとき）
@@ -248,11 +270,19 @@ export interface OrganizationIntake {
   ssw_insurance_burden: string; // 特定技能総合保険の負担（'' / 会社負担 / 外国人負担）
   sales_items: OrgSalesItems; // 申請種別ごとの売上明細（freee販売への登録内容）
   sales_items_custom: string[]; // 既定の明細ではなく、この機関だけの明細（sales_items）を使う申請種別
+  pay_system?: string; // 給与の形態（'' / 月給制 / 時給制）。申請準備の採用条件の確認で、時給か月給かを聞くのに使う
+  new_hire_wages?: OrgNewHireWage[]; // 新人の時給（月給）の決まり（在留資格ごと）。申請準備の採用条件の確認の文章に入れる
+  new_hire_housing?: string; // 社宅・寮の居住費用の決まり（例: 家賃 月2万円・光熱費は実費）。同上
+  stamp_fee_payer: string; // 収入印紙代（6,000円を超える場合）の負担の既定（'' / 本人負担 / 会社負担 / 会社立替）。申請準備で未選択のときに使う
   freee_case_url: string; // 案件のリンク（freee販売のこの機関の案件ページ。請求書作成の当月許可者リストの「案件」で開く）
   work_address: string; // 作業する住所（会社の住所と別の場合）
   work_contact: string; // 作業する住所の TEL・FAX
   rep_kana: string; // 代表者フリガナ
   rep_name: string; // 代表者役職・氏名
+  // 英字の名称・代表者（雇用契約書などの外国語版のひな形に置く。intake の jsonb に入るのでマイグレーション不要）
+  name_en?: string; // 会社の名称（英字）
+  rep_title_en?: string; // 代表者の役職（英字）
+  rep_name_en?: string; // 代表者の氏名（英字）
   capital: string; // 資本金（法人）
   fiscal_month: string; // 決算月（法人）
   staff_japanese: string; // 常勤職員数: 日本人
@@ -279,6 +309,8 @@ export interface OrganizationIntake {
   council_i18n?: Partial<Record<string, Record<string, string>>>;
   japanese_staff: OrgJapaneseStaff[]; // 一緒に働く日本人常勤職員
   officers: OrgOfficer[]; // 所属役員（法人）
+  // 1-11-1号 ３(1) 離職状況（定期報告書の画面で確定した人数。lib/resign-counts.ts）
+  resign_counts?: unknown;
 }
 
 // 就業の場所1件分（事業所名・所在地・連絡先）
@@ -511,6 +543,7 @@ export interface Worker {
   employment_start_on: string | null; // 雇用開始年月日（現在の所属機関のもの）
   org_employment_starts: WorkerOrgEmploymentStart[]; // 所属機関別の雇用開始日
   assigned_office: string; // 配属先営業所
+  employee_code?: string; // 所属機関の社員コード（0240。アプリの外国人ID worker_code とは別）
   residence_note: string; // 居住先（社宅・自分のアパート など）
   photo_path: string | null; // 顔写真（worker-files バケット）
   messenger_link: string; // Messenger グループ/個人リンク
@@ -539,6 +572,7 @@ export interface Worker {
   ssw_insurance_cancel_tracking_no?: string; // 解約手続きの郵送の追跡番号（0147）
   ssw_insurance_refund_amount?: number | null; // 解約金（返戻金・円。0147）
   ssw_insurance_refund_sales_no?: string; // 返戻金の売上No.（0147）
+  ssw_insurance_refund_paid_on?: string | null; // 解約金（返戻金）の振込日（0225）
   note: string;
   jobseeker_card?: JobseekerCardExtras; // 求職票だけで使う項目（0118）
   followups?: WorkerFollowups; // あとでやる手続きの宿題（転居手続き・国保/国民年金の加入。0119）
@@ -716,6 +750,8 @@ export interface WageDetail {
   fixed_ot_enabled: boolean; // 固定残業代があるか
   fixed_ot_amount: number; // 固定残業代（円）
   fixed_ot_hours: number; // 固定残業代に含む時間外労働の時間数
+  fixed_ot_name: string; // 固定残業代の手当の名前（1-6号別紙の (e)（　　手当）。例: 固定残業）
+  fixed_ot_over_hours: number; // この時間を超える時間外労働分の割増賃金は追加で支給（0 = 上の時間数と同じ）
   tax_spouse: boolean; // 源泉控除対象配偶者あり
   tax_dependents: number; // 扶養親族等の数（人）
   social_enabled: boolean; // 社会保険（健康保険・厚生年金）に加入する
@@ -842,7 +878,10 @@ export interface ImmigrationApplicationRow {
   notion_synced: boolean;
   approved: boolean;
   approval_date: string | null;
+  stamp_fee_amount?: number | null; // 許可のときにかかった収入印紙代（円。0213 未適用なら undefined）
+  stamp_fee_collection?: unknown; // 本人負担の収入印紙代を受け取った記録（jsonb。0247 未適用なら undefined）
   card_received_on: string | null;
+  card_receipt_changed_on?: string | null; // 在留カードの受け取りを郵送から窓口へ変更した日（0224 未適用なら undefined）
   withdrawn_on: string | null;
   approval_reported: boolean;
   receipt_image_url: string | null;
@@ -1247,3 +1286,53 @@ export type CustodyInput = Omit<
   CustodyRecord,
   "id" | "status" | "holder" | "held_since" | "returned_on" | "created_by" | "created_at" | "updated_at"
 >;
+
+// ---- 定期報告書（3-6号）のための賃金台帳の入力（0236_periodic_report.sql） ----
+
+// 賃金台帳の項目を3-6号のどの欄に集計するか。
+// 支給の項目（基本給など〜家族手当）は「（4）きまって支給する現金給与額」に入り、
+// 超過労働給与・通勤・精皆勤・家族はそれぞれ「うち」の欄にも入る。
+// 賞与などは（5）（（4）には入れない）。控除は（6）の各欄。
+// 「集計しない」は賃金台帳にあるが3-6号に関係ない項目（差引支給額など）
+export const PAYROLL_ITEM_CATEGORIES = [
+  "基本給など",
+  "超過労働給与",
+  "超過時間数（時:分）",
+  "通勤手当",
+  "精皆勤手当",
+  "家族手当",
+  "賞与など",
+  "控除 食費",
+  "控除 居住費",
+  "控除 税・社会保険料",
+  "控除 その他",
+  "集計しない",
+] as const;
+export type PayrollItemCategory = (typeof PAYROLL_ITEM_CATEGORIES)[number];
+
+// 機関ごとの賃金台帳の項目（届いた賃金台帳と同じ名前・並びで登録して転記しやすくする）
+export interface OrgPayrollItemRow {
+  id: string;
+  organization_id: string;
+  name: string; // 賃金台帳に書いてある項目名（例: 皆勤手当・寮費）
+  category: string; // PayrollItemCategory
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
+// 人×月の実績1件（賃金台帳1か月分）
+export interface PeriodicReportEntryRow {
+  id: string;
+  organization_id: string;
+  worker_id: string;
+  ym: string; // 対象の月（YYYY-MM）
+  work_days: number | null; // 実労働日数（有給・休業日は含めない）
+  total_hours: number | null; // 実労働時間数
+  overtime_hours: number | null; // 超過実労働時間数
+  amounts: Record<string, number>; // 項目ごとの金額（org_payroll_items.id → 円）
+  excluded: boolean; // 月の途中の入社・退職などで平均から除く月
+  note: string;
+  created_at: string;
+  updated_at: string;
+}

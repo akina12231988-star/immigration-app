@@ -74,3 +74,26 @@ describe("shouldRetireWorker", () => {
     ).toBe(true);
   });
 });
+
+describe("転職したのに「退職」のままの人を在籍中に戻す", () => {
+  const base = {
+    status: "退職",
+    leaving_on: "2026-11-10",
+    current_organization_id: "new",
+    employment_start_on: "",
+    org_employment_starts: [
+      { organization_id: "old", start_on: "2026-05-08" },
+      { organization_id: "new", start_on: "2026-11-16" },
+    ],
+  };
+  it("前の機関を辞めたあと、今の機関で雇用が始まっていれば戻す", async () => {
+    const { shouldReinstateWorker } = await import("./resignation-report");
+    const rs = [{ organization_id: "old", leaving_on: "2026-11-10" }];
+    expect(shouldReinstateWorker(base, rs, "2026-12-02")).toBe(true);
+    // まだ始まっていない・今の機関も辞めている・退職日より前の雇用開始は戻さない
+    expect(shouldReinstateWorker(base, rs, "2026-11-15")).toBe(false);
+    expect(shouldReinstateWorker(base, [...rs, { organization_id: "new", leaving_on: "2026-11-30" }], "2026-12-02")).toBe(false);
+    expect(shouldReinstateWorker({ ...base, org_employment_starts: [], employment_start_on: "2026-05-08" }, rs, "2026-12-02")).toBe(false);
+    expect(shouldReinstateWorker({ ...base, status: "在籍中" }, rs, "2026-12-02")).toBe(false);
+  });
+});

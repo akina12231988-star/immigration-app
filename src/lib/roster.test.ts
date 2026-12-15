@@ -6,6 +6,7 @@ import {
   rosterFileName,
   rosterJpDate,
   rosterRetentionEnd,
+  rosterRetentionEndFromLeaving,
   rosterWorkKind,
   sortRosterHistory,
   withResidencePermitHistory,
@@ -137,7 +138,7 @@ describe("sortRosterHistory", () => {
 });
 
 describe("rosterRetentionEnd", () => {
-  it("発行から5年後の日付を返す", () => {
+  it("数え始めの日から5年後の日付を返す", () => {
     expect(rosterRetentionEnd("2026-07-30")).toBe("2031-07-30");
   });
 
@@ -148,15 +149,21 @@ describe("rosterRetentionEnd", () => {
 
 describe("isWithinRosterRetention", () => {
   it("満了日までは保存期間内", () => {
-    expect(isWithinRosterRetention("2026-07-30", "2031-07-30")).toBe(true);
+    expect(isWithinRosterRetention("2026年7月30日", "2031-07-30")).toBe(true);
   });
 
   it("満了日を過ぎたら期間外", () => {
-    expect(isWithinRosterRetention("2026-07-30", "2031-07-31")).toBe(false);
+    expect(isWithinRosterRetention("2026年7月30日", "2031-07-31")).toBe(false);
   });
 
-  it("発行年月日未設定は期間内扱い（保護する）", () => {
-    expect(isWithinRosterRetention(null, "2031-07-31")).toBe(true);
+  it("在職中（退職などの年月日が空）は期間内扱い（保護する）", () => {
+    expect(isWithinRosterRetention("", "2040-07-31")).toBe(true);
+    expect(isWithinRosterRetention(null, "2040-07-31")).toBe(true);
+  });
+
+  it("数え始めは発行日ではなく退職の日", () => {
+    expect(rosterRetentionEndFromLeaving("2027年3月31日")).toBe("2032-03-31");
+    expect(rosterRetentionEndFromLeaving("")).toBe("");
   });
 });
 
@@ -266,5 +273,18 @@ describe("visaPermitHistory / withVisaPermitHistory / rosterPermitsForOrg（在�
       "2025-12-04",
       "2026-10-22",
     ]);
+  });
+});
+
+describe("permitsAfterSaved（保存した名簿には、保存したあとの許可だけ足す）", () => {
+  it("保存日より後の許可だけ残す", async () => {
+    const { permitsAfterSaved } = await import("./roster");
+    const permits = [
+      { permitDate: "2025-10-01", status: "技能実習2号", label: "許可" },
+      { permitDate: "2026-11-06", status: "特定活動", label: "許可" },
+      { permitDate: "2026-12-01", status: "特定技能1号", label: "変更許可" },
+    ];
+    expect(permitsAfterSaved(permits, "2026-11-09T10:00:00Z").map((p) => p.permitDate)).toEqual(["2026-12-01"]);
+    expect(permitsAfterSaved(permits, null)).toHaveLength(3);
   });
 });

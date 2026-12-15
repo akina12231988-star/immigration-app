@@ -3,6 +3,8 @@ import { AppHeader } from "@/components/AppHeader";
 import { createClient } from "@/lib/supabase/server";
 import { getMyProfile } from "@/lib/supabase/queries/profiles";
 import { getWorkerWithHistories } from "@/lib/supabase/queries/workers";
+import { todayStr } from "@/lib/ssw/calc";
+import { reinstateTransferredWorkers } from "@/lib/supabase/queries/resignations";
 import { listOrganizations } from "@/lib/supabase/queries/organizations";
 import { listApplicationsByWorker } from "@/lib/supabase/queries/applications";
 import { listApplicationsByWorker as listJobApplicationsByWorker } from "@/lib/supabase/queries/jobs";
@@ -25,6 +27,8 @@ export default async function WorkerDetailPage({
 
   const { id } = await params;
   const supabase = await createClient();
+  // 転職して今の所属機関で雇用が始まっているのに「退職」のままの人を「在籍中」に戻す（一覧を開いたときと同じ）
+  if (me.role !== "viewer") await reinstateTransferredWorkers(supabase, todayStr()).catch(() => 0);
   const [worker, organizations, applications, jobApplications, postings, custodyNo, reminders, sealsInBox] =
     await Promise.all([
       getWorkerWithHistories(supabase, id),

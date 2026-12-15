@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   billingExclusionReason,
+  isSupportScopeMissing,
+  supportScopeFixPatch,
   billingRowFor,
   currentMonth,
   currentOrgLeavingOn,
@@ -10,6 +12,7 @@ import {
   invoiceBilledOn,
   invoiceDueOn,
   referralBilledOnPatch,
+  referralPaidOnFromInvoices,
   isBilledInMonth,
   isBillableResidence,
   isMonthStr,
@@ -377,6 +380,25 @@ describe("支援区分が理由で名簿に載らない人", () => {
     expect(billingExclusionReason({ ...base, support: "支援開始前" }, MONTH)).toBe(
       "支援区分が「支援開始前」のまま（請求するなら「支援対象」に変えてください）",
     );
+  });
+
+  it("申請準備中のまま（特定活動の移行準備で働き始めた人など）は、在籍中にするよう出して、目立たせる対象にする", () => {
+    const w = { ...base, status: "申請準備中" as const, support: "支援開始前" as const, residence_status: "特定活動(特定技能1号移行準備)" };
+    expect(billingExclusionReason(w, MONTH)).toBe(
+      "状態が「申請準備中」・支援区分が「支援開始前」のまま（働き始めているなら「在籍中」・「支援対象」に変えてください）",
+    );
+    expect(isSupportScopeMissing(w, MONTH)).toBe(true);
+    expect(supportScopeFixPatch(w)).toEqual({ status: "在籍中", support: "支援対象" });
+    expect(supportScopeFixPatch({ status: "在籍中" })).toEqual({ support: "支援対象" });
+    // 名簿に載る人・許可日が対象月より後の人・2号の人は対象にしない
+    expect(isSupportScopeMissing(base, MONTH)).toBe(false);
+    expect(isSupportScopeMissing({ ...w, residence_permit_date: "2026-08-01" }, MONTH)).toBe(false);
+    expect(isSupportScopeMissing({ ...w, residence_status: "特定技能2号" }, MONTH)).toBe(false);
+    // 所属機関が未設定・雇用開始日が対象月より後の人は、まだ雇用開始前なので挙げない（理由の一覧には出る）
+    expect(isSupportScopeMissing({ ...w, current_organization_id: null }, MONTH)).toBe(false);
+    expect(billingExclusionReason({ ...w, current_organization_id: null }, MONTH)).not.toBeNull();
+    expect(isSupportScopeMissing({ ...w, employment_start_on: "2026-08-01" }, MONTH)).toBe(false);
+    expect(isSupportScopeMissing({ ...w, employment_start_on: "2026-07-31" }, MONTH)).toBe(true);
   });
 
   it("支援対象外も同じように出す（変え忘れを拾うため）", () => {
@@ -837,5 +859,33 @@ describe("支援委託終了の記録（終了年月日までの支援代）", (
     expect(summarizeMonthlyBilling([noStart], orgs, MONTH).orgs[0].rows[0]).toMatchObject({ periodFrom: "2026-07-01", amount: 12000 });
     // 2号の更新は対象外
     expect(isBilledInMonth({ ...w, residence_status: "特定技能2号更新" }, MONTH)).toBe(false);
+  });
+});
+
+describe("referralPaidOnFromInvoices（紹介手数料の入金日を請求・入金の記録から引く）", () => {
+  const inv = (o: Partial<import("./monthly-billing").PaidInvoiceLike>) => ({
+    organization_id: "org1",
+    month: "2026-10",
+    billed_on: "2026-11-01",
+    amount: 321853,
+    paid: 321853,
+    paid_on: "2026-11-27",
+    ...o,
+  });
+  it("同じ機関・同じ請求日の請求が全額入金済みなら、その入金日を返す", () => {
+    const fees = {
+      "w1|org1": { billedOn: "2026-11-01", paidOn: null },
+      "w2|org1": { billedOn: "2026-06-01", paidOn: "2026-06-15" }, // 入金済みは対象外
+      "w3|org2": { billedOn: "2026-11-01", paidOn: null }, // 別の機関
+      "w4|": { billedOn: "2026-11-01", paidOn: null }, // 機関が分からない
+      "w5|org1": { billedOn: null, paidOn: null }, // 請求年月日が空
+    };
+    expect(referralPaidOnFromInvoices(fees, [inv({})])).toEqual({ "w1|org1": "2026-11-27" });
+  });
+  it("一部入金・請求日が違う請求では入れない。請求日が空の記録は対象月の翌月1日で照合する", () => {
+    const fees = { "w1|org1": { billedOn: "2026-11-01", paidOn: null } };
+    expect(referralPaidOnFromInvoices(fees, [inv({ paid: 100000 })])).toEqual({});
+    expect(referralPaidOnFromInvoices(fees, [inv({ billed_on: "2026-10-01", month: "2026-09" })])).toEqual({});
+    expect(referralPaidOnFromInvoices(fees, [inv({ billed_on: null })])).toEqual({ "w1|org1": "2026-11-27" });
   });
 });

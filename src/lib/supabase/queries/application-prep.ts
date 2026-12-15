@@ -1,5 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { normalizeSubmissionMarks, normalizeSubmissionPast, type SubmissionPast, type SubmitMark } from "@/lib/submission-list";
 import { normalizeTodoKey } from "@/lib/todo";
+import type { OrgSalesItem } from "@/types/db";
+import { normalizeHireCheck, type HireCheck } from "@/lib/hire-check";
 import {
   buildPostApplyEntries,
   isIssueOnlyDocDone,
@@ -32,11 +35,39 @@ export interface PrepChecklistRow extends PrepChecklistMeta {
   sign_status: string; // 本人から署名をもらったかのステータス
   planned_app_on: string | null; // 申請予定日（健康診断書の有効チェックに使う。0112）
   updated_at: string; // 最終更新日時（前回の準備リストの見当を付けるのに使う）
+  created_at: string; // 登録した日時（印紙代の所属機関ごとの自動設定の適用開始日と比べる）
   memo: string; // メモ（いま何を依頼していて何を待っているか。A4印刷のメモ欄にも出す。0160）
   post_apply_tasks: PostApplyTask[]; // 申請後に対応するタスク（0167）
   post_apply_mailings: PostApplyMailing[]; // 申請後に入管へ郵送した記録（0168）
   post_apply_notes: PostApplyNotes; // 申請後の郵送・タスクの項目ごとのメモ（0172）
-  stamp_fee_payer: string; // 収入印紙代の負担（'' / 本人負担 / 会社負担。0175）
+  stamp_fee_payer: string; // 収入印紙代の負担（'' / 本人負担 / 会社負担 / 会社立替。0175）
+  estimate_items: OrgSalesItem[] | null; // 見積書・許可後の請求の明細（null = 未登録で所属機関の売上明細を使う。0214）
+  hire_check: HireCheck; // 所属機関への採用条件の確認（0218）
+  print_marks: PrintMarks; // 必ず印刷する書類を印刷した日（0223）
+  submission_marks: Record<string, SubmitMark>; // 提出書類一覧表の提出確認欄（有／無。0226）
+  submission_past: Record<string, SubmissionPast>; // 提出書類一覧表の過去に提出した申請情報（0234）
+}
+
+// 必ず印刷する書類を印刷した日（YYYY-MM-DD）。roster = 支援責任者・支援担当者の名簿
+export interface PrintMarks {
+  roster?: string;
+}
+
+export function normalizePrintMarks(v: unknown): PrintMarks {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+  const r = v as Record<string, unknown>;
+  return typeof r.roster === "string" && r.roster ? { roster: r.roster } : {};
+}
+
+// 保存されている明細（jsonb）を読む。配列でなければ未登録（null）
+export function normalizeEstimateItems(v: unknown): OrgSalesItem[] | null {
+  if (!Array.isArray(v)) return null;
+  return v
+    .filter((r): r is Record<string, unknown> => !!r && typeof r === "object")
+    .map((r) => ({
+      name: typeof r.name === "string" ? r.name : "",
+      amount: typeof r.amount === "string" ? r.amount : typeof r.amount === "number" ? String(r.amount) : "",
+    }));
 }
 
 // 外国人の準備リストを全件取得（更新が新しい順）。
@@ -56,8 +87,8 @@ export async function listPrepChecklists(
     todo_no: r.todo_no ?? "",
     app_type: r.app_type ?? "",
     app_content: r.app_content ?? "",
-    has_kokuho: r.has_kokuho ?? false,
-    has_nenkin: r.has_nenkin ?? false,
+    has_kokuho: r.has_kokuho ?? null,
+    has_nenkin: r.has_nenkin ?? null,
     target_reiwa: r.target_reiwa ?? null,
     kenshin_items_ok: r.kenshin_items_ok ?? false,
     tantou: r.tantou ?? "",
@@ -69,11 +100,17 @@ export async function listPrepChecklists(
     sign_status: r.sign_status ?? "",
     planned_app_on: r.planned_app_on ?? null,
     updated_at: r.updated_at ?? "",
+    created_at: r.created_at ?? "",
     memo: r.memo ?? "",
     post_apply_tasks: normalizePostApplyTasks(r.post_apply_tasks),
     post_apply_mailings: normalizePostApplyMailings(r.post_apply_mailings),
     post_apply_notes: normalizePostApplyNotes(r.post_apply_notes),
     stamp_fee_payer: r.stamp_fee_payer ?? "",
+    estimate_items: normalizeEstimateItems((r as { estimate_items?: unknown }).estimate_items),
+    hire_check: normalizeHireCheck((r as { hire_check?: unknown }).hire_check),
+    print_marks: normalizePrintMarks((r as { print_marks?: unknown }).print_marks),
+    submission_marks: normalizeSubmissionMarks((r as { submission_marks?: unknown }).submission_marks),
+    submission_past: normalizeSubmissionPast((r as { submission_past?: unknown }).submission_past),
   }));
 }
 
@@ -86,18 +123,38 @@ export interface PrepChecklistBrief {
   app_type: "" | PrepAppType;
   stamp_fee_payer: string;
   updated_at: string;
+  planned_app_on: string | null;
+  estimate_items: OrgSalesItem[] | null; // 0214 未適用なら null
 }
 
 export async function listPrepChecklistBriefs(
   supabase: SupabaseClient,
 ): Promise<Record<string, PrepChecklistBrief[]>> {
-  const { data, error } = await supabase
-    .from("application_prep_checklists")
-    .select("worker_id, todo_no, app_content, app_type, stamp_fee_payer, updated_at")
-    .order("updated_at", { ascending: false });
+  const base = "worker_id, todo_no, app_content, app_type, stamp_fee_payer, updated_at, planned_app_on";
+  // 1回で読める行数には上限（1000行）があるため、ページに分けて全件読む（2026-12-06）。
+  // 上限で切れると、古い準備リストの印紙代の負担が請求書作成で「未設定」に見えていた
+  const PAGE = 1000;
+  const readAll = async (cols: string) => {
+    const rows: Partial<PrepChecklistBrief>[] = [];
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await supabase
+        .from("application_prep_checklists")
+        .select(cols)
+        .order("updated_at", { ascending: false })
+        .order("id", { ascending: true })
+        .range(from, from + PAGE - 1);
+      if (error) return { rows, error };
+      const page = (data as unknown as Partial<PrepChecklistBrief>[] | null) ?? [];
+      rows.push(...page);
+      if (page.length < PAGE) return { rows, error: null };
+    }
+  };
+  // 0214（明細の登録）が未適用でも、ほかの項目は読めるようにする
+  const first = await readAll(`${base}, estimate_items`);
+  const { rows: data, error } = first.error ? await readAll(base) : first;
   if (error) throw error;
   const map: Record<string, PrepChecklistBrief[]> = {};
-  for (const r of ((data as Partial<PrepChecklistBrief>[] | null) ?? [])) {
+  for (const r of data) {
     if (!r.worker_id) continue;
     (map[r.worker_id] ??= []).push({
       worker_id: r.worker_id,
@@ -106,6 +163,8 @@ export async function listPrepChecklistBriefs(
       app_type: (r.app_type ?? "") as "" | PrepAppType,
       stamp_fee_payer: r.stamp_fee_payer ?? "",
       updated_at: r.updated_at ?? "",
+      planned_app_on: r.planned_app_on ?? null,
+      estimate_items: normalizeEstimateItems((r as { estimate_items?: unknown }).estimate_items),
     });
   }
   return map;
@@ -168,6 +227,11 @@ export async function updatePrepChecklistExtras(
       | "post_apply_mailings"
       | "post_apply_notes"
       | "stamp_fee_payer"
+      | "estimate_items"
+      | "hire_check"
+      | "print_marks"
+      | "submission_marks"
+      | "submission_past"
     >
   >,
 ): Promise<void> {
@@ -192,6 +256,13 @@ export async function updatePrepChecklistTodoNo(
 }
 
 // TODO番号を指定して保存（同じ番号があれば更新、無ければ新規作成）
+function withoutNullInsurance(meta: PrepChecklistMeta): Partial<PrepChecklistMeta> {
+  const out: Partial<PrepChecklistMeta> = { ...meta };
+  if (out.has_kokuho == null) delete out.has_kokuho;
+  if (out.has_nenkin == null) delete out.has_nenkin;
+  return out;
+}
+
 export async function upsertPrepChecklist(
   supabase: SupabaseClient,
   workerId: string,
@@ -201,7 +272,9 @@ export async function upsertPrepChecklist(
   const { error } = await supabase
     .from("application_prep_checklists")
     .upsert(
-      { worker_id: workerId, todo_no: todoNo, ...meta },
+      // 未選択（null）の健康保険・年金は送らない（0246 未適用の環境では列が not null のため。
+      // 新しいリストは列の既定値で始まり、すでにあるリストの値は変えない）
+      { worker_id: workerId, todo_no: todoNo, ...withoutNullInsurance(meta) },
       { onConflict: "worker_id,todo_no" },
     );
   if (error) throw error;
@@ -309,6 +382,21 @@ export async function listPrepDocStatuses(
 
 // 書類1件分のステータスを保存（無ければ作成）。
 // 0174（issue_no_mail）・0161（memo）が未適用の環境では、その項目を外して保存し直す
+// 書類の準備状況だけを変える（ほかの列はそのまま）。申請一覧の「発行できた」ボタン用
+export async function setPrepDocStatusValue(
+  supabase: SupabaseClient,
+  checklistId: string,
+  docId: string,
+  status: string,
+): Promise<void> {
+  const { error } = await supabase
+    .from("prep_doc_statuses")
+    .update({ status })
+    .eq("checklist_id", checklistId)
+    .eq("doc_id", docId);
+  if (error) throw error;
+}
+
 export async function upsertPrepDocStatus(
   supabase: SupabaseClient,
   checklistId: string,
@@ -614,6 +702,7 @@ export async function listPostApplyEntries(supabase: SupabaseClient): Promise<Po
     checklist_id: d.checklist_id,
     doc_id: d.doc_id,
     done: isIssueOnlyDocDone(d.doc_id, d.status ?? "", satisfiedByList.get(d.checklist_id) ?? null),
+    status: d.status ?? "",
   }));
   // 残りがある準備リストに加えて、入管へ郵送した記録がある準備リストも取る
   // （全部郵送し終わった人の投函日・追跡番号を「入管へ郵送した記録」で見返せるように）

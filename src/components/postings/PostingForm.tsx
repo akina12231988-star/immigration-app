@@ -763,6 +763,14 @@ export function PostingForm({
             className={TEXTAREA_CLASS}
           />
         </Field>
+        <Field label="仕事内容の変更の範囲">
+          <input
+            value={sheet.job_description_change}
+            onChange={(e) => setSheet({ job_description_change: e.target.value })}
+            placeholder="変更なし／会社の定める業務 など"
+            className={INPUT_CLASS}
+          />
+        </Field>
 
         <div className="grid grid-cols-2 gap-2.5">
           <Field label="契約期間">

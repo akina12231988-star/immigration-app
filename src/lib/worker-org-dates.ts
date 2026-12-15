@@ -92,12 +92,16 @@ export function orgEmploymentDates(params: {
   // 退職した所属機関が入っていない古い記録でも、その人が退職・帰国していて
   // 表示しているのが今の所属機関なら、退職者情報の退職日はその機関のもの
   const leftCurrentOrg = !!params.leavingOn && !!params.isCurrentOrg && !!params.workerLeft;
+  const employmentStartOn = params.orgStartOn || period?.start || params.employmentStartOn || null;
+  const leavingOn =
+    period?.end ||
+    (leftThisOrg || leftCurrentOrg ? params.leavingOn : null) ||
+    (params.hasCurrentOrg ? null : params.leavingOn);
   return {
-    employmentStartOn: params.orgStartOn || period?.start || params.employmentStartOn || null,
-    leavingOn:
-      period?.end ||
-      (leftThisOrg || leftCurrentOrg ? params.leavingOn : null) ||
-      (params.hasCurrentOrg ? null : params.leavingOn),
+    employmentStartOn,
+    // 退職日が雇用開始日より前なら、前の在籍のときの退職日（いったん辞めて同じ機関に入り直した人）。
+    // 今の在籍の退職日ではないので出さない
+    leavingOn: leavingOn && employmentStartOn && leavingOn < employmentStartOn ? null : leavingOn,
   };
 }
 

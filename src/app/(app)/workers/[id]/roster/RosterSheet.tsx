@@ -14,8 +14,9 @@ import {
   isWithinRosterRetention,
   rosterFileName,
   rosterJpDate,
+  permitsAfterSaved,
   rosterPermitsForOrg,
-  rosterRetentionEnd,
+  rosterRetentionEndFromLeaving,
   rosterWorkKind,
   sortRosterHistory,
   withResidencePermitHistory,
@@ -90,11 +91,14 @@ export function RosterSheet({
     worker.employmentStartOn;
   // 履歴に在留資格の許可を足す。その会社にいる間の許可が分かれば全部（更新のたびの許可も）、
   // 無ければ今の在留カードの許可だけ
-  const withPermits = (history: RosterHistoryEntry[], company: string): RosterHistoryEntry[] => {
+  // 保存した名簿（savedAt あり）は人が直した履歴なので、保存したあとに受けた許可だけを足す
+  // （消した許可の行が開くたびに戻ってこないように）
+  const withPermits = (history: RosterHistoryEntry[], company: string, savedAt?: string): RosterHistoryEntry[] => {
     const list = rosterPermitsForOrg(permits, histories, company.trim(), startFor(company));
-    return list.length > 0
-      ? withVisaPermitHistory(history, list)
-      : withResidencePermitHistory(history, worker.residenceStatus, worker.residencePermitDate);
+    if (list.length > 0) return withVisaPermitHistory(history, savedAt ? permitsAfterSaved(list, savedAt) : list);
+    const savedDay = (savedAt ?? "").slice(0, 10);
+    if (savedDay && (!worker.residencePermitDate || worker.residencePermitDate <= savedDay)) return sortRosterHistory(history);
+    return withResidencePermitHistory(history, worker.residenceStatus, worker.residencePermitDate);
   };
   // 新規作成時の初期値: 外国人の登録データから自動で埋める
   const buildDefault = (): RosterForm => ({
@@ -125,7 +129,7 @@ export function RosterSheet({
     // （あとから分野・職種を入れたときに空欄のままにならないように）
     work_kind: r.work_kind || rosterWorkKind(worker.field),
     // 保存済みの名簿にも在留資格の許可（この会社にいる間の分を全部）を出す（同じ年月日の行があるときはそのまま）
-    history: withPermits(r.history ?? [], r.company_name),
+    history: withPermits(r.history ?? [], r.company_name, r.updated_at),
     previous_jobs: r.previous_jobs ?? [],
     leaving_on: r.leaving_on,
     leaving_reason: r.leaving_reason,
@@ -259,6 +263,8 @@ export function RosterSheet({
               {rosters.map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.company_name || "会社名未設定"}
+                  {/* 同じ会社に入り直した人は名簿が2つになるので、雇入年月日・退職年月日で見分ける */}
+                  {r.employment_start ? `（雇入 ${r.employment_start}${r.leaving_on ? `〜退職 ${r.leaving_on}` : ""}）` : ""}
                 </option>
               ))}
             </select>
@@ -326,9 +332,11 @@ export function RosterSheet({
           名前・住所・個人番号などの元データの修正は外国人詳細から行ってください。
         </p>
         <p className="px-4 pb-3 text-[11px] leading-relaxed text-muted lg:px-8">
-          労働者名簿は労働基準法第107条に基づいて作成し、同法第109条により発行から5年間保存します。
-          {form.issued_on &&
-            `この名簿の保存期限: ${rosterJpDate(rosterRetentionEnd(form.issued_on))}まで`}
+          労働者名簿は労働基準法第107条に基づいて作成します。保存は同法第109条により、退職・解雇・死亡の日から5年間（経過措置で当分は3年ですが、5年で守ります）。在職中はずっと保存です。
+          {rosterRetentionEndFromLeaving(form.leaving_on)
+            ? `この名簿の保存期限: ${rosterJpDate(rosterRetentionEndFromLeaving(form.leaving_on))}まで`
+            : "この名簿: 在職中のため保存"}
+          退職の事由が解雇のときは、その理由も事由の欄に書きます。死亡のときは死亡の年月日と原因を書きます。
         </p>
       </div>
 
@@ -467,7 +475,7 @@ export function RosterSheet({
                     <input
                       value={form.leaving_reason}
                       onChange={(e) => set("leaving_reason", e.target.value)}
-                      placeholder="事由"
+                      placeholder="事由（解雇はその理由も・死亡は原因）"
                       className={CELL_INPUT}
                     />
                   ) : (
@@ -479,7 +487,7 @@ export function RosterSheet({
           </table>
 
           <p className="mt-6 text-[10px] leading-relaxed text-gray-500">
-            本名簿は労働基準法第107条に基づき作成し、同法第109条により発行日から5年間保存する。
+            本名簿は労働基準法第107条に基づき作成し、同法第109条により退職・解雇・死亡の日から5年間保存する。
           </p>
         </div>
       </div>
@@ -488,11 +496,11 @@ export function RosterSheet({
         open={deleteOpen}
         title="労働者名簿を削除"
         message={
-          selectedRoster && isWithinRosterRetention(selectedRoster.issued_on, todayStr())
-            ? `「${selectedRoster.company_name || "会社名未設定"}」の労働者名簿は労働基準法により発行から5年間（${
-                selectedRoster.issued_on
-                  ? `${rosterJpDate(rosterRetentionEnd(selectedRoster.issued_on))}まで`
-                  : "発行年月日未設定"
+          selectedRoster && isWithinRosterRetention(selectedRoster.leaving_on, todayStr())
+            ? `「${selectedRoster.company_name || "会社名未設定"}」の労働者名簿は労働基準法により退職などの日から5年間（${
+                rosterRetentionEndFromLeaving(selectedRoster.leaving_on)
+                  ? `${rosterJpDate(rosterRetentionEndFromLeaving(selectedRoster.leaving_on))}まで`
+                  : "在職中のためずっと"
               }）の保存が必要です。本当に削除しますか？この操作は取り消せません。`
             : `「${selectedRoster?.company_name || "会社名未設定"}」の労働者名簿を削除します。この操作は取り消せません。`
         }

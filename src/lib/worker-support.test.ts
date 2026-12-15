@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { employmentStartPatch, suggestSupportScope } from "./worker-support";
+import { employmentStartPatch, enrollBlockedReasons, suggestSupportScope } from "./worker-support";
 
 describe("支援区分の自動判別", () => {
   it("特定技能2号とその移行準備は支援対象外", () => {
@@ -97,5 +97,36 @@ describe("employmentStartPatch（所属機関＋雇用開始日で在籍中へ�
     expect(employmentStartPatch("退職", "特定技能1号", true, true)).toBeNull();
     expect(employmentStartPatch("帰国", "特定技能1号", true, true)).toBeNull();
     expect(employmentStartPatch("求職活動中", "特定技能1号", true, true)).toBeNull();
+  });
+});
+
+describe("enrollBlockedReasons（申請準備中のまま在籍中にしていない理由）", () => {
+  const base = {
+    status: "申請準備中",
+    residenceStatus: "特定活動(特定技能1号移行準備)",
+    hasOrganization: true,
+    employmentStart: "2026-11-09",
+    today: "2026-12-07",
+    inReviewReason: null,
+  };
+  it("条件がそろっていれば出さない（開いたときに自動で在籍中にする）", () => {
+    expect(enrollBlockedReasons(base)).toBeNull();
+  });
+  it("足りないものを全部出す", () => {
+    expect(enrollBlockedReasons({ ...base, hasOrganization: false, employmentStart: "" })).toEqual([
+      "現在の所属機関が未登録です",
+      "今の所属機関での雇用開始日が未登録です",
+    ]);
+    expect(enrollBlockedReasons({ ...base, employmentStart: "2027-01-01" })).toEqual(["雇用開始日（2027-01-01）がまだ先です"]);
+    expect(enrollBlockedReasons({ ...base, inReviewReason: "在留更新の対応状況が「審査中」になっています" })).toEqual([
+      "審査中と判定しています（在留更新の対応状況が「審査中」になっています）",
+    ]);
+  });
+  it("在籍中の人・技能実習などこれから申請する人には出さない", () => {
+    expect(enrollBlockedReasons({ ...base, status: "在籍中", employmentStart: "" })).toBeNull();
+    expect(enrollBlockedReasons({ ...base, residenceStatus: "技能実習2号", employmentStart: "" })).toBeNull();
+    expect(enrollBlockedReasons({ ...base, residenceStatus: "特定技能1号", employmentStart: "" })).toEqual([
+      "今の所属機関での雇用開始日が未登録です",
+    ]);
   });
 });

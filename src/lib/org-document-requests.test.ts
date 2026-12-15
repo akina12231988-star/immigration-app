@@ -268,3 +268,101 @@ describe("外国人詳細の入社書類との突き合わせ", () => {
     expect(opts.find((o) => o.key === "gensen_r8")?.label).toBe("令和8年分源泉徴収票");
   });
 });
+
+describe("全て作成のチェック", () => {
+  it("付けると issued_on に日付が入り、外すと空になる", async () => {
+    const { ALL_DONE_ITEM_ID, allDoneCheck, indexChecks, isAllDone } = await import("./org-document-requests");
+    const on = allDoneCheck("req1", "w1", true, "2026-11-05");
+    expect(on.item_id).toBe(ALL_DONE_ITEM_ID);
+    expect(on.issued_on).toBe("2026-11-05");
+    expect(allDoneCheck("req1", "w1", false, "2026-11-05").issued_on).toBeNull();
+    const row = { ...on, id: "c1", created_at: "", updated_at: "" };
+    expect(isAllDone(indexChecks([row]), "w1")).toBe(true);
+    expect(isAllDone(indexChecks([row]), "w2")).toBe(false);
+  });
+
+  it("書類の進み具合の集計には入らない", async () => {
+    const { allDoneCheck, requestProgress } = await import("./org-document-requests");
+    const items = [{ id: "i1", name: "扶養控除申告書", note: "", joined_year: null, link_doc_key: "" }];
+    const workers = [{ id: "w1", startOn: "" }];
+    const done = { ...allDoneCheck("req1", "w1", true, "2026-11-05"), id: "c1", created_at: "", updated_at: "" };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect(requestProgress(items as any, workers as any, [done])).toEqual(requestProgress(items as any, workers as any, []));
+  });
+});
+
+describe("年末調整のチェック", () => {
+  it("人ごとに付け外しでき、全て作成のチェックとは別に持つ", async () => {
+    const { ALL_DONE_ITEM_ID, YEAR_END_ITEM_ID, indexChecks, isAllDone, isYearEndDone, workerFlagCheck } = await import(
+      "./org-document-requests"
+    );
+    const on = workerFlagCheck("req1", "w1", YEAR_END_ITEM_ID, true, "2026-11-05");
+    expect(on.item_id).toBe(YEAR_END_ITEM_ID);
+    expect(on.issued_on).toBe("2026-11-05");
+    expect(workerFlagCheck("req1", "w1", YEAR_END_ITEM_ID, false, "2026-11-05").issued_on).toBeNull();
+    expect(YEAR_END_ITEM_ID).not.toBe(ALL_DONE_ITEM_ID);
+    const idx = indexChecks([{ ...on, id: "c1", created_at: "", updated_at: "" }]);
+    expect(isYearEndDone(idx, "w1")).toBe(true);
+    expect(isAllDone(idx, "w1")).toBe(false);
+  });
+});
+
+describe("全て作成・年末調整での絞り込み", () => {
+  it("済・まだ で絞り込み、あと何人かを数える", async () => {
+    const { YEAR_END_ITEM_ID, countWorkerFlag, filterByWorkerFlag, indexChecks, workerFlagCheck } = await import(
+      "./org-document-requests"
+    );
+    const rows = [{ id: "w1" }, { id: "w2" }, { id: "w3" }];
+    const idx = indexChecks([
+      { ...workerFlagCheck("r", "w1", YEAR_END_ITEM_ID, true, "2026-11-05"), id: "c1", created_at: "", updated_at: "" },
+      // 外したチェック（日付が空）は「まだ」
+      { ...workerFlagCheck("r", "w2", YEAR_END_ITEM_ID, false, "2026-11-05"), id: "c2", created_at: "", updated_at: "" },
+    ]);
+    expect(filterByWorkerFlag(rows, idx, YEAR_END_ITEM_ID, "").map((w) => w.id)).toEqual(["w1", "w2", "w3"]);
+    expect(filterByWorkerFlag(rows, idx, YEAR_END_ITEM_ID, "済").map((w) => w.id)).toEqual(["w1"]);
+    expect(filterByWorkerFlag(rows, idx, YEAR_END_ITEM_ID, "まだ").map((w) => w.id)).toEqual(["w2", "w3"]);
+    expect(countWorkerFlag(rows, idx, YEAR_END_ITEM_ID)).toEqual({ done: 1, left: 2 });
+  });
+});
+
+
+describe("cellDocChoice（会社へ送る書類をどちらで紐づけるか）", () => {
+  it("決めていなければ、片方しか無いときはそれ・両方あるときは未決定", async () => {
+    const { cellDocChoice } = await import("./org-document-requests");
+    expect(cellDocChoice(null, true, 0)).toBe("onboarding");
+    expect(cellDocChoice(null, false, 1)).toBe("cell");
+    expect(cellDocChoice(null, true, 1)).toBe("undecided");
+    expect(cellDocChoice(null, false, 0)).toBe("none");
+  });
+  it("選んだ方を使う。マスを選んで添付が無ければ添付待ち", async () => {
+    const { cellDocChoice, cellDocSource } = await import("./org-document-requests");
+    expect(cellDocChoice("onboarding", true, 2)).toBe("onboarding");
+    expect(cellDocChoice("cell", true, 1)).toBe("cell");
+    expect(cellDocChoice("cell", true, 0)).toBe("cell-missing");
+    // 外国人詳細の書類が外されていたら、決めていないのと同じ
+    expect(cellDocChoice("onboarding", false, 1)).toBe("cell");
+    expect(cellDocSource("undecided")).toBe("cell");
+    expect(cellDocSource("cell-missing")).toBeNull();
+  });
+  it("扶養控除等申告書の項目を見分ける", async () => {
+    const { isFuyokojoItem } = await import("./org-document-requests");
+    expect(isFuyokojoItem({ name: "扶養控除申告書", link_doc_key: "" })).toBe(true);
+    expect(isFuyokojoItem({ name: "令和8年分 扶養控除等申告書", link_doc_key: "" })).toBe(true);
+    expect(isFuyokojoItem({ name: "扶養証明書(日本語訳)", link_doc_key: "" })).toBe(false);
+  });
+});
+
+describe("扶養証明書の「添付しない（送金なし）」", () => {
+  it("添付しないと決めたら、会社へ送る PDF には何も入れない", async () => {
+    const { cellDocChoice, cellDocSource, normalizeUseDoc } = await import("./org-document-requests");
+    expect(normalizeUseDoc("none")).toBe("none");
+    expect(cellDocChoice("none", true, 1)).toBe("skip");
+    expect(cellDocSource("skip")).toBeNull();
+  });
+  it("扶養証明書の項目を見分ける", async () => {
+    const { isFuyoCertItem } = await import("./org-document-requests");
+    expect(isFuyoCertItem({ name: "扶養証明書(日本語訳)", link_doc_key: "" })).toBe(true);
+    expect(isFuyoCertItem({ name: "書類", link_doc_key: "fuyo" })).toBe(true);
+    expect(isFuyoCertItem({ name: "扶養控除申告書", link_doc_key: "" })).toBe(false);
+  });
+});

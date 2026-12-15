@@ -1,7 +1,9 @@
 "use client";
 
+import { PROCEDURE_TODO_KIND, normalizeProcedureSteps, procedureStepsSummary } from "@/lib/procedure-todo";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { PendingLinkLabel } from "@/components/ui/PendingLinkLabel";
 import { useRouter } from "next/navigation";
 import {
   Check,
@@ -61,6 +63,7 @@ import {
   type TodoKind,
   type TodoStage,
   type TodoStatusOption,
+  isAppNoTodoTitle,
 } from "@/lib/todo";
 import { ExamTodoSection } from "@/components/todos/ExamTodoSection";
 import { ExamFeeAccountCard } from "@/components/todos/ExamFeeAccount";
@@ -131,6 +134,9 @@ const NO_TANTOU = "（担当者未定）";
 // 試験の申込の区分ボタンに足す「試験結果の確認」（試験日を過ぎたのに合否が未確認の申込）
 const EXAM_RESULT_STAGE = "試験結果の確認";
 
+// 試験の申込のTODOで「未着手」の区分に出す経過（「活→技　OKか確認する」は出さない）
+const EXAM_NOT_STARTED_SHOWN = new Set(["未着手", "本人からの試験受験希望あり"]);
+
 export function TodosClient({
   canEdit,
   fixedKind,
@@ -156,6 +162,9 @@ export function TodosClient({
   // 試験の申込は1列で見せる（カードの中身が多いので幅を広く使う）。どの区分を出すかをボタンで切り替える
   // 試験の申込の区分ボタン（未着手／進行中／完了）。「結果確認」は試験日を過ぎて合否が未確認のTODO
   const [examStage, setExamStage] = useState<TodoStage | typeof EXAM_RESULT_STAGE>("進行中");
+  // 試験の申込の中を「アプリケーションNo.の申込」と「試験の申込（1号・2号の農業試験）」に分けて見る
+  const [examGroup, setExamGroup] = useState<"" | "appno" | "exam">("");
+  const examGroupOf = (t: TodoRow): "appno" | "exam" => (isAppNoTodoTitle(t.title) ? "appno" : "exam");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // 申請取次士の名簿（申請準備のTODOで誰が取次するかを選ぶ）
@@ -460,7 +469,10 @@ export function TodosClient({
                 todoKey: key,
                 createdAt: row.created_at,
                 kindLabel: requestKindLabel(r.requestKind),
-                to: (isCity ? (r.cityOffice ?? "") : r.municipalityName) || r.municipalityName || "",
+                to:
+                  r.requestKind === "nenkin"
+                    ? r.pensionOffice ?? ""
+                    : (isCity ? (r.cityOffice ?? "") : r.municipalityName) || r.municipalityName || "",
                 progress,
                 payment: paymentStatusLabel(r.mainPaymentStatus),
                 person: r.personName ?? "",
@@ -613,6 +625,8 @@ export function TodosClient({
           const q = nameFilter.trim().toLowerCase();
           const rows = kindTodos
             .filter((t) => stageOfStatus(t.status, kindOptions) === stage)
+            // 試験の申込: アプリケーションNo.の申込／試験の申込のどちらかだけ出す
+            .filter((t) => kind !== "試験の申込" || !examGroup || examGroupOf(t) === examGroup)
             .filter((t) => {
               if (kind !== "申請準備" || !tantouFilter) return true;
               // 「担当者未定」を選んだときは、担当者が決まっていないものだけ出す
@@ -934,8 +948,16 @@ export function TodosClient({
         </p>
       )}
 
+      {kind === PROCEDURE_TODO_KIND && (
+        <p className="rounded-xl border border-border bg-background px-3 py-2.5 text-xs leading-relaxed text-muted">
+          転出・転入・国民健康保険の加入・国民年金の加入の手続きです。1人につきTODOは1つで、その中で手続きごとに進めます。
+          外国人詳細の「住所・保険の手続き（TODO）」から始め、手続きの経過・依頼先・転居先などもそこで入れます（転出を完了にすると転入手続きが自動で足されます）。
+          全部の手続きが終わるとTODOも完了になります。
+        </p>
+      )}
+
       {/* 追加 */}
-      {canEdit && kind !== "申請準備" && (
+      {canEdit && kind !== "申請準備" && kind !== PROCEDURE_TODO_KIND && (
         <Card className="flex flex-wrap items-end gap-2 p-4">
           <label className="flex min-w-[14rem] flex-1 flex-col gap-1">
             <span className="text-[11px] font-bold text-muted">外国人（任意）</span>
@@ -1414,6 +1436,41 @@ export function TodosClient({
         /* 試験の申込: カードの中身（アカウント・申込・本人の情報・職歴）が多いので、
            2列に分けず1列の幅いっぱいに出す。区分（進行中・未着手・完了）はボタンで切り替える */
         <>
+          {/* アプリケーションNo.の申込と試験の申込は進み方が違うので、分けて見られるようにする */}
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                { key: "", label: "すべて" },
+                { key: "appno", label: "アプリケーションNo.の申込" },
+                { key: "exam", label: "試験の申込（1号・2号の農業試験）" },
+              ] as const
+            ).map((g) => {
+              const active = examGroup === g.key;
+              const n = kindTodos.filter(
+                (t) => stageOfStatus(t.status, kindOptions) !== "完了" && (!g.key || examGroupOf(t) === g.key),
+              ).length;
+              return (
+                <button
+                  key={g.key || "all"}
+                  type="button"
+                  onClick={() => setExamGroup(g.key)}
+                  aria-pressed={active}
+                  title="完了していないTODOの件数"
+                  className={`min-h-[36px] rounded-xl border-2 px-3 text-xs font-bold ${
+                    active
+                      ? g.key === "appno"
+                        ? "border-violet-600 bg-violet-600 text-white"
+                        : "border-brand bg-brand text-brand-foreground"
+                      : g.key === "appno"
+                        ? "border-violet-300 bg-violet-50 text-violet-700"
+                        : "border-border bg-surface text-muted"
+                  }`}
+                >
+                  {g.label}（{n}）
+                </button>
+              );
+            })}
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             {TODO_STAGES.map((stage) => {
               const active = examStage === stage;
@@ -1794,9 +1851,10 @@ function TodoItem({
               {todo.kind === "申請準備" && prepHref && (
                 <Link
                   href={prepHref}
-                  className="shrink-0 rounded-full bg-brand px-2.5 py-1 text-[10px] font-bold text-brand-foreground"
+                  className="inline-flex min-h-[32px] shrink-0 items-center rounded-full bg-brand px-3 py-1 text-[11px] font-bold text-brand-foreground"
                 >
-                  📋 申請書類の準備状況の詳細
+                  {/* 押してから次の画面が出るまで「開いています…」と出す（待つあいだの二度押しを防ぐ） */}
+                  <PendingLinkLabel>📋 申請書類の準備状況の詳細</PendingLinkLabel>
                 </Link>
               )}
               {/* 在留期限（太字）と、残り2ヶ月を切ったときのアラート */}
@@ -1816,6 +1874,26 @@ function TodoItem({
               )}
               {/* 必要書類が何%揃ったか */}
               {todo.kind === "申請準備" && <PrepProgressBadge progress={progress} />}
+              {/* 住所・保険の手続き: 何の手続きか・誰にいつ依頼したか */}
+              {/* 住所・保険の手続き: 中の手続きごとの経過（と依頼先） */}
+              {todo.kind === PROCEDURE_TODO_KIND &&
+                procedureStepsSummary(normalizeProcedureSteps(todo.procedure_steps)).map((st) => (
+                  <span
+                    key={st.key}
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                      st.status === "完了"
+                        ? "bg-status-approved-bg text-status-approved-fg"
+                        : st.status === "キャンセル"
+                          ? "bg-background text-muted line-through"
+                          : st.status === "依頼中"
+                            ? "bg-status-notice-bg text-status-notice-fg"
+                            : "bg-seal/10 text-seal"
+                    }`}
+                  >
+                    {st.label} {st.status}
+                    {st.status === "依頼中" && st.requestedTo ? `（${st.requestedTo}）` : ""}
+                  </span>
+                ))}
             </>
           ) : canEdit ? (
             /* ひも付けが無いTODOは外国人詳細のTODO欄に出てこないので、ここで結び付ける */
@@ -1915,9 +1993,9 @@ function TodoItem({
         )}
         {selectFor(
           todo.status,
-          // 試験の申込のステータスは「未着手」の区分には「未着手」だけを出す
+          // 試験の申込のステータスは「未着手」の区分には「未着手」と「本人からの試験受験希望あり」（0238）だけを出す
           todo.kind === "試験の申込"
-            ? statusOptions.filter((o) => o.stage !== "未着手" || o.name === "未着手")
+            ? statusOptions.filter((o) => o.stage !== "未着手" || EXAM_NOT_STARTED_SHOWN.has(o.name))
             : statusOptions,
           (v) => onChange({ status: v }),
         )}

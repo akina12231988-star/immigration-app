@@ -1,21 +1,26 @@
 "use client";
 
+import Link from "next/link";
+import { assenJobRecordProblem } from "@/lib/prep-detail";
 import { useEffect, useMemo, useState } from "react";
 import { CalendarDays, Check, Copy, Save } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { createClient } from "@/lib/supabase/client";
 import { dbErrorMessage } from "@/lib/errors";
 import {
+  CONTRACT_YEAR_CHOICES,
   computePlanDates,
+  contractYearsOf,
   isTokuteiKatsudoContent,
   planDatesText,
   planDatesToMap,
   recommendedApplyDate,
   recommendedContractDate,
   recommendedDocDate,
+  PLAN_DATE_KEEP_KEYS,
 } from "@/lib/support-plan-dates";
 import { normalizeTodoKey } from "@/lib/todo";
-import { upsertPlanDates } from "@/lib/supabase/queries/plan-dates";
+import { findPlanDatesForTodo, listPlanDates, upsertPlanDates } from "@/lib/supabase/queries/plan-dates";
 import { SavedPlanDatesSection } from "@/components/workers/ApplicationPrepExtras";
 
 // 特定技能 支援計画書 日付計算（HTML版ツールの移植）。
@@ -53,9 +58,28 @@ export function PlanDatesClient({
   const [todo, setTodo] = useState(initialTodo);
   // 雇用終了日は自動で2年間の有期雇用契約として計算する（法人/個人の選択は廃止）
   const isLegal = true;
+  // 雇用契約の年数（2年・3年）。保存済みの日付に3年が入っていればそれを使う（申請準備の「支援計画書の日付」と同じ値）
+  const [contractYears, setContractYears] = useState(2);
+  useEffect(() => {
+    if (!workerId) return;
+    let cancelled = false;
+    listPlanDates(createClient(), workerId)
+      .then((rows) => {
+        if (cancelled) return;
+        const hit = findPlanDatesForTodo(rows, initialTodo);
+        if (hit) setContractYears(contractYearsOf(hit.dates));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [workerId, initialTodo]);
   // 申請の内容（TODOの内容）。「特定活動」を含む申請では、
   // 支援委託契約・事前ガイダンス・生活オリエンテーションの行を表示しない
   const [todoTitle, setTodoTitle] = useState("");
+  // あっせんの有無（申請準備のTODO）と、準備している所属機関（求職の記録の確かめに使う）
+  const [assen, setAssen] = useState("");
+  const [prepOrgId, setPrepOrgId] = useState<string | null>(null);
   const hideSupport = isTokuteiKatsudoContent(todoTitle);
 
   // 所属機関名と申請の内容を自動で反映する（外国人と紐づけて開いたとき）
@@ -75,6 +99,7 @@ export function PlanDatesClient({
         } | null;
         const orgId = w?.application_prep_organization_id ?? w?.current_organization_id;
         if (!orgId || cancelled) return;
+        setPrepOrgId(orgId);
         const { data: o } = await supabase
           .from("organizations")
           .select("name")
@@ -86,16 +111,19 @@ export function PlanDatesClient({
       });
     void supabase
       .from("todos")
-      .select("todo_no, title")
+      .select("todo_no, title, assen")
       .eq("worker_id", workerId)
       .eq("kind", "申請準備")
       .then(({ data }) => {
         if (cancelled) return;
-        const rows = (data as { todo_no: string; title: string }[] | null) ?? [];
+        const rows = (data as { todo_no: string; title: string; assen: string | null }[] | null) ?? [];
         const key = normalizeTodoKey(initialTodo);
         const hit =
           (key ? rows.find((r) => normalizeTodoKey(r.todo_no) === key) : undefined) ?? rows[0];
-        if (hit) setTodoTitle(hit.title ?? "");
+        if (hit) {
+          setTodoTitle(hit.title ?? "");
+          setAssen(hit.assen ?? "");
+        }
       });
     return () => {
       cancelled = true;
@@ -113,16 +141,19 @@ export function PlanDatesClient({
 
   // あっせん有りのとき: 求職管理簿から求人申込日・求職申込日・面接日・採用日を出す
   const [recruitMarks, setRecruitMarks] = useState<RecruitMark[]>([]);
+  // 求職の記録（応募）の所属機関と結果。null はまだ読んでいない
+  const [jobApps, setJobApps] = useState<{ organization_id: string | null; result: string | null }[] | null>(null);
   useEffect(() => {
     if (!workerId) return;
     void createClient()
       .from("job_applications")
-      .select("applied_on, interview_on, result_on, result, organizations(name), job_postings(received_on)")
+      .select("organization_id, applied_on, interview_on, result_on, result, organizations(name), job_postings(received_on)")
       .eq("worker_id", workerId)
       .order("applied_on", { ascending: false })
       .then(({ data }) => {
         const rows =
           (data as unknown as {
+            organization_id: string | null;
             applied_on: string;
             interview_on: string | null;
             result_on: string | null;
@@ -143,6 +174,7 @@ export function PlanDatesClient({
           }
         }
         setRecruitMarks(marks);
+        setJobApps(rows.map((r) => ({ organization_id: r.organization_id, result: r.result })));
       });
   }, [workerId]);
 
@@ -182,8 +214,11 @@ export function PlanDatesClient({
   }, [step, es, ap]);
 
   const result = useMemo(
-    () => (es ? computePlanDates({ employStart: es, applyDate: ap, contractDate: ci, docDate: di, healthDate: hi, isLegal }) : null),
-    [es, ap, ci, di, hi, isLegal],
+    () =>
+      es
+        ? computePlanDates({ employStart: es, applyDate: ap, contractDate: ci, docDate: di, healthDate: hi, isLegal, contractYears })
+        : null,
+    [es, ap, ci, di, hi, isLegal, contractYears],
   );
 
   // そのステップの推奨日（選択状態を引数で受けて、移動直後の状態でも計算できるようにする）
@@ -236,6 +271,11 @@ export function PlanDatesClient({
     setSaving(true);
     setSaveError(null);
     try {
+      // 申請準備の「支援計画書の日付」でだけ入れる日付（書類作成日（全様式共通）など）は、保存し直しても残す
+      const before = findPlanDatesForTodo(await listPlanDates(createClient(), workerId).catch(() => []), todo.trim());
+      const keep = Object.fromEntries(
+        PLAN_DATE_KEEP_KEYS.map((k) => [k, before?.dates?.[k] ?? ""]).filter(([, v]) => v),
+      );
       await upsertPlanDates(createClient(), {
         worker_id: workerId,
         todo_no: todo.trim(),
@@ -253,7 +293,7 @@ export function PlanDatesClient({
             ] as const
           ).filter(([, v]) => v) as [string, string][],
         ),
-        dates: planDatesToMap(result, ap, hideSupport),
+        dates: { ...planDatesToMap(result, ap, hideSupport), ...keep },
       });
       setSavedAt((k) => k + 1);
     } catch (err) {
@@ -457,6 +497,22 @@ export function PlanDatesClient({
               );
             })}
           </div>
+          {/* あっせん有りなのに、準備している所属機関での求職の記録（採用）が無いとき */}
+          {assen === "あり" && jobApps && assenJobRecordProblem(jobApps, prepOrgId) && (
+            <div role="alert" className="mt-3 rounded-lg border border-seal/40 bg-seal/10 p-3 text-xs text-seal">
+              <p className="font-black">
+                {assenJobRecordProblem(jobApps, prepOrgId) === "none"
+                  ? `求職記録がありません（あっせん「有り」${org ? `・${org}への応募がありません` : ""}）`
+                  : `求職記録の「採用」が登録されていません${org ? `（${org}への応募）` : ""}`}
+              </p>
+              <p className="mt-0.5">
+                求人申込日・求職申込日・採用日がカレンダーに出ません。求職一覧で応募と採用を登録してから、日付を選んでください。
+              </p>
+              <Link href="/jobs" target="_blank" className="mt-1 inline-block font-bold underline">
+                求職一覧で登録する →
+              </Link>
+            </div>
+          )}
           {/* あっせん有り: 求人への採用の流れの日付 */}
           {recruitMarks.length > 0 && (
             <div className="mt-3 rounded-lg bg-background p-2 text-[11px] text-muted">
@@ -503,6 +559,23 @@ export function PlanDatesClient({
               {todo && <span className="ml-auto rounded-full bg-brand-foreground/20 px-2.5 py-0.5 font-bold">TODO {todo}</span>}
             </div>
           )}
+          {/* 雇用契約の年数（雇用終了日は雇用開始日のこの年数後の前日）。保存すると申請準備・申請書の雇用契約期間にも入る */}
+          <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2 text-xs">
+            <span className="font-bold text-muted">雇用契約の年数:</span>
+            {CONTRACT_YEAR_CHOICES.map((y) => (
+              <button
+                key={y}
+                type="button"
+                onClick={() => setContractYears(y)}
+                className={`rounded-full border px-3 py-0.5 font-bold ${
+                  contractYears === y ? "border-brand bg-brand text-brand-foreground" : "border-border bg-surface text-brand"
+                }`}
+              >
+                {y}年
+              </button>
+            ))}
+            <span className="text-muted">（選ぶと雇用終了日が変わります。「この結果を保存」で申請準備にも入ります）</span>
+          </div>
           <table className="w-full text-[13px]">
             <tbody>
               <SectionRow title="▼ 書類作成・契約" />

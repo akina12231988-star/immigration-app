@@ -73,6 +73,12 @@ const STATUS_CLASS: Record<ResignationStatus, string> = {
   投函完了: "bg-status-approved-bg text-status-approved-fg",
 };
 
+export interface SupportEndPreset {
+  workerId: string;
+  permitDate: string;
+  cardNo: string;
+}
+
 // 支援委託終了の随時報告書（参考様式第3-3-2号）の記録一覧。
 // 特定技能2号へ移行して支援委託契約が終わるときに使うのが中心。
 export function SupportEndClient({
@@ -81,16 +87,28 @@ export function SupportEndClient({
   organizations = [],
   canEdit,
   canDelete,
+  preset,
 }: {
   records: SupportEndWithRefs[];
   workers?: WorkerForSupportEnd[];
   organizations?: Organization[];
   canEdit: boolean;
   canDelete: boolean;
+  // 申請詳細の案内から来たとき: この人・許可日・1号のときの在留カード番号を入れた状態で記録を開く
+  preset?: SupportEndPreset;
 }) {
   const router = useRouter();
-  const [creating, setCreating] = useState(false);
-  const [editing, setEditing] = useState<SupportEndWithRefs | null>(null);
+  // 案内から来た人にすでに記録があれば、新しく作らずその記録を開く
+  const presetExisting =
+    canEdit && preset ? (records.find((r) => r.worker_id === preset.workerId) ?? null) : null;
+  const presetUsable = canEdit && !!preset && workers.some((w) => w.id === preset.workerId);
+  const [creating, setCreating] = useState(presetUsable && !presetExisting);
+  const [editing, setEditing] = useState<SupportEndWithRefs | null>(presetExisting);
+  const [presetNotice] = useState<string | null>(
+    presetExisting
+      ? "この人の支援委託終了の記録はすでにあります。内容を確認して、届出書を作ってください。"
+      : null,
+  );
   const [deleting, setDeleting] = useState<SupportEndWithRefs | null>(null);
   const [busyDelete, setBusyDelete] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
@@ -98,7 +116,9 @@ export function SupportEndClient({
   // 特定技能総合保険の解約手続きのTODOを作ったときの知らせ（2号移行の人）
   const [sswNotice, setSswNotice] = useState<string | null>(null);
   // 進み具合は3つのどれかを必ず選ぶ（既定は準備中＝これからやる分）
-  const [statusFilter, setStatusFilter] = useState<ResignationStatus>("準備中");
+  const [statusFilter, setStatusFilter] = useState<ResignationStatus>(
+    presetExisting ? adhocReportStatus(presetExisting) : "準備中",
+  );
   // 所属機関の名称での絞り込み
   const [orgQuery, setOrgQuery] = useState("");
 
@@ -193,6 +213,10 @@ export function SupportEndClient({
           </Button>
         )}
       </div>
+
+      {presetNotice && (
+        <p className="rounded-lg bg-brand/10 px-3 py-2 text-xs font-bold text-brand">{presetNotice}</p>
+      )}
 
       {error && (
         <p role="alert" className="rounded-lg bg-seal/10 px-3 py-2 text-sm text-seal">
@@ -371,6 +395,7 @@ export function SupportEndClient({
           workers={workers}
           organizations={organizations}
           editing={editing}
+          preset={editing ? undefined : preset}
           onClose={() => {
             setCreating(false);
             setEditing(null);
@@ -403,29 +428,38 @@ function SupportEndDialog({
   workers,
   organizations,
   editing,
+  preset,
   onClose,
   onSaved,
 }: {
   workers: WorkerForSupportEnd[];
   organizations: Organization[];
   editing: SupportEndWithRefs | null;
+  preset?: SupportEndPreset;
   onClose: () => void;
   // 2号移行の人は特定技能総合保険の解約手続きのTODOを一緒に作り、結果を親に渡して知らせる
   onSaved: (ssw?: { workerName: string; result: SswCancelTodoResult }) => void;
 }) {
-  const [workerId, setWorkerId] = useState(editing?.worker_id ?? "");
+  // 案内から来たときの初期値（許可日が無ければ外国人の登録内容から）
+  const presetWorker = preset ? workers.find((w) => w.id === preset.workerId) : undefined;
+  const presetPermit = presetWorker ? preset?.permitDate || presetWorker.residence_permit_date || "" : "";
+  const [workerId, setWorkerId] = useState(editing?.worker_id ?? presetWorker?.id ?? "");
   const [useRegisteredOrg, setUseRegisteredOrg] = useState(!editing);
   const [orgId, setOrgId] = useState(editing?.organization_id ?? "");
-  const [permitDate, setPermitDate] = useState(editing?.permit_date_2go ?? "");
+  const [permitDate, setPermitDate] = useState(editing?.permit_date_2go ?? presetPermit);
   // 終了年月日は許可日の前の日を既定にしつつ、直せるようにしておく
-  const [endedOn, setEndedOn] = useState(editing?.ended_on ?? "");
+  const [endedOn, setEndedOn] = useState(
+    editing?.ended_on ?? (presetPermit ? endDateFromPermitDate(presetPermit) : ""),
+  );
   const [major, setMajor] = useState(editing?.major_reason ?? SUPPORT_END_DEFAULT_MAJOR);
   const [minor, setMinor] = useState(editing?.minor_reason ?? SUPPORT_END_DEFAULT_MINOR);
   const [otherReason, setOtherReason] = useState(
     editing?.other_reason ?? SUPPORT_END_DEFAULT_OTHER_REASON,
   );
-  const [cardNo, setCardNo] = useState(editing?.card_no ?? "");
-  const [field, setField] = useState(editing?.field ?? "");
+  const [cardNo, setCardNo] = useState(
+    editing?.card_no ?? (presetWorker ? preset?.cardNo || presetWorker.residence_card_no : ""),
+  );
+  const [field, setField] = useState(editing?.field ?? presetWorker?.field ?? "");
   const [category, setCategory] = useState(editing?.business_category ?? "");
   const [todoNo, setTodoNo] = useState(editing?.todo_no ?? "");
   const [busy, setBusy] = useState(false);

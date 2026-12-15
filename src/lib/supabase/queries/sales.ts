@@ -173,6 +173,8 @@ export interface WorkerSalesNo {
   freeeNo: string;
   itemName: string;
   createdAt: string;
+  // 「freee売上登録」ボタンで記録した日（0242。未登録・未適用は null）
+  freeeSalesRegisteredOn?: string | null;
 }
 
 export interface WorkerSalesNos {
@@ -184,14 +186,19 @@ export interface WorkerSalesNos {
 export async function listWorkerSalesNos(
   supabase: SupabaseClient,
 ): Promise<Record<string, WorkerSalesNos>> {
-  const { data, error } = await supabase
-    .from("sales_entries")
-    .select("id, worker_id, kind, item_name, freee_no, created_at")
-    .in("kind", ["申請", "保険"])
-    .order("created_at", { ascending: false });
+  const select = (cols: string) =>
+    supabase
+      .from("sales_entries")
+      .select(cols)
+      .in("kind", ["申請", "保険"])
+      .order("created_at", { ascending: false });
+  const base = "id, worker_id, kind, item_name, freee_no, created_at";
+  // freee売上登録の記録（0242）が無いDBでも番号は出せるよう、無ければ外して読み直す
+  let { data, error } = await select(`${base}, freee_sales_registered_on`);
+  if (error) ({ data, error } = await select(base));
   if (error) throw error;
 
-  const rows = (data as
+  const rows = (data as unknown as
     | {
         id: string;
         worker_id: string;
@@ -199,6 +206,7 @@ export async function listWorkerSalesNos(
         item_name: string;
         freee_no: string;
         created_at: string;
+        freee_sales_registered_on?: string | null;
       }[]
     | null) ?? [];
 
@@ -213,9 +221,23 @@ export async function listWorkerSalesNos(
       freeeNo: r.freee_no,
       itemName: r.item_name,
       createdAt: r.created_at,
+      freeeSalesRegisteredOn: r.freee_sales_registered_on ?? null,
     };
   }
   return out;
+}
+
+// 「freee売上登録」ボタン: 許可売上No.・保険No.の売上をfreeeに登録した日を記録する（null で取消）
+export async function setSalesEntryFreeeSalesRegistered(
+  supabase: SupabaseClient,
+  entryId: string,
+  registeredOn: string | null,
+): Promise<void> {
+  const { error } = await supabase
+    .from("sales_entries")
+    .update({ freee_sales_registered_on: registeredOn })
+    .eq("id", entryId);
+  if (error) throw error;
 }
 
 // 売上明細の伝票番号だけを書き換える（名簿・外国人詳細からの直接編集用）

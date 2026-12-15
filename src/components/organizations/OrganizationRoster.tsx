@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { BadgeJapaneseYen, ClipboardList, Printer, Users } from "lucide-react";
+import { BadgeJapaneseYen, ClipboardList, FileText, Printer, Users } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { createClient } from "@/lib/supabase/client";
 import { insertWorkerWage } from "@/lib/supabase/queries/wages";
@@ -37,6 +37,7 @@ export function OrganizationRoster({
   past,
   today,
   error = null,
+  showRefForms = false,
 }: {
   organizationId: string;
   current: OrgRosterWorker[];
@@ -44,6 +45,7 @@ export function OrganizationRoster({
   past: OrgRosterWorker[];
   today: string; // 賃金の適用開始日の既定値に使う（サーバ側で決めて食い違わないようにする）
   error?: string | null; // 取得に失敗したとき（0名と区別できるように出す）
+  showRefForms?: boolean; // 参考様式の準備（一本化の試験中。管理者・職員）へのリンクを出す
 }) {
   const router = useRouter();
   // 未登録の欄に入力した内容（外国人ID → 下書き）。保存すると消す
@@ -155,6 +157,30 @@ export function OrganizationRoster({
           <BadgeJapaneseYen size={14} />
           時給の一括登録（◯月◯日から1号◯円・2号◯円）
         </Link>
+        {/* 今の賃金と、割増率をかけた1時間あたりの額の一覧（A4横） */}
+        <Link
+          href={`/organizations/${organizationId}/wage-premium`}
+          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-brand px-3 text-xs font-bold text-brand hover:bg-brand/5"
+        >
+          <Printer size={14} />
+          時給と割増賃金の一覧を印刷（A4横）
+        </Link>
+        {/* 定期届出（3-6号）の準備。対象年度に特定技能として在籍していた人の賃金台帳と証明書をお願いする案内（A4縦） */}
+        <Link
+          href={`/organizations/${organizationId}/payroll-request`}
+          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-brand px-3 text-xs font-bold text-brand hover:bg-brand/5"
+        >
+          <Printer size={14} />
+          定期報告書（賃金台帳・証明書のお願い）
+        </Link>
+        {/* 定期報告書（3-6号）: 届いた賃金台帳を人×月で転記して平均値を出す */}
+        <Link
+          href={`/organizations/${organizationId}/periodic-report`}
+          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-brand px-3 text-xs font-bold text-brand hover:bg-brand/5"
+        >
+          <ClipboardList size={14} />
+          定期報告書（賃金台帳の入力・平均値）
+        </Link>
         {/* 会社からの書類の依頼（年末調整の書類など）。在籍者 × 書類で案内・発行・送付をチェックする */}
         <Link
           href={`/organizations/requests?org=${organizationId}`}
@@ -162,6 +188,24 @@ export function OrganizationRoster({
         >
           <ClipboardList size={14} />
           会社からの書類の依頼（年末調整など）
+        </Link>
+        {/* 参考様式のうち、この所属機関で用意するもの（1-4・1-5・1-6・1-6別紙・1-17・11-1）と全員共通のものの準備状況 */}
+        {showRefForms && (
+          <Link
+            href={`/organizations/${organizationId}/ref-forms`}
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-brand px-3 text-xs font-bold text-brand hover:bg-brand/5"
+          >
+            <FileText size={14} />
+            参考様式の準備（所属機関別・全員共通／試験中）
+          </Link>
+        )}
+        {/* この会社あての見積書（料金の一覧）と、その後のやりとりの記録 */}
+        <Link
+          href={`/quotes?org=${organizationId}`}
+          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-brand px-3 text-xs font-bold text-brand hover:bg-brand/5"
+        >
+          <FileText size={14} />
+          見積書（料金の一覧・やりとりの記録）
         </Link>
         {/* 全機関の送付・回答の状況と、地域ごとの時給の集計 */}
         <Link

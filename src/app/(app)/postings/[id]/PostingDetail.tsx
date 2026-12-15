@@ -167,6 +167,14 @@ export function PostingDetail({
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             <PostingStatusBadge status={posting.status} />
+            {/* 求人票の様式の画面をそのまま開く（この画面の欄より書きやすい） */}
+            <Link
+              href={`/postings/${posting.id}/sheet`}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-brand px-3 text-xs font-bold text-brand"
+            >
+              <ClipboardList size={15} />
+              求人票の様式で開く
+            </Link>
             {canEdit && (
               <button
                 type="button"
@@ -376,6 +384,13 @@ export function PostingDetail({
             <ClipboardList size={15} className="text-brand" />
             求人票（特定技能1号）
           </h2>
+          <Link
+            href={`/postings/${posting.id}/sheet`}
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-brand px-3 text-xs font-bold text-brand-foreground"
+          >
+            <Printer size={14} />
+            求人票の様式で書く・印刷する
+          </Link>
         </div>
         <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
           <Field
@@ -572,6 +587,21 @@ export function PostingDetail({
           >
             {(d, set) => (
               <TextAreaIn value={d.job_description} onChange={(v) => set({ job_description: v })} />
+            )}
+          </Field>
+          <Field
+            label="仕事内容の変更の範囲"
+            value={sheet.job_description_change}
+            canEdit={canEdit}
+            draft={() => ({ job_description_change: sheet.job_description_change })}
+            onSave={saveSheet}
+          >
+            {(d, set) => (
+              <TextIn
+                value={d.job_description_change}
+                onChange={(v) => set({ job_description_change: v })}
+                placeholder="変更なし / 変更の可能性がある場合の内容"
+              />
             )}
           </Field>
           <Field

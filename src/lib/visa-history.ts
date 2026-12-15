@@ -90,6 +90,24 @@ export function visaStatusKey(status: string | null | undefined): string {
     .replace(/(更新|変更|認定)(許可)?$/, "");
 }
 
+// 在留資格の履歴で「削除」した許可（hidden の印。許可日＋在留資格）を、許可の記録から外す。
+// 請求書作成・定期報告など、許可の履歴から「その月の在留資格」を割り出す画面で、
+// 履歴から外した許可を使わないようにする（2026-12-08）。
+// 在留資格が空の許可（申請一覧の許可欄に許可時の在留資格が無いなど）は、同じ許可日に印があれば同じ許可とみなす
+export function dropHiddenPermits<T extends { workerId: string; permitDate: string; visa: string }>(
+  permits: T[],
+  hidden: { workerId: string; permitDate: string; visa: string }[],
+): T[] {
+  if (hidden.length === 0) return permits;
+  const keys = new Set(hidden.map((h) => `${h.workerId}_${h.permitDate}_${visaStatusKey(h.visa)}`));
+  const dates = new Set(hidden.map((h) => `${h.workerId}_${h.permitDate}`));
+  return permits.filter((p) => {
+    if (keys.has(`${p.workerId}_${p.permitDate}_${visaStatusKey(p.visa)}`)) return false;
+    if (!visaStatusKey(p.visa) && dates.has(`${p.workerId}_${p.permitDate}`)) return false;
+    return true;
+  });
+}
+
 // 日付の新しさで比べるためのキー（未入力は空文字）
 function dateOf(a: VisaHistoryApplication): string {
   return a.granted_permit_date || a.approval_date || "";
@@ -163,6 +181,29 @@ export function buildVisaHistory(input: {
       cardNo: prev.cardNo || row.cardNo,
       isCurrent: prev.isCurrent || row.isCurrent,
     });
+  }
+
+  // 在留資格が空の行（申請一覧の許可欄に「許可時の在留資格」が入っていない など）は、
+  // 同じ許可日で在留資格の分かる行があれば、同じ許可としてまとめる（在留カード番号が両方あって違うときは別の許可）
+  for (const [key, row] of [...merged.entries()]) {
+    if (visaStatusKey(row.status)) continue;
+    const same = [...merged.entries()].find(
+      ([k, r]) =>
+        k !== key &&
+        r.permitDate === row.permitDate &&
+        !!visaStatusKey(r.status) &&
+        (!row.cardNo || !r.cardNo || row.cardNo === r.cardNo),
+    );
+    if (!same) continue;
+    const [k, r] = same;
+    merged.set(k, {
+      ...r,
+      label: row.label.includes("更新") && !r.label.includes("更新") ? `${r.status} 更新許可` : r.label,
+      expiryDate: r.expiryDate || row.expiryDate,
+      cardNo: r.cardNo || row.cardNo,
+      isCurrent: r.isCurrent || row.isCurrent,
+    });
+    merged.delete(key);
   }
 
   // 手で入れた分は、同じ許可（許可日＋在留資格）があっても入れ替える（直した内容を出す）。

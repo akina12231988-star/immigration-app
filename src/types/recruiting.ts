@@ -77,6 +77,7 @@ export interface PostingSheet {
   field_name: string; // 分野名
   work_location_change: string; // 勤務地の変更の可能性（変更なし / 変更あり: 内容）
   job_description: string; // 仕事内容
+  job_description_change: string; // 仕事内容（従事すべき業務）の変更の範囲（変更なし / 変更の可能性がある場合の内容）
   contract_term_kind: string; // 期間の定めなし / 期間の定めあり
   contract_term: string; // 雇用契約期間（期間の定めありの場合）
   contract_renewal: string; // 契約の更新（無 / 有: 条件）。下の3つから組み立てる（古いデータは自由入力のまま）
@@ -177,6 +178,10 @@ export interface JobApplicationRow {
   separation_status?: string; // 6か月以内の離職状況（'' / 離職 / 離職せず / 不明）
   separation_checked_on?: string | null; // 離職状況の調査日
   separation_check_method?: string; // 調査方法（例: 電話確認）
+  // この応募の求職受付（0239。空なら外国人の求職受付を使う）
+  jobseeker_no?: string;
+  jobseeker_accepted_on?: string | null;
+  jobseeker_valid_until?: string | null;
   created_at: string;
   updated_at: string;
 }

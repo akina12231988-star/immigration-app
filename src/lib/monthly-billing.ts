@@ -56,6 +56,11 @@ export type BillingWorker = Pick<
   | "leaving_org_name"
   | "past_recurring_sales"
 > & {
+  // 所属機関の社員コード（0240。在籍名簿に出す。未適用のDBでは undefined）
+  employee_code?: string;
+  // 特定技能総合保険の解約金（返戻金）と解約売上No.（0147。名簿の「保険解約No.」に出す）
+  ssw_insurance_refund_amount?: number | null;
+  ssw_insurance_refund_sales_no?: string;
   // 在留許可日が対象月より後でも、その月にはすでに同じ在留資格で在籍していたと
   // 分かっている場合に立てる印（あとから下りた更新許可から割り出す）。
   // 在留許可日は実際の値のまま表示し、請求の判定だけこの印で行う
@@ -147,6 +152,41 @@ export function referralBilledOnPatch(
   if (existing) return existing;
   if (paidOn) return paidOn;
   return invoiceBilledOn(month) || null;
+}
+
+// 紹介手数料の入金日を、所属機関の請求・入金の記録（org_invoices）から自動で引く（2026-12-06）。
+// 紹介手数料は所属機関への月々の請求書にまとめて請求しているため、
+// 紹介手数料の請求年月日と同じ請求日の、その機関の請求が全額入金済みなら、その入金日を入金年月日にする。
+// fees は「外国人|所属機関」の鍵（referralWorkerOrgKey）→ 紹介手数料。
+// 返すのは 鍵 → 入金日（入金済み・請求年月日が空・機関が分からない手数料は対象外）
+export interface PaidInvoiceLike {
+  organization_id: string;
+  month: string;
+  billed_on: string | null;
+  amount: number;
+  paid: number;
+  paid_on: string | null;
+}
+export function referralPaidOnFromInvoices(
+  fees: Record<string, { billedOn: string | null; paidOn: string | null }>,
+  invoices: PaidInvoiceLike[],
+): Record<string, string> {
+  const paidByOrgBilled = new Map<string, string>();
+  for (const inv of invoices) {
+    if (!inv.paid_on || !(inv.amount > 0) || inv.paid < inv.amount) continue;
+    const billed = inv.billed_on || invoiceBilledOn(inv.month);
+    if (!billed) continue;
+    paidByOrgBilled.set(`${inv.organization_id}|${billed}`, inv.paid_on);
+  }
+  const out: Record<string, string> = {};
+  for (const [key, fee] of Object.entries(fees)) {
+    if (fee.paidOn || !fee.billedOn) continue;
+    const orgId = key.slice(key.indexOf("|") + 1);
+    if (!orgId) continue;
+    const paidOn = paidByOrgBilled.get(`${orgId}|${fee.billedOn}`);
+    if (paidOn) out[key] = paidOn;
+  }
+  return out;
 }
 
 // 支払期限は請求日と同じ月の末日。例: 対象月 2026-06 → 支払期限 2026-07-31
@@ -282,14 +322,10 @@ export function billingExclusionReason(worker: BillingWorker, month: string): st
   const { from, to } = monthRange(month);
 
   if (worker.support !== "支援対象") {
-    const leftCurrent = currentOrgLeavingOn(worker);
-    const otherConditionsOk =
-      isBillableResidence(worker.residence_status) &&
-      residedInMonth(worker, to) &&
-      !(leftCurrent && leftCurrent < from);
-    return otherConditionsOk
-      ? `支援区分が「${worker.support}」のまま（請求するなら「支援対象」に変えてください）`
-      : null;
+    if (!billableExceptSupport(worker, month)) return null;
+    return worker.status === "申請準備中"
+      ? `状態が「申請準備中」・支援区分が「${worker.support}」のまま（働き始めているなら「在籍中」・「支援対象」に変えてください）`
+      : `支援区分が「${worker.support}」のまま（請求するなら「支援対象」に変えてください）`;
   }
 
   if (!isBillableResidence(worker.residence_status)) {
@@ -302,6 +338,32 @@ export function billingExclusionReason(worker: BillingWorker, month: string): st
   const left = currentOrgLeavingOn(worker);
   if (left && left < from) return `対象月より前に退職済み（退職日 ${left}）`;
   return "掲載条件を満たしていません"; // 想定外（条件を増やしたときの取りこぼし防止）
+}
+
+// 支援区分のほかは名簿に載る条件（在留資格・許可日・退職日）を満たしているか
+function billableExceptSupport(worker: BillingWorker, month: string): boolean {
+  const { from, to } = monthRange(month);
+  const leftCurrent = currentOrgLeavingOn(worker);
+  return isBillableResidence(worker.residence_status) && residedInMonth(worker, to) && !(leftCurrent && leftCurrent < from);
+}
+
+// 支援区分（と申請準備中の状態）の変え忘れで名簿に載っていない人か。
+// 在留資格・許可日・退職日は名簿に載る条件を満たしているのに、支援区分が「支援対象」でない人。
+// 請求漏れになりやすいので、請求書作成の画面で目立たせて、その場で直せるようにする
+// 所属機関が未設定の人・雇用開始日が対象月より後の人は、まだ雇用開始前（申請準備中・審査中）なので挙げない
+// （「名簿に載っていない人」の理由の一覧には出る）
+export function isSupportScopeMissing(worker: BillingWorker, month: string): boolean {
+  if (isBilledInMonth(worker, month) || worker.before_ssw2_unknown) return false;
+  if (isSsw2TransitionMonth(worker, month)) return false;
+  if (!worker.current_organization_id) return false;
+  const start = employmentStartForOrg(worker, worker.current_organization_id);
+  if (isPlausibleYmd(start) && start > monthRange(month).to) return false;
+  return worker.support !== "支援対象" && billableExceptSupport(worker, month);
+}
+
+// 支援区分の変え忘れを直すときの更新内容（申請準備中なら在籍中にもする）
+export function supportScopeFixPatch(worker: Pick<BillingWorker, "status">): { status?: "在籍中"; support: "支援対象" } {
+  return worker.status === "申請準備中" ? { status: "在籍中", support: "支援対象" } : { support: "支援対象" };
 }
 
 // 当月中の転職（前の所属機関を退職 → 現在の所属機関で開始）か。

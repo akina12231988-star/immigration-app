@@ -47,15 +47,36 @@ const KAIGO_RATE = 1.62;
 const KOSODATE_RATE = 0.23;
 const KOSEI_NENKIN_RATE = 18.3;
 
-// ---- 雇用保険料率（労働者負担分・令和8年度） ----
-export const EMPLOYMENT_INSURANCE_KINDS: { kind: string; rate: number }[] = [
-  { kind: "一般の事業", rate: 0.005 },
-  { kind: "農林水産・清酒製造の事業", rate: 0.006 },
-  { kind: "建設の事業", rate: 0.006 },
+// ---- 雇用保険料率（令和8年度: 令和8年4月1日〜令和9年3月31日。厚生労働省「令和8(2026)年度 雇用保険料率のご案内」） ----
+//   worker   … ① 労働者負担（失業等給付・育児休業給付の保険料率のみ）。千分率（5 = 5/1,000）
+//   employer … ② 事業主負担（失業等給付・育児休業給付 ＋ 雇用保険二事業）
+//   total    … ①＋② 雇用保険料率
+// ※ 園芸サービス、牛馬の育成、酪農、養鶏、養豚、内水面養殖および特定の船員を雇用する事業は一般の事業の率
+export const EMPLOYMENT_INSURANCE_FISCAL_LABEL = "令和8年度";
+export const EMPLOYMENT_INSURANCE_KINDS: {
+  kind: string;
+  rate: number; // 労働者負担（小数。0.005 = 5/1,000）
+  worker: number;
+  employer: number;
+  total: number;
+}[] = [
+  { kind: "一般の事業", rate: 0.005, worker: 5, employer: 8.5, total: 13.5 },
+  { kind: "農林水産・清酒製造の事業", rate: 0.006, worker: 6, employer: 9.5, total: 15.5 },
+  { kind: "建設の事業", rate: 0.006, worker: 6, employer: 10.5, total: 16.5 },
 ];
 
 export function employmentInsuranceRate(kind: string): number {
   return EMPLOYMENT_INSURANCE_KINDS.find((k) => k.kind === kind)?.rate ?? 0.005;
+}
+
+// 労働者負担の率（千分率）。5 なら「5/1,000」
+export function employmentInsurancePerMille(kind: string): number {
+  return EMPLOYMENT_INSURANCE_KINDS.find((k) => k.kind === kind)?.worker ?? 5;
+}
+
+// 千分率の表示（5 → 「5/1,000」、8.5 → 「8.5/1,000」）
+export function perMilleLabel(n: number): string {
+  return `${n}/1,000`;
 }
 
 // ---- 建設分野（国交省）の賃金基準 ----
@@ -106,6 +127,11 @@ export function allowanceMethodTemplate(type: string, amount: number): string {
 // ---- 表示の補助 ----
 export function formatYen(n: number): string {
   return Math.round(Number(n) || 0).toLocaleString("ja-JP");
+}
+
+// 固定残業代で「この時間を超える時間外労働分の割増賃金は追加で支給」の時間数（入れていなければ固定残業代の時間数と同じ）
+export function fixedOtOverHours(detail: Pick<WageDetail, "fixed_ot_hours" | "fixed_ot_over_hours">): number {
+  return Number(detail.fixed_ot_over_hours) || Number(detail.fixed_ot_hours) || 0;
 }
 
 // ---- 1. 基本賃金（1か月当たりの金額に直す） ----
@@ -217,7 +243,13 @@ export function employmentInsuranceAmount(
   opts: { enabled: boolean; kind: string },
 ): number {
   if (!opts.enabled) return 0;
-  return Math.round((Number(gross) || 0) * employmentInsuranceRate(opts.kind));
+  // 賃金総額 × 労働者負担率。賃金から控除するときの1円未満は、50銭以下は切り捨て・50銭を超えたら切り上げ。
+  // 小数の誤差が出ないよう、千分率を10倍した整数（5/1,000 → 50/10,000）で計算する
+  const yen = Math.max(0, Math.round(Number(gross) || 0));
+  const numer = yen * Math.round(employmentInsurancePerMille(opts.kind) * 10); // 単位: 1/10,000 円
+  const whole = Math.floor(numer / 10_000);
+  const rem = numer % 10_000; // 1円未満（5,000 = 50銭）
+  return rem > 5_000 ? whole + 1 : whole;
 }
 
 // ---- 4-(e) 居住費（社宅） ----
@@ -278,6 +310,8 @@ export function emptyWageDetail(): WageDetail {
     fixed_ot_enabled: false,
     fixed_ot_amount: 0,
     fixed_ot_hours: 20,
+    fixed_ot_name: "固定残業",
+    fixed_ot_over_hours: 0,
     tax_spouse: false,
     tax_dependents: 0,
     social_enabled: true,
@@ -331,6 +365,8 @@ export function normalizeWageDetail(raw: unknown): WageDetail {
     fixed_ot_enabled: Boolean(r.fixed_ot_enabled ?? base.fixed_ot_enabled),
     fixed_ot_amount: toNumber(r.fixed_ot_amount ?? base.fixed_ot_amount),
     fixed_ot_hours: toNumber(r.fixed_ot_hours ?? base.fixed_ot_hours),
+    fixed_ot_name: String(r.fixed_ot_name ?? base.fixed_ot_name),
+    fixed_ot_over_hours: toNumber(r.fixed_ot_over_hours ?? base.fixed_ot_over_hours),
     tax_spouse: Boolean(r.tax_spouse ?? base.tax_spouse),
     tax_dependents: toNumber(r.tax_dependents ?? base.tax_dependents),
     social_enabled: Boolean(r.social_enabled ?? base.social_enabled),
@@ -443,7 +479,7 @@ export function wageDetailFormText(
     )
     .join("\n");
   const otLine = detail.fixed_ot_enabled
-    ? `(固定残業代) ${formatYen(detail.fixed_ot_amount)}円／時間外労働${formatYen(detail.fixed_ot_hours)}時間分の割増賃金として定額支給する。`
+    ? `(固定残業代) ${detail.fixed_ot_name ? `${detail.fixed_ot_name}手当 ` : ""}${formatYen(detail.fixed_ot_amount)}円／時間外労働の有無にかかわらず、${formatYen(detail.fixed_ot_hours)}時間分の時間外手当として支給。${formatYen(fixedOtOverHours(detail))}時間を超える時間外労働分についての割増賃金は追加で支給。`
     : "";
   const otherLines = detail.others
     .map((o) => `　　　　　（${o.name}）（約${formatYen(o.amount)}円）`)

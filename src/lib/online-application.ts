@@ -1,4 +1,5 @@
 import type { ApplicationCopyInput, CopyEdit, CopyGroup, CopyItem } from "@/lib/application-copy";
+import { isKunisakiSeika } from "@/lib/stamp-fee";
 import { cu, industryFieldName, it, og, ONLINE_INDUSTRY_FIELDS, SKILL_EVAL_KINDS, wk, wkDate, YES_NO, ymdCompact } from "@/lib/application-copy";
 import { JLPT_LEVELS } from "@/lib/cert-exam";
 import { ONLINE_MAIN_OCCUPATIONS } from "@/lib/online-main-occupations";
@@ -6,7 +7,8 @@ import { ONLINE_MAIN_INDUSTRIES, suggestedMainIndustry } from "@/lib/online-main
 import { suggestedMainOccupation } from "@/lib/online-main-occupations";
 import { CUSTODIAN_INFO, type CustodianInfo } from "@/lib/custody";
 import { effectiveResidencePeriod } from "@/lib/residence-card";
-import { contractPeriodEnd, formatYmdJa } from "@/lib/support-plan-dates";
+import { contractPeriodEnd, contractYearsOf, formatYmdJa } from "@/lib/support-plan-dates";
+import type { WorkHistory } from "@/types/ssw";
 
 // 在留申請オンラインシステムの「手続き申込」画面に貼るためのデータ。
 //
@@ -40,6 +42,8 @@ export interface OnlineItem {
   postalFor?: string; // この住所から郵便番号を自動で引く（画面側で /api/postal を呼んで値を入れる）
   edit?: CopyEdit; // この場で入力・編集して保存できる（保存先）
   editValue?: string; // 編集欄に最初に入れる値（登録されている元の値。表示値はハイフン無し・全角などに変えてあるため）
+  error?: string; // 直さないといけないこと（赤字で出す。例: 申請取次士が未定）
+  link?: { href: string; label: string; download?: boolean }; // 案内するファイル・画面（例: 協力確認書の別紙のPDF）
 }
 
 export interface OnlineSection {
@@ -125,6 +129,75 @@ export function councilFreeText(
   return [`１　${any ? "有" : "無"}`, `２（１）${line(office)}`, `（２）${line(residence)}`].join("\n");
 }
 
+// フリー欄は300文字以内
+export const FREE_TEXT_MAX = 300;
+
+// 協力確認書の提出先が多く、フリー欄（300文字）に入りきらない所属機関は、
+// 「所属機関等作成用3 V（別紙）協力確認書」をPDFで添付し、フリー欄には「添付ファイルのとおり」と書く
+export const COUNCIL_ATTACHMENT_NAME = "所属機関等作成用3 V(別紙）協力確認書";
+export const COUNCIL_ATTACHMENT_FREE_TEXT = [
+  "１　有",
+  `２（１）有、${COUNCIL_ATTACHMENT_NAME}の添付ファイルのとおり`,
+  `（２）有、${COUNCIL_ATTACHMENT_NAME}の添付ファイルのとおり`,
+].join("\n");
+// 別紙は、所属機関の「協力確認書の提出」の登録内容から印刷画面で作る（PDFで保存して添付する）
+export const councilAttachmentUrl = (orgId: string) => `/organizations/${orgId}/council/print?form=3v`;
+// 所属機関の詳細の「提出書類」タブの協力確認書の提出の欄（#council で開くとそのタブに切り替えて移動する）
+export const COUNCIL_SECTION_ID = "council";
+export const councilRegisterUrl = (orgId: string) => `/organizations/${orgId}#${COUNCIL_SECTION_ID}`;
+
+// フリー欄（協力確認書）の項目。有限会社國崎青果は別紙を添付して「添付ファイルのとおり」と書く。
+// ほかの所属機関で300文字を超えるときは、別紙を作って添付するよう知らせる
+export function councilFreeItem(
+  orgName: string | null | undefined,
+  orgId: string | null | undefined,
+  office: { to: string; on: string }[] | undefined,
+  residence: { to: string; on: string }[] | undefined,
+): OnlineItem {
+  if (isKunisakiSeika(orgName)) {
+    return {
+      no: "",
+      label: "フリー欄（協力確認書）",
+      value: COUNCIL_ATTACHMENT_FREE_TEXT,
+      format: "text",
+      note: `協力確認書の提出先が多く300文字に入りきらないため、「${COUNCIL_ATTACHMENT_NAME}」をPDFにして、オンライン申請の添付資料として貼り付けてください（フリー欄には「添付ファイルのとおり」と書きます）。下のボタンで別紙の印刷画面を開き、PDFで保存できます。`,
+      ...(orgId ? { link: { href: councilAttachmentUrl(orgId), label: `${COUNCIL_ATTACHMENT_NAME}を開く（PDFで保存して添付）` } } : {}),
+    };
+  }
+  // 所属機関の情報で協力確認書の提出が未入力なら「無」にせず、エラーにして登録画面へのボタンを出す
+  const hasRows = (rows: { to: string; on: string }[] | undefined) => (rows ?? []).some((r) => r.to || r.on);
+  const missing = [
+    hasRows(office) ? "" : "（１）活動する事業所の所在地",
+    hasRows(residence) ? "" : "（２）住居地",
+  ].filter(Boolean);
+  if (missing.length > 0) {
+    return {
+      no: "",
+      label: "フリー欄（協力確認書）",
+      value: "",
+      format: "text",
+      note: "現在「特定技能」の人は協力確認書の有無を書く。300文字以内",
+      error: `所属機関の情報で協力確認書の提出（${missing.join("・")}）が未入力です。所属機関の「提出書類」タブで提出先・提出日を登録してください（登録するとここに文章が出ます）。`,
+      ...(orgId ? { link: { href: councilRegisterUrl(orgId), label: "所属機関の協力確認書の提出を登録する" } } : {}),
+    };
+  }
+  const text = councilFreeText(office, residence);
+  const over = text.length > FREE_TEXT_MAX;
+  return {
+    no: "",
+    label: "フリー欄（協力確認書）",
+    value: text,
+    format: "text",
+    note: "現在「特定技能」の人は協力確認書の有無を書く。300文字以内",
+    ...(over
+      ? {
+          error: `${text.length}文字で300文字を超えています。協力確認書の別紙を作ってPDFで添付し、フリー欄には「${COUNCIL_ATTACHMENT_NAME}の添付ファイルのとおり」と書いてください。`,
+          ...(orgId ? { link: { href: councilAttachmentUrl(orgId), label: `${COUNCIL_ATTACHMENT_NAME}を開く（PDFで保存して添付）` } } : {}),
+        }
+      : {}),
+  };
+}
+
 // ---- 組み立て ----
 
 const find = (groups: CopyGroup[], label: string): CopyItem | undefined =>
@@ -199,6 +272,8 @@ export const ONLINE_SYSTEM_EMAIL = "thanhktc2017.visa@gmail.com";
 
 // 在留カードの受領方法（受領方法等。この場で選んで保存できる）
 export const CARD_RECEIPT_METHODS = ["郵送", "窓口"] as const;
+// 認定申請（在留資格認定証明書交付申請）は、認定証明書を「メール」（電子）か「郵送」で受け取る
+export const NINTEI_RECEIPT_METHODS = ["メール", "郵送"] as const;
 // 窓口で受け取るときの受領官署
 export const CARD_RECEIPT_OFFICE = "福岡出入国在留管理局 熊本出張所";
 
@@ -207,8 +282,15 @@ export function cardReceiptLabel(method: string | null | undefined): string {
   const m = (method ?? "").trim();
   if (m === "窓口") return "受領 窓口（熊本出張所）";
   if (m === "郵送") return "受領 郵送";
+  if (m === "メール") return "受領 メール";
   return "";
 }
+
+// 特定活動（「特定技能１号」への移行準備）の変更申請の定型文（区分U）
+export const TOKKATSU_ACTIVITY = "「特定技能１号」への移行準備";
+export const TOKKATSU_REASON = "「特定技能１号」への移行準備のため";
+export const TOKKATSU_PURPOSE =
+  "「特定技能1号」へ移行予定であるが、準備に時間を要することから、就労予定の受入機関において「特定技能1号」で従事する業務と同様の業務に従事するもの。";
 
 // 2.7・2.8 所定労働時間の注意書き（画面は小数点を受け付けない）
 export const HOURS_NOTE = "半角数字4文字以内。小数点以下は入力できないので切り捨てています（40.5 → 40）";
@@ -270,18 +352,25 @@ export function renewalReasonText(desiredStatus: string | undefined): string {
   return s.includes("2号") ? "2号特定技能外国人として就労するため" : "1号特定技能外国人として就労するため";
 }
 
-// 16.2〜16.8 同居している在日親族（人数分）。続柄・国籍はアプリに無いので画面で入れる
-export function relativeItems(relatives: { name: string; birth: string; workplace: string; residence_card_no: string }[]): OnlineItem[] {
+// 16.2〜16.8 同居している在日親族（人数分）。続柄・国籍はアプリに無いので画面で入れる。
+// 認定申請（在留資格認定証明書交付申請）の画面では 21.2〜21.8 で、21.6 は「同居予定の有無」
+export function relativeItems(
+  relatives: { name: string; birth: string; workplace: string; residence_card_no: string }[],
+  nintei = false,
+): OnlineItem[] {
+  const n = nintei ? "21" : "16";
   return relatives.flatMap((r, i) => {
     const nth = relatives.length > 1 ? `（${i + 1}人目）` : "";
     return [
-      manual(`16.2`, `続柄${nth}`, "プルダウンから選ぶ（夫・妻・子 など）"),
-      item(`16.3`, `氏名${nth}`, upperName(r.name), "upper", "旅券のとおり。半角大文字"),
-      item(`16.4`, `生年月日${nth}`, ymdCompact(r.birth) ?? "", "date8"),
-      manual(`16.5`, `国籍・地域${nth}`, "プルダウンから選ぶ"),
-      item(`16.6`, `同居の有無${nth}`, "有", "choice", "外国人詳細に登録しているのは同居している親族"),
-      item(`16.7`, `勤務先・通学先${nth}`, toZenkaku(r.workplace), "zenkaku"),
-      item(`16.8`, `在留カード番号${nth}`, (r.residence_card_no ?? "").normalize("NFKC").toUpperCase().replace(/\s+/g, ""), "upper"),
+      manual(`${n}.2`, `続柄${nth}`, "プルダウンから選ぶ（夫・妻・子 など）"),
+      item(`${n}.3`, `氏名${nth}`, upperName(r.name), "upper", "旅券のとおり。半角大文字"),
+      item(`${n}.4`, `生年月日${nth}`, ymdCompact(r.birth) ?? "", "date8"),
+      manual(`${n}.5`, `国籍・地域${nth}`, "プルダウンから選ぶ"),
+      nintei
+        ? item(`${n}.6`, `同居予定の有無${nth}`, "有", "choice", "外国人詳細に登録しているのは同居する親族")
+        : item(`${n}.6`, `同居の有無${nth}`, "有", "choice", "外国人詳細に登録しているのは同居している親族"),
+      item(`${n}.7`, `勤務先・通学先${nth}`, toZenkaku(r.workplace), "zenkaku"),
+      item(`${n}.8`, `在留カード番号${nth}`, (r.residence_card_no ?? "").normalize("NFKC").toUpperCase().replace(/\s+/g, ""), "upper"),
     ];
   });
 }
@@ -290,11 +379,14 @@ export function buildOnlineApplication(input: ApplicationCopyInput, groups: Copy
   const { worker: w, org, intake, histories, planDates } = input;
   const c: CustodianInfo = input.custodian ?? { ...CUSTODIAN_INFO };
   const es = planDates.es || w.employment_start_on || "";
-  const ee = es ? contractPeriodEnd(es) : "";
+  const eeYears = contractYearsOf(planDates); // 雇用契約の年数（既定2年。申請準備で3年を選べる）
+  const ee = es ? contractPeriodEnd(es, eeYears) : "";
   const period = effectiveResidencePeriod(w);
   const total = find(groups, "21 申請時における特定技能1号での通算在留期間");
   const [totalY, totalM] = total?.parts ?? ["", ""];
   const careers = [...histories].sort((a, b) => (a.start < b.start ? -1 : 1));
+  // 認定申請（在留資格認定証明書交付申請）は画面の項目番号・項目が違う（身分事項 1〜21・区分V 23〜34。支援計画 4.x は無い）
+  const isNintei = (input.appType ?? "").includes("認定");
 
   const identity: OnlineItem[] = [
     item("1", "国籍・地域", w.nationality, "choice", "プルダウンから選ぶ", wk("nationality")),
@@ -326,8 +418,15 @@ export function buildOnlineApplication(input: ApplicationCopyInput, groups: Copy
     item("", "在留カードの有無", w.residence_card_no ? "有" : "", "choice"),
     item("12", "在留カード番号", (w.residence_card_no ?? "").normalize("NFKC").toUpperCase().replace(/\s+/g, ""), "upper", "半角英数字12文字", wk("residence_card_no"), w.residence_card_no ?? ""),
     item("13.1", "希望する在留資格", input.desiredStatus ?? "", "choice", "申請準備の申請種別から"),
-    item("13.2", "希望する在留期間", residencePeriodChoice(period), "choice", "更新は通常いまと同じ期間。審査で変わることがある"),
-    renewalReasonText(input.desiredStatus)
+    // 特定活動への資格変更は6月。雇用契約を3年で結んだときは、希望する在留期間も3年にする
+    input.desiredStatus === "特定活動" && (input.appType ?? "").includes("変更")
+      ? item("13.2", "希望する在留期間", "6月", "choice", "特定活動への在留資格変更なので6月")
+      : eeYears === 3
+      ? item("13.2", "希望する在留期間", "3年", "choice", "雇用契約期間を3年で結んだので3年。審査で変わることがある")
+      : item("13.2", "希望する在留期間", residencePeriodChoice(period), "choice", "更新は通常いまと同じ期間。審査で変わることがある"),
+    input.desiredStatus === "特定活動"
+      ? item("14", "変更の理由", TOKKATSU_REASON, "text", "「特定技能１号」への移行準備の特定活動の定型文。600文字以内")
+      : renewalReasonText(input.desiredStatus)
       ? item("14", "更新（変更）の理由", renewalReasonText(input.desiredStatus), "text", "希望する在留資格から決まる定型文。600文字以内")
       : manual("14", "更新（変更）の理由", "600文字以内。例: 1号特定技能外国人として就労するため"),
     // 15 犯罪歴: 紙の順で有無と内容を登録する。未登録なら「無」として出す
@@ -405,16 +504,25 @@ export function buildOnlineApplication(input: ApplicationCopyInput, groups: Copy
     }),
   ];
 
+  // 取次者の氏名は申請準備の申請取次士。未定のままなら空欄にしてエラーを出す（登録支援機関の取次者で埋めない）。
+  // 本人申請のときはこれまでどおり登録支援機関の申請取次者
+  const agentName = input.agentName?.trim() ?? "";
+  const agentNameItem: OnlineItem = agentName
+    ? item("", "取次者(オンラインシステム利用者) (1)氏名", toZenkaku(agentName), "zenkaku", "申請準備の申請取次士（全角26文字以内）")
+    : input.selfApply
+      ? item(
+          "",
+          "取次者(オンラインシステム利用者) (1)氏名",
+          toZenkaku(c.agentName),
+          "zenkaku",
+          "本人申請なので登録支援機関の申請取次者（全角26文字以内）",
+        )
+      : {
+          ...item("", "取次者(オンラインシステム利用者) (1)氏名", "", "zenkaku", "全角26文字以内"),
+          error: "申請取次士が未定です。申請準備の「申請取次士」で取次士を選んでください。",
+        };
   const agent: OnlineItem[] = [
-    item(
-      "",
-      "取次者(オンラインシステム利用者) (1)氏名",
-      toZenkaku(input.agentName?.trim() || c.agentName),
-      "zenkaku",
-      input.agentName?.trim()
-        ? "申請準備の申請取次士（全角26文字以内）"
-        : "申請準備の申請取次士が未定なので登録支援機関の申請取次者（全角26文字以内）。申請準備で申請取次士を選ぶとその人になる",
-    ),
+    agentNameItem,
     postal("", "取次者 (2)郵便番号", c.address, "登録支援機関の住所から"),
     item("", "取次者 (2)住所", toZenkaku(c.address), "zenkaku", "全角85文字以内", cu("address"), c.address),
     item("", "取次者 (3)所属機関等", c.officeName, "text", "256文字以内", cu("officeName")),
@@ -435,19 +543,19 @@ export function buildOnlineApplication(input: ApplicationCopyInput, groups: Copy
     item("2.36", "(13)職業紹介事業者 許可・届出番号", toZenkaku(c.placementLicenseNo), "zenkaku", "全角16文字以内", cu("placementLicenseNo"), c.placementLicenseNo),
     item("2.37", "(13)職業紹介事業者 受理年月日", ymdCompact(c.placementLicensedOn) ?? "", "date8", undefined, cu("placementLicensedOn", "date"), c.placementLicensedOn),
   ];
-  // 取次機関（2.38〜2.42）は認定申請のときだけ。外国人ごとに入力・保存する
-  const isNintei = (input.appType ?? "").includes("認定");
+  // 取次機関（2.38〜2.42）は認定申請のときだけ。外国人ごとに入力・保存する。
+  // 画面では 2.39 が「国・地域」で、日本を選んだときだけ 2.40・2.41（郵便番号・住所）が出る
   const agencyItems: OnlineItem[] = [
-    item("2.38", "(14)取次機関 氏名又は名称", toZenkaku(w.agency_name), "zenkaku", isNintei ? "国外の取次機関（送出機関など）。全角60文字以内" : "認定申請のときだけ入れる", wk("agency_name"), w.agency_name ?? ""),
-    item("2.39", "(14)取次機関 法人番号", digitsOnly(w.agency_corporate_no), "digits", "無ければ「無」を選んで空欄", wk("agency_corporate_no"), w.agency_corporate_no ?? ""),
-    item("2.40", "(14)取次機関 郵便番号", digitsOnly(w.agency_postal), "digits", "ハイフン無し", wk("agency_postal"), w.agency_postal ?? ""),
-    item("2.41", "(14)取次機関 住所", toZenkaku(w.agency_address), "zenkaku", "全角85文字以内", wk("agency_address"), w.agency_address ?? ""),
-    item("2.42", "(14)取次機関 電話番号", digitsOnly(w.agency_tel), "digits", "ハイフン無し", wk("agency_tel"), w.agency_tel ?? ""),
+    item("2.38", "(14)取次機関 氏名又は名称", toZenkaku(w.agency_name), "zenkaku", "職業紹介事業者のあっせんで情報の取次ぎをする機関（送出機関など）がある場合。全角60文字以内", wk("agency_name"), w.agency_name ?? ""),
+    item("2.39", "(14)取次機関 国・地域", w.agency_name ? w.nationality : "", "choice", "プルダウンから選ぶ（送出機関なら通常は本人の国籍と同じ国）"),
+    item("2.40", "(14)取次機関 郵便番号", digitsOnly(w.agency_postal), "digits", "2.39 で日本を選んだときだけ出る欄（国外の機関なら記載しない）。ハイフン無し", wk("agency_postal"), w.agency_postal ?? ""),
+    item("2.41", "(14)取次機関 住所", toZenkaku(w.agency_address), "zenkaku", "2.39 で日本を選んだときだけ出る欄（国外の機関なら記載しない）。全角85文字以内", wk("agency_address"), w.agency_address ?? ""),
+    item("2.42", "(14)取次機関 電話番号", digitsOnly(w.agency_tel), "digits", "半角数字12文字以内・ハイフン無し", wk("agency_tel"), w.agency_tel ?? ""),
   ];
 
   const contract: OnlineItem[] = [
     item("2.1", "特定技能雇用契約 (1)雇用契約期間(始期)", ymdCompact(es) ?? "", "date8", "雇用開始日（支援計画書の日付か外国人の雇用開始日）", wkDate("employment_start_on"), w.employment_start_on ?? ""),
-    item("2.2", "特定技能雇用契約 (1)雇用契約期間(終期)", ymdCompact(ee) ?? "", "date8", "始期から2年間（2年後の前日）"),
+    item("2.2", "特定技能雇用契約 (1)雇用契約期間(終期)", ymdCompact(ee) ?? "", "date8", `始期から${eeYears}年間（${eeYears}年後の前日）`),
     item("2.3", "(2)従事すべき業務の内容 特定産業分野01", industryFieldChoice(industryField), "choice", "プルダウンから選ぶ（所属機関の業種）", find(groups, "2 (2)特定産業分野")?.edit, org?.industry ?? ""),
     linked(groups, "2.4", "(2)従事すべき業務の内容 業務区分01", "2 (2)業務区分", "choice", "プルダウンから選ぶ"),
     w.main_occupation
@@ -550,11 +658,18 @@ export function buildOnlineApplication(input: ApplicationCopyInput, groups: Copy
     item("3.43", "(32)適正な履行の確保につき告示で定められる基準に適合することの有無", "有", "choice", "必ず「有」"),
     item(
       "",
-      "特定技能1号での在留を希望し登録支援機関に支援計画の全部の実施を委託することの有無",
+      isNintei
+        ? "特定技能1号での入国を希望し登録支援機関に支援計画の全部の実施を委託することの有無"
+        : "特定技能1号での在留を希望し登録支援機関に支援計画の全部の実施を委託することの有無",
       isSsw1 ? "委託する" : NEITHER,
       "choice",
-      isSsw1 ? "特定技能1号なので「委託する」。3.44〜3.57（自社支援の体制）は入力不要で、4.1〜4.16 と 5.1〜5.16 を入れる" : "特定技能1号のときだけ「委託する」",
+      isSsw1
+        ? `特定技能1号なので「委託する」。3.44〜3.57（自社支援の体制）は入力不要で、${isNintei ? "" : "4.1〜4.16 と "}5.1〜5.16 を入れる`
+        : "特定技能1号のときだけ「委託する」",
     ),
+    ...(isNintei
+      ? [skip("3.44〜3.57", "(33)〜(41)支援責任者・支援担当者など（自社で支援するときの体制）", "登録支援機関に全部委託するときは何も記載しない")]
+      : []),
   ];
 
   // 1号特定技能外国人支援計画（4.1〜4.16）。特定技能1号を希望するときは 4.14・4.16 以外すべて「有」
@@ -596,10 +711,19 @@ export function buildOnlineApplication(input: ApplicationCopyInput, groups: Copy
     item("5.16", "(13)支援委託手数料(月額/人)", digitsOnly(intake?.support_fee), "digits", "円", org ? it("support_fee") : undefined, intake?.support_fee ?? ""),
   ];
 
-  // 在留カードの受領方法（郵送／窓口）はこの場で選んで保存する。窓口なら受領官署に熊本出張所を出す
+  // 在留カードの受領方法（郵送／窓口）はこの場で選んで保存する。窓口なら受領官署に熊本出張所を出す。
+  // 認定申請は在留カードではなく在留資格認定証明書の受け取りなので、「メール」か「郵送」から選ぶ（受領官署は選ばない）
   const receiptMethod = (w.card_receipt_method ?? "").trim();
-  const receiptOffice: OnlineItem =
-    receiptMethod === "窓口"
+  const receiptOffice: OnlineItem = isNintei
+    ? {
+        no: "",
+        label: "受領官署",
+        value: "",
+        format: "choice",
+        skip: true,
+        note: "認定申請（認定証明書をメール・郵送で受け取る）のときは選ばない",
+      }
+    : receiptMethod === "窓口"
       ? item("", "受領官署", CARD_RECEIPT_OFFICE, "choice", "プルダウンから選ぶ（窓口で受け取るとき）")
       : receiptMethod === "郵送"
         ? {
@@ -612,21 +736,111 @@ export function buildOnlineApplication(input: ApplicationCopyInput, groups: Copy
           }
         : manual("", "受領官署", `在留カードの受領方法を「窓口」にすると「${CARD_RECEIPT_OFFICE}」が出ます（郵送なら選ばない）`, "choice");
   const receipt: OnlineItem[] = [
-    item(
-      "",
-      "在留カードの受領方法",
-      receiptMethod,
-      "choice",
-      "ここで郵送か窓口を選んで保存できます（通常は「郵送」。再入国許可申請を同時に申請するときは「窓口」）",
-      wk("card_receipt_method", CARD_RECEIPT_METHODS),
-    ),
-    item("", "申請対象者の住居地（都道府県）", prefectureOf(w.address), "choice", "プルダウンから選ぶ"),
-    receiptOffice,
+    isNintei
+      ? item(
+          "",
+          "在留資格認定証明書の受領方法",
+          receiptMethod,
+          "choice",
+          "ここでメールか郵送を選んで保存できます（認定申請のとき）",
+          wk("card_receipt_method", NINTEI_RECEIPT_METHODS),
+        )
+      : item(
+          "",
+          "在留カードの受領方法",
+          receiptMethod,
+          "choice",
+          "ここで郵送か窓口を選んで保存できます（通常は「郵送」。再入国許可申請を同時に申請するときは「窓口」）",
+          wk("card_receipt_method", CARD_RECEIPT_METHODS),
+        ),
+    // 認定申請の画面には「申請対象者の住居地」「受領官署」の欄は無い
+    ...(isNintei
+      ? []
+      : [item("", "申請対象者の住居地（都道府県）", prefectureOf(w.address), "choice", "プルダウンから選ぶ"), receiptOffice]),
     item("", "通知送信用メールアドレス", ONLINE_SYSTEM_EMAIL, "text", "オンラインシステムの利用者（取次者）のメールアドレス。再入力欄にも同じものを入れる"),
     choose("", "申請の意思の確認・申請内容の確認", "チェック", "2つのチェックを入れる"),
-    item("", "フリー欄（協力確認書）", councilFreeText(intake?.council_office_submissions, intake?.council_residence_submissions), "text", "現在「特定技能」の人は協力確認書の有無を書く。300文字以内"),
+    councilFreeItem(org?.name, (org as { id?: string } | null)?.id, intake?.council_office_submissions, intake?.council_residence_submissions),
     manual("", "顔写真", "JPEG を添付（3か月以内に撮影）"),
   ];
+
+  // 特定活動（「特定技能１号」への移行準備）の変更申請は、区分U（特定活動）の画面で出す
+  if (input.desiredStatus === "特定活動" && !isNintei) {
+    const staffNum = (v: string | undefined) => Number(digitsOnly(v)) || 0;
+    const foreignStaff =
+      staffNum(intake?.staff_trainee) + staffNum(intake?.staff_ssw1) + staffNum(intake?.staff_ssw2) + staffNum(intake?.staff_katsudo);
+    const hasForeignStaff = [intake?.staff_trainee, intake?.staff_ssw1, intake?.staff_ssw2, intake?.staff_katsudo].some((v) => digitsOnly(v));
+    const kubunU: OnlineItem[] = [
+      item("17.1", "活動内容", TOKKATSU_ACTIVITY, "choice", "プルダウンから選ぶ（これにより 19.1 以降の項目が変わる）"),
+      item("22", "具体的な在留目的", TOKKATSU_PURPOSE, "text", "滞在費支弁方法を含む。600文字以内"),
+      skip("27.1〜27.6", "代理人（法定代理人による申請の場合）", "取次申請なので何も記載しない"),
+    ];
+    const orgU: OnlineItem[] = [
+      item("1", "契約の形態", "雇用", "choice", "必ず「雇用」"),
+      manual("3.1", "職種 主たる職種", "プルダウンから選ぶ（就労予定の受入機関で「特定技能１号」で従事する業務の職種）", "choice"),
+      manual("3.2", "職種 他職種01", "他の職種があれば一覧から選ぶ（無ければ空欄）", "choice"),
+      item("4", "活動内容詳細", TOKKATSU_PURPOSE, "text", "600文字以内"),
+      choose("", "活動内容変更の有無（前回許可時以降）", "無", "前回許可時以降に職務内容の変更があったか"),
+      item("5.1", "勤務先、所属機関又は通学先 (1)名称", org?.name ?? "", "text", "本店又は主たる事業所のもの。60文字以内", org ? og("name") : undefined),
+      skip("5.2", "(1)支店・事業所名", "支店・事業所で働くときだけ入れる（60文字以内）"),
+      item("", "(2)法人番号の有無", org ? (org.corporate_no ? "有" : "無") : "", "choice"),
+      item("5.3", "(2)法人番号", digitsOnly(org?.corporate_no), "digits", "13桁（法人でなければ空欄）", org ? og("corporate_no") : undefined, org?.corporate_no ?? ""),
+      item("5.4", "(3)雇用保険適用事業所番号", digitsOnly(intake?.koyo_no), "digits", "11桁・ハイフン無し。非該当事業所は空欄", org ? it("koyo_no") : undefined, intake?.koyo_no ?? ""),
+      item("5.5", "(4)業種 主たる業種", org?.main_industry ?? "", "choice", "プルダウンから選ぶ", org ? og("main_industry", ONLINE_MAIN_INDUSTRIES) : undefined),
+      manual("5.7", "(4)業種 他業種01", "他に業種があれば一覧から選ぶ", "choice"),
+      postal("5.9", "(5)郵便番号", org?.address, "所在地から"),
+      item("5.10", "(5)所在地", toZenkaku(org?.address), "zenkaku", "全角85文字以内", org ? og("address") : undefined, org?.address ?? ""),
+      item("5.11", "(5)電話番号", digitsOnly(org?.contact), "digits", "ハイフン無し", org ? og("contact") : undefined, org?.contact ?? ""),
+      item("5.12", "(6)資本金", digitsOnly(intake?.capital), "digits", "円。13文字以内（個人事業主は 0）", org ? it("capital") : undefined, intake?.capital ?? ""),
+      item("5.13", "(7)年間売上高", digitsOnly(val(groups, "3 (7)年間売上金額（直近年度）")), "digits", "円。直近年度（所属機関 ＞ 決算情報で登録）"),
+      item("5.14", "(8)従業員数", digitsOnly(val(groups, "3 (8)常勤職員数")), "digits", "名（所属機関 ＞ 常勤職員数で登録）"),
+      item("5.15", "(8)うち外国人職員数", hasForeignStaff ? String(foreignStaff) : "", "digits", "名（所属機関 ＞ 常勤職員数の技能実習生・特定技能1号・2号・特定活動の合計）"),
+      item("", "職務上の地位", "無", "choice", "役職が無ければ「無」"),
+      item("7", "就労又は就学予定期間", "6", "digits", "か月（特定活動は6か月）"),
+      item("8", "月額報酬", digitsOnly(val(groups, "2 (4)月額報酬")), "digits", `税引き前。各種手当・実費弁償を除く。${find(groups, "2 (4)月額報酬")?.note ?? ""}`),
+      skip("", "同時申請種別選択", "再入国許可・資格外活動許可などを同時に申請しなければ選ばない"),
+    ];
+    const receiptU = receipt.map((i) =>
+      i.label === "フリー欄（協力確認書）"
+        ? { ...i, value: "", error: undefined, link: undefined, skip: true, note: "特定活動の申請では書かない（空欄のまま）" }
+        : i,
+    );
+    return [
+      { title: "身分事項（1〜16）", items: identity },
+      { title: "区分U（特定活動）申請人に関する情報等（17〜27）", items: kubunU },
+      { title: "取次者", items: agent },
+      { title: "所属機関に関する情報等（1〜8）", items: orgU },
+      { title: "受領方法等・フリー欄", items: receiptU },
+    ];
+  }
+
+  // 認定・更新は、エクセルの申請書（申請人等作成用1〜3・所属機関等作成用1〜4）の番号・シート分けに合わせて出す
+  if (isNintei) {
+    return [
+      { title: "申請人等作成用 1（1〜21 身分事項）", items: ninteiIdentity(input, careers, eeYears, es) },
+      { title: "申請人等作成用 2・3 V（23〜34 技能水準・日本語・職歴など）", items: ninteiKubunV(input, groups, careers, totalY, totalM, total?.asOf) },
+      { title: "取次者", items: agent },
+      { title: "所属機関等作成用 1・2 V（2 特定技能雇用契約 2.1〜2.42）", items: contract },
+      { title: "所属機関等作成用 2〜4 V（3 特定技能所属機関 3.1〜3.57）", items: organization },
+      { title: "所属機関等作成用 4 V（4 1号特定技能外国人支援計画 4.1〜4.16）", items: ninteiSupportPlan(supportPlan) },
+      { title: "所属機関等作成用 4 V（5 登録支援機関 5.1〜5.16）", items: support },
+      { title: "受領方法等・フリー欄", items: receipt },
+    ];
+  }
+  if ((input.appType ?? "").includes("更新")) {
+    return [
+      { title: "申請人等作成用 1（1〜16 身分事項）", items: koshinIdentity(identity) },
+      {
+        title: "申請人等作成用 2・3 V（18〜29 技能水準・日本語・職歴など）",
+        items: [...kubunV, skip("29", "代理人（法定代理人による申請の場合）", "取次申請なので何も記載しない")],
+      },
+      { title: "取次者", items: agent },
+      { title: "所属機関等作成用 1・2 V（2 特定技能雇用契約 2.1〜2.42）", items: contract },
+      { title: "所属機関等作成用 2〜4 V（3 特定技能所属機関 3.1〜3.43）", items: organization },
+      { title: "所属機関等作成用 4 V（4 1号特定技能外国人支援計画 4.1〜4.14）", items: koshinSupportPlan(supportPlan) },
+      { title: "所属機関等作成用 4 V（5 登録支援機関 5.1〜5.16）", items: support },
+      { title: "受領方法等・フリー欄", items: receipt },
+    ];
+  }
 
   return [
     { title: "身分事項（1〜16）", items: identity },
@@ -637,6 +851,207 @@ export function buildOnlineApplication(input: ApplicationCopyInput, groups: Copy
     { title: "1号特定技能外国人支援計画（4.1〜4.16）", items: supportPlan },
     { title: "登録支援機関（5.1〜5.16）", items: support },
     { title: "受領方法等・フリー欄", items: receipt },
+  ];
+}
+
+// ---- 更新申請（在留期間更新許可申請書）の番号 ----
+// 申請人等作成用1は 1 国籍・地域 / 2 生年月日 / 3 氏名 / 4 性別 / 5 配偶者の有無 / 6 職業 / 7 本国における居住地 /
+// 8 住居地 / 9 電話番号・携帯電話番号 / 10 旅券 / 11 現に有する在留資格・在留期間・満了日 / 12 在留カード番号 /
+// 13 希望する在留期間 / 14 更新の理由 / 15 犯罪 / 16 在日親族。出生地・希望する在留資格の欄は無い
+const KOSHIN_NO: Record<string, string> = {
+  "6": "5", "7": "6", "8": "7", "9.1": "8", "9.2": "8", "9.3": "9", "9.4": "9",
+  "11.1": "11", "11.2": "11", "11.3": "11", "13.2": "13",
+};
+const KOSHIN_LABEL: Record<string, string> = {
+  "日本における連絡先 郵便番号": "住居地 郵便番号",
+  "日本における連絡先 住居地": "住居地",
+  "日本における連絡先 電話番号": "電話番号",
+  "日本における連絡先 携帯電話番号": "携帯電話番号",
+  "更新（変更）の理由": "更新の理由",
+};
+function koshinIdentity(identity: OnlineItem[]): OnlineItem[] {
+  return identity
+    .filter((i) => i.no !== "5" && i.no !== "13.1") // 出生地・希望する在留資格は更新の申請書に無い
+    .map((i) => ({ ...i, no: KOSHIN_NO[i.no] ?? i.no, label: KOSHIN_LABEL[i.label] ?? i.label }));
+}
+
+// 更新の支援計画は (1) 送迎 〜 (14) の14項目（変更・認定の (1) 事前の情報提供・(2) 対面 が無い）
+function koshinSupportPlan(plan: OnlineItem[]): OnlineItem[] {
+  return plan
+    .filter((i) => i.no !== "4.1" && i.no !== "4.2")
+    .map((i) => {
+      const n = Number(i.no.split(".")[1]) - 2;
+      return { ...i, no: `4.${n}`, label: i.label.replace(/^\((\d+)\)/, `(${n})`) };
+    });
+}
+
+// 認定の支援計画 (1) は「在留資格認定証明書の交付申請前の」情報提供
+function ninteiSupportPlan(plan: OnlineItem[]): OnlineItem[] {
+  return plan.map((i) =>
+    i.no === "4.1" ? { ...i, label: "(1)在留資格認定証明書の交付申請前に、雇用契約の内容等を十分に理解できる言語で情報提供を実施したことの有無" } : i,
+  );
+}
+
+// ---- 認定申請（在留資格認定証明書交付申請・区分V）の画面 ----
+// 画面の項目（2026-11 時点の空の申込画面のPDFから）:
+//   身分事項 1〜10（変更・更新と同じ）→ 11 入国目的 → 12 入国予定年月日 → 13 上陸予定港 → 14 滞在予定期間 →
+//   15 同伴者 → 16 査証申請予定地 → 17 過去の出入国歴 → 18 過去の認定申請歴 → 19 犯罪 → 20 退去強制 → 21 在日親族
+//   区分V 23 技能水準 → 24 日本語 →（25 良好に修了した技能実習2号）→ 26 通算在留期間 → 27〜32 → 33 職歴 →
+//   34 申請人等（取次申請は入力しない）
+// 値の入れ方は、これまでエクセルの認定申請書（申請人等作成用1〜3・所属機関等作成用1〜4）に書いていたやり方に合わせる:
+//   ・9 日本における連絡先は所属機関（勤務先）の住所・電話番号、携帯電話は無し
+//   ・11 入国目的は「Ｖ 特定技能（1号）」、13 上陸予定港は福岡空港、14 滞在予定期間は雇用契約期間、15 同伴者は無
+//   ・16 査証申請予定地はベトナムならハノイ（「HA NOI - VIET NAM」）
+//   ・17 過去の出入国歴は技能実習などで日本にいたことがあれば有（回数・直近の出入国は画面で入れる）
+//   ・23・24 は技能実習2号を良好に修了なら 25 に職種・作業・証明方法（3級の技能検定など）を書く
+//   ・34 は取次申請なので書かない
+
+// 16 査証申請予定地: 国籍から決まるもの（無ければ空。画面で入れる）
+export const VISA_PLACE_BY_NATIONALITY: { match: RegExp; place: string }[] = [
+  { match: /ベトナム|viet\s*nam/i, place: "HA NOI - VIET NAM" },
+];
+export function visaApplyPlace(nationality: string | null | undefined): string {
+  const n = (nationality ?? "").normalize("NFKC");
+  return VISA_PLACE_BY_NATIONALITY.find((v) => v.match.test(n))?.place ?? "";
+}
+
+// 13.1 上陸予定港（いつも福岡空港から入国している）
+export const NINTEI_PORT_OF_ENTRY = "福岡空港";
+
+function ninteiIdentity(input: ApplicationCopyInput, careers: WorkHistory[], eeYears: number, es: string): OnlineItem[] {
+  const w = input.worker;
+  const org = input.org;
+  // 日本における連絡先: 本人はまだ日本に住んでいないので、所属機関（勤務先）の住所・電話番号を書く
+  const contactAddress = org?.address ?? "";
+  const contactNote = "所属機関（勤務先）の住所";
+  // 17 過去の出入国歴: 職歴に日本での在留（技能実習・特定技能など。本国での職歴・無職以外）があれば「有」
+  const stayedInJapan = careers.some((h) => h.visa !== "本国での職歴" && h.visa !== "無職");
+  const visaPlace = visaApplyPlace(w.nationality);
+  const ssw2 = /2号/.test((input.desiredStatus ?? "").normalize("NFKC"));
+  return [
+    item("1", "国籍・地域", w.nationality, "choice", "プルダウンから選ぶ", wk("nationality")),
+    item("2", "生年月日", ymdCompact(w.birth) ?? "", "date8", "「生年月日に不明な点は無い」を選んでから8桁を入れる", wkDate("birth"), w.birth ?? ""),
+    item("3", "氏名", upperName(w.name), "upper", "旅券のとおり。半角大文字・スペース区切り（104文字以内）", wk("name"), w.name),
+    item("4", "性別", w.gender, "choice", undefined, wk("gender", ["男", "女"])),
+    item("5", "出生地", w.home_address, "text", "40文字以内（本国における居住地と同じ）", wk("home_address"), w.home_address),
+    item("6", "配偶者の有無", w.has_spouse, "choice", undefined, wk("has_spouse", ["有", "無"])),
+    item(
+      "7",
+      "職業",
+      occupationOf(careers, w.field),
+      "text",
+      "職歴のいちばん新しい行の「職種・仕事内容」（無ければ分野・職種）。違うときは外国人詳細の職歴で直す。40文字以内",
+      careers.length > 0 ? undefined : wk("field"),
+      w.field,
+    ),
+    item("8", "本国における居住地", toZenkaku(w.home_address), "zenkaku", "全角80文字以内", wk("home_address"), w.home_address),
+    postal("9.1", "日本における連絡先 郵便番号", contactAddress, contactNote),
+    item("9.2", "日本における連絡先 居住地", toZenkaku(contactAddress), "zenkaku", `全角85文字以内。${contactNote}`, org ? og("address") : undefined, org?.address ?? ""),
+    item("9.3", "日本における連絡先 電話番号", digitsOnly(org?.contact), "digits", "所属機関（勤務先）の電話番号（ハイフン無し）", org ? og("contact") : undefined, org?.contact ?? ""),
+    item("9.4", "日本における連絡先 携帯電話番号", "記載なし", "text", "本人はまだ日本の携帯電話が無いので「記載なし」"),
+    item("9.5", "メールアドレス", ONLINE_SYSTEM_EMAIL, "text", "オンラインシステム利用者（取次者）のメールアドレス"),
+    item("9.6", "メールアドレス再入力", ONLINE_SYSTEM_EMAIL, "text", "9.5 と同じ"),
+    item("10.1", "旅券 (1)番号", (w.passport_no ?? "").normalize("NFKC").toUpperCase(), "upper", "半角英数字12文字以内", wk("passport_no"), w.passport_no ?? ""),
+    item("10.2", "旅券 (2)有効期限", ymdCompact(w.passport_expiry_date) ?? "", "date8", undefined, wkDate("passport_expiry_date"), w.passport_expiry_date ?? ""),
+    item("11", "入国目的", ssw2 ? "Ｖ「特定技能（2号）」" : "Ｖ「特定技能（1号）」", "choice", "プルダウンから選ぶ（希望する在留資格から）"),
+    item(
+      "12",
+      "入国予定年月日",
+      es ? toZenkaku(formatYmdJa(es)) : "",
+      "text",
+      es ? "雇用開始日（支援計画書の日付）を入れています。入国の予定日が違えば直す。40文字以内" : "40文字以内（例 ２０２０年４月１日）。雇用開始日を入れると自動で出ます",
+    ),
+    item("13.1", "上陸予定港", NINTEI_PORT_OF_ENTRY, "choice", "プルダウンから選ぶ（いつもは福岡空港。違う空港から入国するときは選び直す）"),
+    item("14.1", "滞在予定期間(年数)", String(eeYears), "choice", `雇用契約期間（${eeYears}年）から`),
+    item("14.2", "滞在予定期間(月数)", "0", "choice", "雇用契約期間から"),
+    item("15", "同伴者の有無", "無", "choice", "家族と一緒に入国しないので「無」。一緒に入国するなら「有」"),
+    visaPlace
+      ? item("16", "査証申請予定地", visaPlace, "text", "ビザを申請する日本の大使館がある都市（国籍から）。ホーチミンの総領事館で申請するときは直す。40文字以内")
+      : manual("16", "査証申請予定地", "ビザを申請する日本の大使館・総領事館がある都市（例: MANILA - PHILIPPINES）。40文字以内"),
+    stayedInJapan
+      ? item("17.1", "過去の出入国歴 有無", "有", "choice", "職歴に日本での在留（技能実習など）があるので「有」。17.2 回数・17.3〜17.4 直近の出入国歴（始期・終期）はパスポートの出入国印を見て画面で入れる")
+      : choose("17.1", "過去の出入国歴 有無", "無", "日本に来たことがあれば「有」にして 17.2 回数・17.3〜17.4 直近の出入国歴（始期・終期）を入れる"),
+    choose("18.1", "過去の在留資格認定証明書交付申請歴 有無", undefined, "前に認定証明書を申請したことがあれば（技能実習で来日したときなど）「有」にして 18.2 回数・18.3 うち不交付となった回数を選ぶ"),
+    item("19", "犯罪を理由とする処分を受けたことの有無", w.criminal_record || "無", "choice", w.criminal_record ? "日本国外・交通違反等を含む" : "未登録なので「無」としています（日本国外・交通違反等を含む）。有なら鉛筆マークから選んで保存", wk("criminal_record", YES_NO), w.criminal_record ?? ""),
+    ...(w.criminal_record === "有"
+      ? [item("19", "処分の内容", w.criminal_record_note ?? "", "text", "具体的な内容。40文字以内", wk("criminal_record_note"))]
+      : []),
+    choose("20.1", "退去強制又は出国命令による出国の有無", "無", "「有」なら 20.2 回数・20.3 直近の送還歴（出国日）を入れる"),
+    item(
+      "21.1",
+      "在日親族及び同居者 有無",
+      w.relatives_in_japan ?? "",
+      "choice",
+      "外国人詳細 ＞ 在日親族の同居。日本にいる家族（夫・妻など）がいれば「有」にして 21.2〜21.8 を人数分入れる（＋追加する。親族の氏名などは外国人詳細で登録）。勤務先には「○○で特定技能1号審査中」のようにも書ける",
+      wk("relatives_in_japan", YES_NO),
+    ),
+    ...relativeItems(w.relatives_in_japan === "有" ? (w.relatives ?? []) : [], true),
+  ];
+}
+
+function ninteiKubunV(
+  input: ApplicationCopyInput,
+  groups: CopyGroup[],
+  careers: WorkHistory[],
+  totalY: string,
+  totalM: string,
+  totalAsOf: string | undefined,
+): OnlineItem[] {
+  const w = input.worker;
+  return [
+    item(
+      "23.1",
+      "技能水準 評価区分",
+      w.skill_eval_kind ||
+        (val(groups, "18 技能水準 (1)試験名") ? "特定技能評価試験" : val(groups, "18 専門級の合格名（技能実習）") ? "技能実習２号を良好に修了" : ""),
+      "choice",
+      w.skill_eval_kind ? "登録した区分。これにより 23.2〜23.8 の項目が変わる" : "未登録なので合格証・専門級から推定。鉛筆マークから選んで保存できる",
+      wk("skill_eval_kind", SKILL_EVAL_KINDS),
+      w.skill_eval_kind ?? "",
+    ),
+    linked(groups, "23", "技能水準 試験名", "18 技能水準 (1)試験名", "text"),
+    linked(groups, "23", "技能水準 受験地", "18 (2)受験地", "text"),
+    item(
+      "24.1",
+      "日本語能力 評価区分",
+      w.japanese_eval_kind || (val(groups, "19 日本語能力 (1)試験名") ? "特定技能評価試験" : ""),
+      "choice",
+      w.japanese_eval_kind
+        ? "登録した区分（特定技能1号で入国を希望するとき）。これにより 24.2〜24.8 の項目が変わる"
+        : "特定技能1号で入国を希望するとき。未登録なので日本語の合格証から推定。鉛筆マークから選んで保存できる",
+      wk("japanese_eval_kind", SKILL_EVAL_KINDS),
+      w.japanese_eval_kind ?? "",
+    ),
+    linked(groups, "24", "日本語能力 試験名", "19 日本語能力 (1)試験名", "text"),
+    linked(groups, "24", "日本語能力 受験地", "19 (2)受験地", "text"),
+    item("24", "日本語能力 レベル", val(groups, "19 レベル"), "choice", undefined, wk("cert_nihongo_level", JLPT_LEVELS)),
+    linked(groups, "25", "良好に修了した技能実習2号 職種", "20 技能実習2号良好修了 (1)職種名", "text", "23・24 で「技能実習2号を良好に修了」を選んだ人だけ（例: 耕種農業）"),
+    linked(groups, "25", "良好に修了した技能実習2号 作業", "20 (2)作業名", "text", "例: 施設園芸"),
+    linked(groups, "25", "良好に修了したことの証明", "20 (3)良好修了の証明方法", "choice", "3級の技能検定（技能実習評価試験の実技試験）に合格していればそれを選ぶ"),
+    item("26.1", "申請時における特定技能1号での通算在留期間(年数)", totalY, "choice", ["過去の在留歴を含む。特定技能1号で入国を希望するとき", totalAsOf].filter(Boolean).join("。")),
+    item("26.2", "申請時における特定技能1号での通算在留期間(月数)", totalM, "choice", totalAsOf),
+    item("27.1", "保証金の徴収・財産管理・違約金等の支払契約の有無", "無", "choice", "必ず「無」"),
+    item("28.1", "取次ぎ又は活動準備に関する外国の機関への費用支払について合意していることの有無", NEITHER, "choice", "有・無のどちらも選ばない（費用の支払があるときは「有」にして 28.2 外国の機関名・28.3 支払額を入れる）"),
+    item("29", "国籍国等において定められる本邦で行う活動に関連して遵守すべき手続を経ていることの有無", NEITHER, "choice", "有・無のどちらも選ばない"),
+    item("30", "本邦において定期的に負担する費用について合意していることの有無", "有", "choice", "必ず「有」"),
+    item("31", "技能実習で修得した技能等の本国への移転に努めることの有無", transferChoice(input.desiredStatus), "choice", "特定技能2号を希望するときだけ「有」。それ以外はどちらも選ばない"),
+    item(
+      "32",
+      "特定産業分野に特有の基準に適合していることの有無",
+      fieldSpecificChoice(val(groups, "2 (2)特定産業分野")),
+      "choice",
+      "介護・ビルクリーニング・工業製品製造業・建設・造船・舶用工業・自動車整備・航空・宿泊・自動車運送業・飲食料品製造業・外食業・林業・木材産業は「有」。それ以外はどちらも選ばない",
+    ),
+    item("", "職歴の有無", careers.length > 0 ? "有" : "無", "choice", "外国のものを含む"),
+    ...careers.flatMap((h, i) => {
+      const n = String(i + 1).padStart(2, "0");
+      return [
+        item(`33.1`, `職歴 入社 年月${n}`, ym6(h.start), "ym6", "6桁（例 200101）"),
+        item(`33.2`, `職歴 退社 年月${n}`, h.end ? ym6(h.end) : "", "ym6", h.end ? undefined : "在職中は空欄"),
+        item(`33.3`, `職歴 勤務先 名称${n}`, h.org, "text", "60文字以内"),
+      ];
+    }),
+    skip("34.1〜34.6", "申請人、法定代理人、法第7条の2第2項に規定する代理人", "取次申請なので何も記載しない（本人・代理人が自分で申請するときだけ入れる）"),
   ];
 }
 

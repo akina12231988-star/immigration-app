@@ -203,6 +203,7 @@ describe("isContractedOrg（支援委託の状況）", () => {
   it("支援委託前・支援委託終了 は数えない（在籍者がいても）", () => {
     expect(isContractedOrg({ support_contract_status: "支援委託前" }, 5)).toBe(false);
     expect(isContractedOrg({ support_contract_status: "支援委託終了" }, 5)).toBe(false);
+    expect(isContractedOrg({ support_contract_status: "見積書のみで終了（委託に至らず）" }, 5)).toBe(false);
   });
 
   it("未設定は在籍者がいれば委託中とみなす（旧データ）", () => {

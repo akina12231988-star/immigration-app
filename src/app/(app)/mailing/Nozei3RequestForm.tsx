@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
-import { ExternalLink, FileText, IdCard, Printer, StickyNote } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { ExternalLink, FileText, IdCard, PenLine, Printer, StickyNote } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { Button } from "@/components/ui/Button";
@@ -9,7 +10,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Combobox } from "@/components/ui/Combobox";
 import { createClient } from "@/lib/supabase/client";
 import { insertJudgmentRecord } from "@/lib/supabase/queries/tax-cert";
-import { insertTaxOffice, updateTaxOffice } from "@/lib/supabase/queries/tax-office";
+import { DuplicateTaxOfficeError, insertTaxOffice, updateTaxOffice } from "@/lib/supabase/queries/tax-office";
 import { updateWorker } from "@/lib/supabase/queries/workers";
 import { applicantLabel, formatDateJP, todayISO, type JudgmentRecord, type Nozei3Method } from "@/lib/tax-cert";
 import {
@@ -26,10 +27,22 @@ import {
 } from "@/lib/tax-office";
 import { nozei3SaveBlockers } from "@/lib/mailing-save-check";
 import { dbErrorMessage } from "@/lib/errors";
-import { DEFAULT_NOZEI3_AGENT, NOZEI3_AGENT_ADDRESS_OPTIONS, NOZEI3_AGENT_NAME_OPTIONS } from "@/lib/nozei3-form";
+import {
+  DEFAULT_NOZEI3_AGENT,
+  NOZEI3_AGENTS_SETTING_KEY,
+  NOZEI3_AGENT_NAME_OPTIONS,
+  agentAddressOptions,
+  agentNameOptions,
+  normalizeSavedAgents,
+  upsertSavedAgent,
+  type SavedAgent,
+} from "@/lib/nozei3-form";
+import { getAppSetting, setAppSetting } from "@/lib/supabase/queries/app-settings";
 import { SaveBlockers } from "@/components/mailing/SaveBlockers";
 import { ProgressBadge, TrackingLink } from "@/components/mailing/MailingRecordSummary";
 import { MailingFileAttachments } from "./MailingFileAttachments";
+import { RefFormTemplatesDialog, useRefFormTemplates } from "@/components/ref-forms/RefFormPanel";
+import { NOZEI3_REF_FORM_KEY, normalizeRefFormLayout, refFormName } from "@/lib/ref-form";
 import { MAIL_REQUEST_KIND, NOZEI3_RECEIVED_KIND } from "@/lib/mailing-attachments";
 import { TAX_OFFICE_MIGRATION, TaxOfficeModal, sortTaxOffices } from "./TaxOfficeTab";
 import { INPUT, LABEL, Pill, type MailingWorker } from "./ui";
@@ -219,6 +232,47 @@ export function Nozei3Fields({
   showToast: (m: string) => void;
 }) {
   const { office, suggested } = effectiveTaxOffice(v, taxOffices, workerAddress);
+
+  // 交付請求書のひな形（参考様式と同じ「ひな形・記入位置」。全員共通の日本語の版で、記入位置を置いてあればそれで作る）
+  const refForms = useRefFormTemplates();
+  const [managingForm, setManagingForm] = useState(false);
+  const ownTemplate = refForms.templates.find(
+    (t) => t.form_key === NOZEI3_REF_FORM_KEY && !t.organization_id && t.language === "日本語",
+  );
+  const ownTemplateReady = !!ownTemplate && normalizeRefFormLayout(ownTemplate.layout).length > 0;
+
+  // 登録した代理人（氏名と住所の組）。選択肢に足し、氏名を選ぶと住所も入るようにする
+  const [savedAgents, setSavedAgents] = useState<SavedAgent[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    getAppSetting(createClient(), NOZEI3_AGENTS_SETTING_KEY)
+      .then((v) => {
+        if (!cancelled) setSavedAgents(normalizeSavedAgents(v));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const [agentBusy, setAgentBusy] = useState(false);
+  const saveAgents = async (next: SavedAgent[], message: string) => {
+    setAgentBusy(true);
+    try {
+      await setAppSetting(createClient(), NOZEI3_AGENTS_SETTING_KEY, { agents: next });
+      setSavedAgents(next);
+      showToast(message);
+    } catch (e) {
+      showToast(dbErrorMessage(e, "0149_app_settings.sql", "代理人の登録に失敗しました"));
+    } finally {
+      setAgentBusy(false);
+    }
+  };
+  const agentName = v.agentName.trim();
+  const agentAddress = v.agentAddress.trim();
+  const savedMatch = savedAgents.find((a) => a.name === agentName);
+  const builtIn = (NOZEI3_AGENT_NAME_OPTIONS as readonly string[]).includes(agentName);
+  // 登録できる: 氏名が入っていて、はじめからある代理人ではなく、まだ同じ内容で登録していない
+  const canRegisterAgent = !!agentName && !builtIn && (!savedMatch || savedMatch.address !== agentAddress);
   const [officeModal, setOfficeModal] = useState<"add" | "edit" | null>(null);
   const [officeBusy, setOfficeBusy] = useState(false);
 
@@ -237,7 +291,16 @@ export function Nozei3Fields({
       }
       setOfficeModal(null);
     } catch (e) {
-      showToast(dbErrorMessage(e, TAX_OFFICE_MIGRATION, "税務署の保存に失敗しました"));
+      // 同じ名前の税務署がすでにある: 追加のときはそれを選んで閉じる（二重に登録しない）
+      if (e instanceof DuplicateTaxOfficeError && e.existing && officeModal !== "edit") {
+        const existing = e.existing;
+        if (!taxOffices.some((o) => o.id === existing.id)) setTaxOffices([...taxOffices, existing]);
+        set({ taxOfficeId: existing.id });
+        setOfficeModal(null);
+        showToast(`「${existing.name}」はすでに税務署マスタに登録されていたので、それを選びました`);
+      } else {
+        showToast(e instanceof DuplicateTaxOfficeError ? e.message : dbErrorMessage(e, TAX_OFFICE_MIGRATION, "税務署の保存に失敗しました"));
+      }
     } finally {
       setOfficeBusy(false);
     }
@@ -281,18 +344,60 @@ export function Nozei3Fields({
             <AgentSelect
               label="代理人の氏名（必須）"
               value={v.agentName}
-              options={NOZEI3_AGENT_NAME_OPTIONS}
+              options={agentNameOptions(savedAgents)}
               placeholder="例：山田　花子"
-              onChange={(agentName) => set({ agentName })}
+              onChange={(name) => {
+                // 登録した代理人を選んだら、住所もその人のものにする
+                const hit = savedAgents.find((a) => a.name === name);
+                set(hit && hit.address ? { agentName: name, agentAddress: hit.address } : { agentName: name });
+              }}
             />
             <AgentSelect
               label="代理人の住所"
               value={v.agentAddress}
-              options={NOZEI3_AGENT_ADDRESS_OPTIONS}
+              options={agentAddressOptions(savedAgents)}
               placeholder="例：熊本県熊本市東区◯◯1-2-3"
               onChange={(agentAddress) => set({ agentAddress })}
             />
           </div>
+          {/* 手入力した代理人を登録すると、次から選択肢に出る（氏名を選ぶと住所も入る） */}
+          {canEdit && (canRegisterAgent || savedMatch) && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              {canRegisterAgent && (
+                <button
+                  type="button"
+                  disabled={agentBusy}
+                  onClick={() =>
+                    void saveAgents(
+                      upsertSavedAgent(savedAgents, { name: agentName, address: agentAddress }),
+                      savedMatch ? `代理人「${agentName}」の住所を更新しました` : `代理人「${agentName}」を登録しました。次から選択肢に出ます`,
+                    )
+                  }
+                  className="inline-flex min-h-[36px] items-center rounded-lg border border-brand px-3 text-xs font-bold text-brand hover:bg-brand/5 disabled:opacity-50"
+                >
+                  {savedMatch ? "この住所で代理人を更新" : "この代理人（氏名・住所）を登録"}
+                </button>
+              )}
+              {savedMatch && !canRegisterAgent && (
+                <>
+                  <span className="text-[11px] text-status-approved-fg">登録済みの代理人です</span>
+                  <button
+                    type="button"
+                    disabled={agentBusy}
+                    onClick={() =>
+                      void saveAgents(
+                        savedAgents.filter((a) => a.name !== agentName),
+                        `代理人「${agentName}」を登録から外しました`,
+                      )
+                    }
+                    className="text-[11px] font-bold text-muted underline"
+                  >
+                    登録から外す
+                  </button>
+                </>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -391,6 +496,23 @@ export function Nozei3Fields({
             )}
           </ol>
         </div>
+        <p className="text-[11px] text-muted">
+          {ownTemplateReady
+            ? `交付請求書は「ひな形・記入位置」で登録した様式（${ownTemplate?.pdf_name || "PDF"}）と記入位置で作ります。`
+            : "交付請求書は、アプリに入っている様式で作ります。「交付請求書のひな形・記入位置」で様式の PDF を登録し、記入位置を置いて保存すると、そちらで作ります。"}
+        </p>
+        {managingForm && (
+          <RefFormTemplatesDialog
+            formKey={NOZEI3_REF_FORM_KEY}
+            formLabel={refFormName(NOZEI3_REF_FORM_KEY)}
+            templates={refForms.templates}
+            defaultLanguage="日本語"
+            orgId={null}
+            orgName=""
+            onClose={() => setManagingForm(false)}
+            onChanged={refForms.reload}
+          />
+        )}
         <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
           <Button
             type="button"
@@ -413,6 +535,14 @@ export function Nozei3Fields({
               交付請求書を作る（自動入力・印刷用）
             </span>
           </Button>
+          {canEdit && (
+            <Button type="button" variant="secondary" onClick={() => setManagingForm(true)}>
+              <span className="inline-flex items-center gap-1.5">
+                <PenLine size={15} />
+                交付請求書のひな形・記入位置
+              </span>
+            </Button>
+          )}
           <Button type="button" variant="secondary" onClick={() => window.open(NOZEI3_ININJO_URL, "_blank", "noopener")}>
             <span className="inline-flex items-center gap-1.5">
               <Printer size={15} />
@@ -462,7 +592,9 @@ export function Nozei3Fields({
         <div className="flex flex-col gap-1">
           <span className={LABEL}>進捗</span>
           <div className="flex flex-col gap-2 sm:flex-row">
-            {mailingProgressOptionsFor("nozei3").filter((o) => !atWindow || o.value !== "waiting").map((o) => (
+            {mailingProgressOptionsFor("nozei3")
+              .filter((o) => o.value === v.progress || (atWindow ? o.value !== "waiting" : o.value !== "agent"))
+              .map((o) => (
               <Pill key={o.value} active={v.progress === o.value} onClick={() => set({ progress: o.value })}>
                 {o.label}
               </Pill>
@@ -573,6 +705,7 @@ export function Nozei3RequestForm({
   canEdit: boolean;
   showToast: (m: string) => void;
 }) {
+  const router = useRouter();
   const [v, setV] = useState<Nozei3Values>(emptyNozei3Values);
   const set = (patch: Partial<Nozei3Values>) => setV((x) => ({ ...x, ...patch }));
   const [busy, setBusy] = useState(false);
@@ -649,6 +782,8 @@ export function Nozei3RequestForm({
       const saved = await insertJudgmentRecord(createClient(), record);
       setRecords([saved, ...records]);
       setSavedRecord(saved);
+      // 記録したら、その記録の詳細ページを開く（届いた証明書の添付・進捗はそこで）
+      router.push(`/mailing/records/${saved.id}?saved=1`);
       showToast(v.method === "window" ? "納税証明書その3の代理人窓口発行を記録しました" : "納税証明書その3の郵送請求を記録しました");
     } catch (e) {
       showToast("保存に失敗しました: " + (e instanceof Error ? e.message : String(e)));

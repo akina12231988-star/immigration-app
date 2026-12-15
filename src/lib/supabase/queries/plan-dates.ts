@@ -43,6 +43,13 @@ export function findPlanDatesForTodo(
   return rows[0] ?? null;
 }
 
+// その保存結果が、このTODO番号の申請のものか。
+// findPlanDatesForTodo は番号が合わないとき前の申請の結果を返す（初期値として見せる）ので、
+// 保存するときはこれで確かめ、違えばこのTODO番号で新しく作る（前の申請の日付を書き換えない）
+export function planDatesIsForTodo(row: Pick<SavedPlanDates, "todo_no">, todoNo: string): boolean {
+  return normalizeTodoKey(row.todo_no) === normalizeTodoKey(todoNo);
+}
+
 // 保存（同じ外国人×TODO番号があれば上書き）
 export async function upsertPlanDates(
   supabase: SupabaseClient,

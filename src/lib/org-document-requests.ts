@@ -88,6 +88,10 @@ export interface DocumentRequestCheck {
   // 本人から「無い」と回答があった日（案内のあと。0198）。
   // 0198 未適用の環境でも他の保存が止まらないよう、値を入れるときだけ送る（省略可）
   none_replied_on?: string | null;
+  // 会社へ送る書類をどちらで紐づけるか（0220）。値を入れるときだけ送る（省略可）
+  use_doc?: DocumentRequestUseDoc | null;
+  // 作り直して添付した申告書の中身（0220。{kind, year, names}。lib/fuyo-judgement.ts で読む）
+  use_doc_detail?: unknown;
   note: string;
   created_at: string;
   updated_at: string;
@@ -186,6 +190,72 @@ export function emptyCheck(requestId: string, workerId: string, itemId: string):
     not_needed: false,
     note: "",
   };
+}
+
+// 「全て作成」のチェック（その人の書類を全部作り終えた）。
+// 書類の項目とは別に、チェック表の同じテーブルへ特別な item_id の行として持つ（日付は issued_on）。
+// 書類の項目は request.items から引くので、進み具合の集計にはこの行は入らない
+export const ALL_DONE_ITEM_ID = "__all_done__";
+
+// その人に「全て作成」のチェックが付いているか
+export function isAllDone(idx: Map<string, DocumentRequestCheck>, workerId: string): boolean {
+  return !!idx.get(checkKey(workerId, ALL_DONE_ITEM_ID))?.issued_on;
+}
+
+// 「翌年確定申告が必要な人」のチェック（画面の呼び名。もとは「年末調整」）。「全て作成」と同じく特別な item_id の行で持つ
+export const YEAR_END_ITEM_ID = "__year_end_done__";
+
+// その人に「翌年確定申告が必要な人」のチェックが付いているか
+export function isYearEndDone(idx: Map<string, DocumentRequestCheck>, workerId: string): boolean {
+  return !!idx.get(checkKey(workerId, YEAR_END_ITEM_ID))?.issued_on;
+}
+
+// 人ごとのチェック（全て作成・年末調整）での絞り込み。"" = すべて / 済 / まだ
+export type WorkerFlagFilter = "" | "済" | "まだ";
+
+export function hasWorkerFlag(idx: Map<string, DocumentRequestCheck>, workerId: string, flagItemId: string): boolean {
+  return !!idx.get(checkKey(workerId, flagItemId))?.issued_on;
+}
+
+export function filterByWorkerFlag<T extends { id: string }>(
+  rows: T[],
+  idx: Map<string, DocumentRequestCheck>,
+  flagItemId: string,
+  mode: WorkerFlagFilter,
+): T[] {
+  if (!mode) return rows;
+  return rows.filter((w) => hasWorkerFlag(idx, w.id, flagItemId) === (mode === "済"));
+}
+
+// 済・まだ の人数（チェックが入っていない人があと何人か）
+export function countWorkerFlag(
+  rows: { id: string }[],
+  idx: Map<string, DocumentRequestCheck>,
+  flagItemId: string,
+): { done: number; left: number } {
+  const done = rows.filter((w) => hasWorkerFlag(idx, w.id, flagItemId)).length;
+  return { done, left: rows.length - done };
+}
+
+// 人ごとのチェック（全て作成・年末調整）を付ける／外すときに保存する内容
+export function workerFlagCheck(
+  requestId: string,
+  workerId: string,
+  flagItemId: string,
+  on: boolean,
+  today: string,
+): DocumentRequestCheckInput {
+  return { ...emptyCheck(requestId, workerId, flagItemId), issued_on: on ? today : null };
+}
+
+// 「全て作成」を付ける／外すときに保存する内容
+export function allDoneCheck(
+  requestId: string,
+  workerId: string,
+  done: boolean,
+  today: string,
+): DocumentRequestCheckInput {
+  return { ...emptyCheck(requestId, workerId, ALL_DONE_ITEM_ID), issued_on: done ? today : null };
 }
 
 export function checkKey(workerId: string, itemId: string): string {
@@ -468,4 +538,53 @@ export function findOnboardingDocFor<T extends OnboardingDocLike>(
   if (key === LINK_DOC_NONE) return null;
   if (key) return docs.find((d) => d.doc_key === key) ?? null;
   return docs.find((d) => matchesOnboardingDoc(item.name, d)) ?? null;
+}
+
+// ---- 会社へ送る書類を「どちらで紐づけるか」（0220） ----
+//
+// 外国人詳細に添付済みの書類（入社時の扶養控除等申告書 など）と、このマスに添付した書類
+// （送金額しだいで年末調整用に作り直したもの など）の、どちらを会社へ送るかをマスごとに決める。
+// none は「添付しない」（扶養証明書は、送金が無ければ添付せずに会社へ送る）
+export type DocumentRequestUseDoc = "onboarding" | "cell" | "none";
+
+export type CellDocChoice =
+  | "onboarding" // 外国人詳細の書類を使う
+  | "cell" // このマスに添付した書類を使う
+  | "cell-missing" // このマスの書類を使うと決めたが、まだ添付が無い
+  | "undecided" // 両方あるのにどちらか決めていない（決めるまではマスの添付を使う）
+  | "none" // どちらも無い
+  | "skip"; // 添付しないと決めた（送金が無いので扶養証明書は付けない など）
+
+export function normalizeUseDoc(v: unknown): DocumentRequestUseDoc | null {
+  return v === "onboarding" || v === "cell" || v === "none" ? v : null;
+}
+
+export function cellDocChoice(useDoc: unknown, hasLinked: boolean, cellFileCount: number): CellDocChoice {
+  const u = normalizeUseDoc(useDoc);
+  if (u === "none") return "skip";
+  if (u === "cell") return cellFileCount > 0 ? "cell" : "cell-missing";
+  if (u === "onboarding" && hasLinked) return "onboarding";
+  if (hasLinked && cellFileCount > 0) return "undecided";
+  if (cellFileCount > 0) return "cell";
+  if (hasLinked) return "onboarding";
+  return "none";
+}
+
+// 会社へ送る PDF に入れるもの（未決定で両方あるときは、これまでどおりマスの添付を使う）
+export function cellDocSource(choice: CellDocChoice): "onboarding" | "cell" | null {
+  if (choice === "onboarding") return "onboarding";
+  if (choice === "cell" || choice === "undecided") return "cell";
+  return null;
+}
+
+// 扶養控除等申告書の項目か（年末調整用を作る画面へのリンクを出す）
+export function isFuyokojoItem(item: Pick<DocumentRequestItem, "name" | "link_doc_key">): boolean {
+  if (item.link_doc_key === "fuyokojo") return true;
+  return normalizeDocName(item.name).includes("扶養控除申告書");
+}
+
+// 扶養証明書（日本語訳）の項目か（送金が無ければ添付せずに会社へ送る）
+export function isFuyoCertItem(item: Pick<DocumentRequestItem, "name" | "link_doc_key">): boolean {
+  if (item.link_doc_key === "fuyo") return true;
+  return normalizeDocName(item.name).includes("扶養証明書");
 }

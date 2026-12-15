@@ -1,5 +1,11 @@
 "use client";
 
+import { PrepMailingLink, pickPrepMailingRecord } from "@/components/mailing/PrepMailingLink";
+import { listMailingFiles } from "@/lib/supabase/queries/mailing-files";
+import { getMailingFilePreviewUrl } from "@/app/(app)/mailing/actions";
+import { listOrganizationFiles } from "@/lib/supabase/queries/organization-files";
+import { getOrgFilePreviewUrl } from "@/app/(app)/organizations/actions";
+import { receivedCertFilesFor } from "@/lib/mailing-attachments";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
@@ -20,10 +26,28 @@ import {
   IdCard,
   Printer,
   StickyNote,
+  Check,
 } from "lucide-react";
 import { AttachedFileButton } from "@/components/ui/AttachedFileButton";
+import { buildSubmissionListPdf, canFillSubmissionPdf } from "@/lib/submission-pdf";
+import type { ReactNode } from "react";
+import { SuisenFormPanel } from "@/components/workers/SuisenFormPanel";
+import { blobToPdfPart, mergePdfParts, rasterizePdfInBrowser, type PdfPart } from "@/lib/pdf-merge";
+import { applyBundleChoices, PREP_BUNDLE_CHOOSE_IDS, prepBundleFileName, prepBundlePlan } from "@/lib/prep-docs-bundle";
+
+// まとめる PDF に入れるファイル（申請準備に添付したもの・証明書類の請求に届いた証明書）
+interface BundleFile {
+  key: string; // prep:<id> / mail:<id> / org:<id>
+  id: string;
+  name: string;
+  // org は所属機関に登録した添付（在留資格変更許可申請書の別紙・協議会の加入通知書）、
+  // support は登録支援機関の全員共通の添付（人材サービス総合サイトの画面）
+  source: "prep" | "mailing" | "org" | "support";
+  link: boolean; // リンクで登録した書類（PDF にはまとめられない）
+}
 import { PostApplyList } from "@/components/workers/PostApplyList";
 import { PrepPdfCheck } from "@/components/workers/PrepPdfCheck";
+import { publishPrepAppContent } from "@/components/workers/PrepAppContentBadge";
 import { isIssueOnlyDocDone } from "@/lib/post-apply";
 import { FileDropArea } from "@/components/ui/FileDropArea";
 import { Ssw2Instructees } from "@/components/workers/Ssw2Instructees";
@@ -92,7 +116,26 @@ import { nenkinMissingFields, type NenkinFormData, type NenkinMissingField } fro
 import { isCertDocKeyOf } from "@/lib/cert-exam";
 import { listActiveCustodyNoByWorker } from "@/lib/supabase/queries/custody";
 import { formatStorageNo } from "@/lib/custody";
-import { STAMP_FEE_PAYERS, effectiveStampFeePayer, isKunisakiSeika } from "@/lib/stamp-fee";
+import {
+  STAMP_FEE_PAYERS,
+  autoStampFeePayer,
+  normalizeStampFeeOrgRules,
+  orgRuleStampFeePayer,
+  STAMP_FEE_RULES_SETTING_KEY,
+  type StampFeeOrgRule,
+  defaultStampFeePayer,
+  effectiveStampFeePayer,
+  isSsw2StampAppContent,
+  isStampFeePayer,
+  stampFeePayerLabel,
+} from "@/lib/stamp-fee";
+import { getAppSetting } from "@/lib/supabase/queries/app-settings";
+import { PrepEstimateItemsPanel } from "@/components/workers/PrepEstimateItemsPanel";
+import { HireCheckPanel } from "@/components/workers/HireCheckPanel";
+import { EMPTY_HIRE_CHECK, newHireStatusOfPrep, pickNewHireWage } from "@/lib/hire-check";
+import { normalizeOrganizationIntake } from "@/lib/organization-intake";
+import { hasCustomSalesItems, salesItemsForKind } from "@/lib/sales";
+import { salesKindOfPrep } from "@/lib/estimate";
 import { getHealthCheckDetail } from "@/lib/supabase/queries/health-check";
 import {
   EMPTY_HEALTH_DETAIL,
@@ -143,7 +186,7 @@ import {
   PREP_CERT_PATTERNS,
   PREP_DOC_ALWAYS_EXTRAS,
   compareGensenKazei,
-  parsePrepAmounts,
+  prepAmountRows,
   serializePrepAmounts,
   sumPrepAmounts,
   PREP_DOC_ATTACH_ITEMS,
@@ -165,6 +208,8 @@ import {
   prepPageKey,
   prepStatusOption,
   SSW2_APP_CONTENT,
+  SSW2_RENEWAL_APP_CONTENT,
+  effectiveCertPattern,
   prepYearDocKey,
   type PrepChecklistMeta,
   type PrepDocDef,
@@ -183,7 +228,7 @@ import {
   prepTodoFileName,
   replacePrepSituation,
 } from "@/lib/worker-situation";
-import type { OnboardingDocumentRow } from "@/types/db";
+import type { OnboardingDocumentRow, OrganizationIntake } from "@/types/db";
 import { effectiveResidencePeriod } from "@/lib/residence-card";
 import { ApplicationCopyPanel } from "@/components/workers/ApplicationCopyPanel";
 import { Prep117Section, PrepAgriNoticeSection } from "@/components/workers/PrepSupportOrgSection";
@@ -197,13 +242,31 @@ import {
 import {
   REQUEST_OVERDUE_DAYS,
   assenDecided,
+  assenJobRecordProblem,
   daysSince,
   prepDocRequestee,
   requesteeCounts,
   waitingNoteFromMissing,
   type PrepRequesteeKind,
 } from "@/lib/prep-detail";
-import { isAgricultureIndustry } from "@/lib/org-attachments";
+import { ORG_FILE_KIND_AGRI_NOTICE, ORG_FILE_KIND_CHANGE_APP_ANNEX, isAgricultureIndustry, isConstructionIndustry, latestOrgFiles, needsFlexDocs } from "@/lib/org-attachments";
+import { getSupportOrgFilePreviewUrl, listSupportOrgFiles } from "@/app/(app)/support-org/actions";
+import { SUPPORT_ORG_LISTING_FILE_KIND } from "@/lib/support-org-info";
+import {
+  submissionLink,
+  buildSubmissionRows,
+  canAttachToSubmissionRow,
+  submissionAttachKey,
+  submissionBundleOrder,
+  canonicalSubmissionKey,
+  isFieldSubmissionTable,
+  isChangeAppSubmissionRow,
+  type SubmissionRow,
+} from "@/lib/submission-list";
+import { PrepSubmissionList, SubmissionRowAction } from "@/components/workers/PrepSubmissionList";
+import { isSsw2Holder } from "@/lib/ssw2-instructees";
+import { ReasonLetterControl, useReasonLetters } from "@/components/workers/ReasonLetterControl";
+import { reasonLetterDocKey } from "@/lib/reason-letter";
 import { desiredResidenceStatus } from "@/lib/application-copy";
 
 // 在留カード・パスポートのアップロード中を示すキー（onboarding_documents の書類キーとは別枠）
@@ -221,6 +284,7 @@ export function ApplicationPrepChecklist({
   worker,
   organizations,
   embedEmployment = false,
+  unified = false,
 }: {
   workerId: string;
   canEdit?: boolean;
@@ -233,6 +297,9 @@ export function ApplicationPrepChecklist({
   // モーダル表示（TODO・申請一覧）のとき true: 賃金（1-6号別紙）もこの中で直接入力する。
   // 外国人詳細では賃金の記録カードが別にあるため false（リンク表示のみ）
   embedEmployment?: boolean;
+  // 申請書類作成をアプリ一本化計画（試験中）のページで開いたとき true。
+  // 提出書類一覧表（有／無・○を付けた印刷）など、試験中の機能を出す（lib/unified-prep.ts）
+  unified?: boolean;
 }) {
   // TODO番号ごとの準備リスト。selected が表示中のリスト（todo_no）
   const [lists, setLists] = useState<PrepChecklistRow[]>([]);
@@ -261,6 +328,13 @@ export function ApplicationPrepChecklist({
   const [addresses, setAddresses] = useState<WorkerAddress[]>([]);
   const [docs, setDocs] = useState<OnboardingDocumentRow[]>([]);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  // 添付した書類をまとめた PDF を作っている途中か・結果の知らせ
+  const [bundleBusy, setBundleBusy] = useState(false);
+  const [bundleNotice, setBundleNotice] = useState<string | null>(null);
+  // 証明書類の請求に届いた課税・納税証明書（申請準備の行の id → ファイル）
+  const [mailCertFiles, setMailCertFiles] = useState<Record<string, BundleFile[]>>({});
+  // 課税・納税証明書で候補が2つ以上あるとき、PDF に入れるものとして選んだもの（行の id → key）
+  const [bundleChoices, setBundleChoices] = useState<Record<string, string[]>>({});
   const [error, setError] = useState<string | null>(null);
   // 顔写真は workers.photo_path と連動（最新の1枚を共有）
   const [photoExists, setPhotoExists] = useState<boolean>(!!photoPath);
@@ -287,8 +361,12 @@ export function ApplicationPrepChecklist({
     assenMissing: boolean;
   } | null>(null);
   const applyResolveRef = useRef<((ok: boolean) => void) | null>(null);
+  // 「入管へ申請！！」にしようとしたが、あっせん有りなのに求職の記録が無い・採用が未登録のとき（申請にしないで案内する）
+  const [jobRecordAlert, setJobRecordAlert] = useState<null | "none" | "notHired">(null);
   // 農業の所属機関か（農業特定技能加入通知書の章を出すか）と、添付後に所属機関の情報を読み直すためのキー
   const [prepOrgAgri, setPrepOrgAgri] = useState(false);
+  // 所属機関の業種（建設なら提出書類一覧表に建設の第3表を出す。業種が未登録なら null）
+  const [prepOrgIndustry, setPrepOrgIndustry] = useState<string | null>(null);
   const [orgInfoKey, setOrgInfoKey] = useState(0);
   // 同じページで支援計画書の日付や申請書に貼る情報を保存したとき、
   // １－１７号の記載項目と申請書に貼る情報を読み直すためのキー（開き直さなくても反映される）
@@ -330,6 +408,9 @@ export function ApplicationPrepChecklist({
     passport_no: string;
     passport_expiry_date: string;
   } | null>(null);
+  // 本人の国籍。申請準備のページでは worker を渡さないので、この画面で読んだ外国人の情報から取る
+  // （参考様式の言語の版・推薦状が要るか・提出書類一覧表の見当に使う）
+  const prepNationality = worker?.nationality || workerRow?.nationality || "";
 
   // 在留期間の注意事項（申請詳細の許可情報で入れた最新の文。在留カードの欄の備考の上に薄い赤で出す）。
   // 0192 未適用の環境でも他の表示が止まらないよう、別に読んで失敗したら空のまま
@@ -337,6 +418,13 @@ export function ApplicationPrepChecklist({
 
   // 申請準備のTODO（この外国人分）とステータスの選択肢。名前の下に常時表示して編集できる
   const [workerTodos, setWorkerTodos] = useState<TodoRow[]>([]);
+  // 所属機関ごとの印紙代の自動設定（/organizations/stamp-fee-rules。保存前は最初から入れてある設定）
+  const [stampRules, setStampRules] = useState<StampFeeOrgRule[] | undefined>(undefined);
+  useEffect(() => {
+    getAppSetting(createClient(), STAMP_FEE_RULES_SETTING_KEY)
+      .then((v) => setStampRules(normalizeStampFeeOrgRules(v)))
+      .catch(() => setStampRules(normalizeStampFeeOrgRules(null)));
+  }, []);
   const [todoOptions, setTodoOptions] = useState<TodoStatusOption[]>([]);
   // 外国人の只今の状況（申請種別が未選択のときの引き当てに使う）と、自動で入れたリストの番号
   const [currentSituation, setCurrentSituation] = useState("");
@@ -472,6 +560,74 @@ export function ApplicationPrepChecklist({
         null)
       : null;
   const meta: PrepChecklistMeta = current ?? EMPTY_PREP_META;
+  // 参考様式の作成画面（・まとめて確認する画面）へ移るときにこの画面の位置を覚え、戻ってきたらそこへ戻す。
+  // 書類の欄はあとから読み込むので、高さが足りるまで何度か合わせる（途中で自分でスクロールしたらやめる）
+  useEffect(() => {
+    const key = `prepScroll:${workerId}`;
+    const onClick = (e: MouseEvent) => {
+      const a = (e.target as HTMLElement | null)?.closest?.("a");
+      const href = a?.getAttribute("href") ?? "";
+      if (/\/application-prep\/unified\/ref-form/.test(href)) {
+        try {
+          window.sessionStorage.setItem(key, JSON.stringify({ y: window.scrollY, t: Date.now() }));
+        } catch {
+          // 覚えられなくても移動はできる
+        }
+      }
+    };
+    document.addEventListener("click", onClick, true);
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const stop = () => {
+      if (timer) clearInterval(timer);
+      timer = null;
+      window.removeEventListener("wheel", stop);
+      window.removeEventListener("touchmove", stop);
+    };
+    try {
+      const raw = window.sessionStorage.getItem(key);
+      window.sessionStorage.removeItem(key);
+      const saved = raw ? (JSON.parse(raw) as { y?: number; t?: number }) : null;
+      if (saved && typeof saved.y === "number" && Date.now() - (saved.t ?? 0) < 30 * 60 * 1000) {
+        const y = saved.y;
+        let tries = 0;
+        let ok = 0;
+        window.addEventListener("wheel", stop, { passive: true });
+        window.addEventListener("touchmove", stop, { passive: true });
+        timer = setInterval(() => {
+          tries++;
+          window.scrollTo(0, y);
+          ok = Math.abs(window.scrollY - y) < 4 ? ok + 1 : 0;
+          if (ok >= 4 || tries > 40) stop();
+        }, 150);
+      }
+    } catch {
+      // 戻せなくても使える
+    }
+    return () => {
+      document.removeEventListener("click", onClick, true);
+      stop();
+    };
+  }, [workerId]);
+
+  // 提出書類一覧表の行ごとの理由書（0233）。表示中のTODOの分
+  const reasons = useReasonLetters(workerId, current?.todo_no ?? "");
+  // 行に添付した理由書のファイル（基本キー＋枝番）
+  const reasonFilesFor = (rowKey: string) =>
+    docs.filter((d) => d.storage_path && isPrepPageKeyOf(reasonLetterDocKey(rowKey), d.doc_key));
+
+  // 見出しの名前の横に出す申請種別（表示中のTODOの分。TODOがまだ無いときは出さない）
+  const headerAppContent = current
+    ? meta.app_content
+      ? prepSituationLabel(meta.app_content)
+      : meta.app_type
+        ? PREP_APP_TYPE_LABELS[meta.app_type]
+        : ""
+    : null;
+  useEffect(() => {
+    publishPrepAppContent(workerId, headerAppContent);
+  }, [workerId, headerAppContent]);
+  useEffect(() => () => publishPrepAppContent(workerId, null), [workerId]);
+
 
   // 表示中のTODO番号に対応する申請準備のTODO（番号の書き方の揺れは正規化して突き合わせる）
   const currentTodo = selectedKey
@@ -514,6 +670,79 @@ export function ApplicationPrepChecklist({
   const prepOrgName =
     orgNameFromProp || (orgNameCache?.orgId === prepOrgId ? orgNameCache.name : "");
 
+  // 所属機関に登録した「在留資格変更許可申請書の別紙」（最新版）。まとめた PDF で申請書のすぐ後に入れる
+  const [orgAnnex, setOrgAnnex] = useState<{ orgId: string; files: BundleFile[]; agri: BundleFile[] } | null>(null);
+  useEffect(() => {
+    if (!prepOrgId) return;
+    let cancelled = false;
+    listOrganizationFiles(createClient(), prepOrgId)
+      .then((rows) => {
+        if (cancelled) return;
+        const toFiles = (kind: string) =>
+          (latestOrgFiles(rows, kind)?.files ?? []).map((f) => ({
+            key: `org:${f.id}`,
+            id: f.id,
+            name: f.file_name || kind,
+            source: "org" as const,
+            link: false,
+          }));
+        // 在留資格変更許可申請書の別紙と、協議会の加入通知書（第3表 3 に使う）
+        setOrgAnnex({ orgId: prepOrgId, files: toFiles(ORG_FILE_KIND_CHANGE_APP_ANNEX), agri: toFiles(ORG_FILE_KIND_AGRI_NOTICE) });
+      })
+      .catch(() => {
+        if (!cancelled) setOrgAnnex({ orgId: prepOrgId, files: [], agri: [] });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [prepOrgId, orgInfoKey]);
+  const orgAnnexFiles = orgAnnex?.orgId === prepOrgId ? orgAnnex.files : [];
+  const orgAgriNoticeFiles = orgAnnex?.orgId === prepOrgId ? orgAnnex.agri : [];
+  // 人材サービス総合サイトの画面（全員共通・最新版 = いちばん新しいアップロード日の分）。7(2) に使う
+  const [listingFiles, setListingFiles] = useState<BundleFile[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    listSupportOrgFiles(SUPPORT_ORG_LISTING_FILE_KIND)
+      .then((rows) => {
+        if (cancelled) return;
+        const day = rows[0]?.created_at.slice(0, 10) ?? "";
+        setListingFiles(
+          rows
+            .filter((f) => f.created_at.slice(0, 10) === day)
+            .reverse()
+            .map((f) => ({ key: `support:${f.id}`, id: f.id, name: f.file_name || SUPPORT_ORG_LISTING_FILE_KIND, source: "support" as const, link: false })),
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // 申請準備の所属機関の登録内容（収入印紙代の負担の既定と、申請種別ごとの売上明細）
+  const [prepOrgIntake, setPrepOrgIntake] = useState<{ orgId: string; intake: OrganizationIntake } | null>(null);
+  useEffect(() => {
+    if (!prepOrgId) return;
+    let cancelled = false;
+    void createClient()
+      .from("organizations")
+      .select("intake")
+      .eq("id", prepOrgId)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!cancelled) {
+          setPrepOrgIntake({
+            orgId: prepOrgId,
+            intake: normalizeOrganizationIntake((data as { intake: unknown } | null)?.intake),
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [prepOrgId]);
+  const orgIntake = prepOrgIntake?.orgId === prepOrgId ? prepOrgIntake.intake : null;
+
   // 追加項目（単独/連名・連名相手・署名ステータス）の保存（0105）
   async function saveExtras(
     patch: Partial<
@@ -530,6 +759,11 @@ export function ApplicationPrepChecklist({
         | "post_apply_mailings"
         | "post_apply_notes"
         | "stamp_fee_payer"
+        | "estimate_items"
+        | "hire_check"
+        | "print_marks"
+        | "submission_marks"
+        | "submission_past"
       >
     >,
   ) {
@@ -542,7 +776,17 @@ export function ApplicationPrepChecklist({
     } catch (err) {
       // あとから足した項目（筆頭者=0111・申請予定日=0112）は、その分の案内を出す
       const migration =
-        "stamp_fee_payer" in patch
+        "submission_past" in patch
+          ? "0234_prep_submission_past.sql"
+          : "submission_marks" in patch
+          ? "0226_prep_submission_marks.sql"
+          : "print_marks" in patch
+          ? "0223_prep_print_marks.sql"
+          : "hire_check" in patch
+          ? "0218_prep_hire_check.sql"
+          : "estimate_items" in patch
+          ? "0214_prep_estimate_items.sql"
+          : "stamp_fee_payer" in patch
           ? "0175_prep_stamp_fee_payer.sql"
           : "post_apply_notes" in patch
           ? "0172_prep_post_apply_notes.sql"
@@ -697,6 +941,45 @@ export function ApplicationPrepChecklist({
   // 年度付きの書類で実際に使う年度（使う年度が無ければ対象年度）
   const docYearOf = (def: PrepDocDef): number | null => docYearFor(def, meta, yearOverrides);
 
+  // 証明書類の請求に届いた課税・納税証明書を読む（添付した書類をまとめた PDF に入れられるように）
+  const currentTodoNo = current?.todo_no ?? "";
+  // 課税・納税証明書の行の年度（令和）。変わったときだけ読み直すよう文字列にしておく
+  const taxYearsKey = JSON.stringify(
+    Object.fromEntries(
+      [...PREP_BUNDLE_CHOOSE_IDS].map((id) => [id, docYearFor({ id, source: { kind: "docYear", baseKey: "" } } as PrepDocDef, meta, yearOverrides)]),
+    ),
+  );
+  useEffect(() => {
+    let cancelled = false;
+    const taxYears = JSON.parse(taxYearsKey) as Record<string, number | null>;
+    void (async () => {
+      const out: Record<string, BundleFile[]> = {};
+      const cache = new Map<string, Awaited<ReturnType<typeof listMailingFiles>>>();
+      for (const id of PREP_BUNDLE_CHOOSE_IDS) {
+        const { record } = pickPrepMailingRecord(mailingRecords, "tax", id, currentTodoNo);
+        if (!record) continue;
+        try {
+          if (!cache.has(record.id)) cache.set(record.id, await listMailingFiles(createClient(), record.id));
+        } catch {
+          continue;
+        }
+        // 行の年度（令和）と違う年度の証明書は出さない
+        const reiwa = taxYears[id] ?? null;
+        out[id] = receivedCertFilesFor(record, cache.get(record.id) ?? [], id, reiwa != null ? reiwa + 2018 : null).map((f) => ({
+          key: `mail:${f.id}`,
+          id: f.id,
+          name: f.file_name || "届いた証明書",
+          source: "mailing" as const,
+          link: false,
+        }));
+      }
+      if (!cancelled) setMailCertFiles(out);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [mailingRecords, currentTodoNo, taxYearsKey]);
+
   const today = todayStr();
   const filledDocKeys = new Set(docs.filter((d) => d.storage_path).map((d) => d.doc_key));
   // 健康診断書の完了判定は詳細（様式・受診項目・就労可の後日結果）まで含める
@@ -721,8 +1004,9 @@ export function ApplicationPrepChecklist({
       yearOverrides,
     },
     statusValues,
-    // 推薦状はカンボジア国籍だけ必要（国籍が未登録のときは出す）
-    worker?.nationality ?? "",
+    // 推薦状はカンボジア国籍と、いまの在留資格が技能実習のベトナム国籍だけ必要（国籍が未登録のときは出す）
+    prepNationality,
+    workerRow?.residence_status ?? "",
   );
 
   // 特定技能２号の申請か（合格証の組み合わせ・在留カード/パスポートの扱いが変わる）
@@ -1332,7 +1616,10 @@ export function ApplicationPrepChecklist({
       .eq("id", prepOrgId)
       .maybeSingle()
       .then(({ data }) => {
-        if (!cancelled) setPrepOrgAgri(isAgricultureIndustry((data as { industry?: string } | null)?.industry ?? ""));
+        if (cancelled) return;
+        const industry = ((data as { industry?: string | null } | null)?.industry ?? "").trim();
+        setPrepOrgAgri(isAgricultureIndustry(industry));
+        setPrepOrgIndustry(industry || null);
       });
     return () => {
       cancelled = true;
@@ -1371,6 +1658,274 @@ export function ApplicationPrepChecklist({
     ? missingItems.filter((i) => docRequesteeOf(i)?.who === whoFilter)
     : missingItems;
   const docLabelOf = (item: (typeof items)[number]) => prepDocLabel(item.def, docYearOf(item.def), currentReiwa);
+
+  // 提出書類一覧表（在留資格変更。特定技能2号の準備なら2号の一覧表。在留期間更新なら更新の一覧表）。
+  // 準備の内容が「特定技能2号更新の準備中」か、更新でいまの在留資格が特定技能2号
+  // （か、2号の申請準備・合格証の組み合わせが2号）なら2号の更新の一覧表。
+  // 保存した有／無と、申請準備の情報からの見当
+  const submissionSsw2 =
+    isSsw2Prep ||
+    meta.app_content === SSW2_RENEWAL_APP_CONTENT ||
+    meta.cert_pattern === "特定技能2号" ||
+    (meta.app_type === "更新" && isSsw2Holder(workerRow?.residence_status));
+  const submissionRenewal = meta.app_type === "更新";
+  const submissionRows =
+    unified && current && (meta.app_type === "変更" || submissionRenewal)
+      ? buildSubmissionRows(
+          current.submission_marks ?? {},
+          {
+            jointKind: current.joint_kind,
+            hasKokuho: meta.has_kokuho,
+            hasNenkin: meta.has_nenkin,
+            flexYear: orgIntake ? needsFlexDocs(orgIntake.flex_hours_kind ?? "") : null,
+            assen: (currentTodo ?? fallbackTodo)?.assen ?? "",
+            nationality: prepNationality,
+            certPattern: effectiveCertPattern(meta),
+          },
+          {
+            agri: prepOrgAgri || isAgricultureIndustry(workerRow?.field),
+            // 建設の第3表は所属機関の業種か外国人の分野が建設のとき（「建設業」も建設）
+            construction: isConstructionIndustry(prepOrgIndustry) || isConstructionIndustry(workerRow?.field),
+            ssw2: submissionSsw2,
+            renewal: submissionRenewal,
+          },
+        )
+      : null;
+
+  // 提出書類一覧表の行に直接添付するファイル（アプリの「必要な書類」に無い書類）。保存先は prep_sl_*
+  const submissionAttachDef = (row: SubmissionRow): PrepDocDef => ({
+    id: `sl:${row.key}`,
+    label: `${isFieldSubmissionTable(row.table) ? "第3表 " : ""}${row.no}${row.sub ?? ""} ${row.label}`,
+    appliesTo: ["変更", "更新"],
+    source: { kind: "doc", docKey: submissionAttachKey(row.key) },
+    manageInline: true,
+  });
+
+  // 添付した書類（在留カード・顔写真・パスポート以外）をまとめる計画と、添付の無い書類。
+  // 課税・納税証明書は、証明書類の請求に届いた証明書も候補に入れ、2つ以上あれば選んでもらう
+  const bundleChosen = applyBundleChoices<BundleFile>(
+    items.map((i) => ({
+      id: i.def.id,
+      label: docLabelOf(i),
+      kind: i.def.source.kind,
+      satisfied: i.satisfied,
+      mailAfterApply: !!docStatuses[i.def.id]?.mail_after_apply,
+      issueNoMail: !!docStatuses[i.def.id]?.issue_no_mail,
+      files: [
+        ...docFilesFor(i.def).map((d) => ({
+          key: `prep:${d.id}`,
+          id: d.id,
+          name: d.file_name || docLabelOf(i),
+          source: "prep" as const,
+          link: !d.storage_path,
+        })),
+        ...(PREP_BUNDLE_CHOOSE_IDS.has(i.def.id) ? (mailCertFiles[i.def.id] ?? []) : []),
+      ],
+    })),
+    bundleChoices,
+  );
+  // 一本化（試験中）では、提出書類一覧表で「有」にした書類だけを、一覧表の順にまとめる
+  const bundlePlan = (() => {
+    if (!submissionRows) return prepBundlePlan(bundleChosen.items);
+    const byId = new Map(bundleChosen.items.map((i) => [i.id, i]));
+    const rowByKey = new Map(submissionRows.map((r) => [r.key, r]));
+    // 理由書を作った（または添付した）行
+    const reasonKeys = new Set(submissionRows.map((r) => r.key).filter((k) => reasonFilesFor(k).length > 0));
+    const ordered = submissionBundleOrder(submissionRows, reasonKeys).flatMap((o) => {
+      if (o.id.startsWith("reason:")) {
+        const key = o.id.slice(7);
+        const row = rowByKey.get(key);
+        return [
+          {
+            id: o.id,
+            label: `理由書（${row ? `${row.no}${row.sub ?? ""} ${row.label}` : key}）`,
+            kind: "doc",
+            satisfied: true,
+            mailAfterApply: false,
+            issueNoMail: false,
+            files: reasonFilesFor(key).map((d) => ({
+              key: `prep:${d.id}`,
+              id: d.id,
+              name: d.file_name || "理由書",
+              source: "prep" as const,
+              link: !d.storage_path,
+            })),
+          },
+        ];
+      }
+      if (!o.id.startsWith("sl:")) {
+        const it = byId.get(o.id);
+        return it ? [it] : [];
+      }
+      const row = rowByKey.get(o.id.slice(3));
+      if (!row) return [];
+      const def = submissionAttachDef(row);
+      // 在留資格変更許可申請書の行のすぐ後に、所属機関の別紙を入れる（無ければ何も足さない。更新申請書には入れない）
+      const annex =
+        isChangeAppSubmissionRow(row.key) && orgAnnexFiles.length > 0
+          ? [
+              {
+                id: `org-annex:${row.key}`,
+                label: `${def.label}の別紙（所属機関）`,
+                kind: "doc",
+                satisfied: true,
+                mailAfterApply: false,
+                issueNoMail: false,
+                files: orgAnnexFiles,
+              },
+            ]
+          : [];
+      // この行に添付したファイル。無ければ、全員共通の人材サービス総合サイトの画面（7(2)）・
+      // 所属機関の協議会の加入通知書（第3表 3）を使う（どちらも行に添付しなくてよい書類）
+      const own: BundleFile[] = docFilesFor(def).map((d) => ({
+        key: `prep:${d.id}`,
+        id: d.id,
+        name: d.file_name || def.label,
+        source: "prep" as const,
+        link: !d.storage_path,
+      }));
+      const ck = canonicalSubmissionKey(row.key);
+      const rowFiles =
+        own.length > 0 ? own : ck === "t1-7-2" ? listingFiles : ck === "t3a-3" || row.key === "s2a-3" ? orgAgriNoticeFiles : own;
+      return [
+        {
+          id: o.id,
+          label: def.label,
+          kind: "doc",
+          // 「必要な書類」でも揃える書類（15・20）は、この行の添付が無くてもお知らせに出さない
+          satisfied: (submissionLink(row.key)?.docs ?? []).length > 0,
+          mailAfterApply: false,
+          issueNoMail: false,
+          files: rowFiles,
+        },
+        ...annex,
+      ];
+    });
+    return prepBundlePlan(ordered, { keepOrder: true });
+  })();
+  const toggleBundleChoice = (docId: string, key: string) =>
+    setBundleChoices((prev) => {
+      const cur = new Set(prev[docId] ?? []);
+      if (cur.has(key)) cur.delete(key);
+      else cur.add(key);
+      return { ...prev, [docId]: [...cur] };
+    });
+  const previewBundleFile = async (f: BundleFile) => {
+    if (f.source === "prep") return void previewDoc(f.id);
+    const res =
+      f.source === "org"
+        ? await getOrgFilePreviewUrl(f.id)
+        : f.source === "support"
+          ? await getSupportOrgFilePreviewUrl(f.id)
+          : await getMailingFilePreviewUrl(f.id);
+    if (res.ok) window.open(res.url, "_blank", "noopener,noreferrer");
+    else setError(res.message);
+  };
+  // 添付した書類を1つの PDF にしてダウンロードする（画像は A4 に1枚ずつ。PDF はそのままページを足す）
+  async function downloadBundle() {
+    if (bundlePlan.targets.length === 0) {
+      setBundleNotice("まとめられる添付がありません。");
+      return;
+    }
+    const warnLines = [
+      ...bundlePlan.missing.map((m) => `・${m.label}（${m.reason}）`),
+      ...bundleChosen.unchosen.map((c) => `・${c.label}（どの証明書を入れるか未選択）`),
+    ];
+    if (
+      warnLines.length > 0 &&
+      !window.confirm(
+        `PDF に入らない書類があります（${warnLines.length}件）:\n\n${warnLines.join("\n")}\n\n添付されている書類だけで PDF を作りますか？`,
+      )
+    )
+      return;
+    setBundleBusy(true);
+    setBundleNotice(null);
+    try {
+      const parts: PdfPart[] = [];
+      const skipped: string[] = [];
+      // 先頭に、○を付けた提出書類一覧表（入管の様式）を入れる（入管には一覧表を先頭に番号順で出す）
+      let listIncluded = false;
+      if (submissionRows && canFillSubmissionPdf(submissionRows)) {
+        try {
+          const listBytes = await buildSubmissionListPdf({
+            rows: submissionRows,
+            workerName: workerRow?.name ?? "",
+            orgName: prepOrgName,
+            past: current?.submission_past ?? {},
+          });
+          parts.push({ kind: "pdf", bytes: listBytes, name: "提出書類一覧表" });
+          listIncluded = true;
+        } catch (err) {
+          skipped.push(`提出書類一覧表（${err instanceof Error ? err.message : "作れませんでした"}）`);
+        }
+      } else if (submissionRows) {
+        skipped.push("提出書類一覧表（入管の様式の PDF がまだ無い一覧表なので、印刷から別に出してください）");
+      }
+      for (const t of bundlePlan.targets) {
+        for (const f of t.files) {
+          if (f.link) {
+            skipped.push(`${t.label}（リンクで登録）`);
+            continue;
+          }
+          const res =
+            f.source === "prep"
+              ? await getOnboardingDocDownloadUrl(f.id)
+              : await (
+                  f.source === "org"
+                    ? getOrgFilePreviewUrl(f.id)
+                    : f.source === "support"
+                      ? getSupportOrgFilePreviewUrl(f.id)
+                      : getMailingFilePreviewUrl(f.id)
+                ).then((r) =>
+                  r.ok ? { ...r, fileName: f.name } : r,
+                );
+          if (!res.ok) {
+            skipped.push(`${t.label}（${res.message}）`);
+            continue;
+          }
+          const blob = await (await fetch(res.url)).blob();
+          const part = await blobToPdfPart(blob, f.name || res.fileName);
+          if (part) parts.push(part);
+          else skipped.push(`${t.label}（画像・PDF以外のファイル）`);
+        }
+      }
+      if (parts.length === (listIncluded ? 1 : 0)) throw new Error("まとめられるファイルがありませんでした。");
+      const bytes = await mergePdfParts(parts, { rasterize: rasterizePdfInBrowser });
+      const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/pdf" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = prepBundleFileName(workerRow?.name ?? "", current?.todo_no ?? "");
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      setBundleNotice(
+        `${listIncluded ? "提出書類一覧表を先頭にして、" : ""}${parts.length}ファイルを1つの PDF にまとめました。${skipped.length > 0 ? `まとめられなかったもの: ${skipped.join("、")}` : ""}`,
+      );
+    } catch (err) {
+      setBundleNotice(err instanceof Error ? err.message : "PDF の作成に失敗しました");
+    } finally {
+      setBundleBusy(false);
+    }
+  }
+  // 提出書類一覧表で「有」なのに何も添付していない行（申請後に郵送・発行のみにした書類は除く）。
+  // 人材サービス総合サイトの画面（全員共通）と協議会の加入通知書（所属機関の添付）は、行に添付しなくてよいので除く
+  const missingAttachKeys = (() => {
+    if (!submissionRows) return [];
+    const exempt = new Set(["t1-7-2", "t3a-3"]);
+    const out = new Set<string>();
+    for (const m of bundlePlan.missing) {
+      if (m.reason !== "未添付") continue;
+      if (m.id.startsWith("sl:")) out.add(m.id.slice(3));
+      else
+        for (const r of submissionRows)
+          if (r.mark === "有" && (submissionLink(r.key)?.docs ?? []).includes(m.id)) out.add(r.key);
+    }
+    return submissionRows
+      .filter((r) => r.mark === "有" && out.has(r.key) && !exempt.has(canonicalSubmissionKey(r.key)))
+      .map((r) => r.key);
+  })();
+
   // 「何の書類を待っていますか？」に1回で入れる文（まだ揃っていない書類と依頼先）
   const waitingSuggestion = waitingNoteFromMissing(
     missingItems.map((i) => ({ label: docLabelOf(i), who: docRequesteeOf(i)?.who })),
@@ -1378,13 +1933,31 @@ export function ApplicationPrepChecklist({
 
   // あっせんは必須（有り、または無しで理由まで）
   const assenTodo = currentTodo ?? fallbackTodo;
+
   const assenOk = assenDecided(assenTodo?.assen, assenTodo?.assen_note);
 
   // ステータスを変える前の確認。「入管へ申請！！」にするときだけ、足りない書類とあっせんを確かめる
-  const confirmBeforeStatus = (next: string): Promise<boolean> => {
-    if (!isImmigrationAppliedStatus(next) || current == null) return Promise.resolve(true);
+  const confirmBeforeStatus = async (next: string): Promise<boolean> => {
+    if (!isImmigrationAppliedStatus(next) || current == null) return true;
+    // あっせん有りなら、準備している所属機関での求職の記録（採用）があるかを先に確かめる。無ければ申請にしない
+    if (assenTodo?.assen === "あり") {
+      const { data, error: jErr } = await createClient()
+        .from("job_applications")
+        .select("organization_id, result")
+        .eq("worker_id", workerId);
+      if (!jErr) {
+        const problem = assenJobRecordProblem(
+          (data as { organization_id: string | null; result: string | null }[] | null) ?? [],
+          prepOrgId ?? null,
+        );
+        if (problem) {
+          setJobRecordAlert(problem);
+          return false;
+        }
+      }
+    }
     const missingDocs = meta.app_type ? missingItems : [];
-    if (missingDocs.length === 0 && assenOk) return Promise.resolve(true);
+    if (missingDocs.length === 0 && assenOk) return true;
     return new Promise<boolean>((resolve) => {
       applyResolveRef.current = resolve;
       setApplyConfirm({
@@ -1446,7 +2019,7 @@ export function ApplicationPrepChecklist({
                   canEdit={canEdit}
                   busy={busyForRow}
                   periodNote={isCard ? periodNote : ""}
-                  nationality={worker?.nationality ?? ""}
+                  nationality={prepNationality}
                   ds={{ ...EMPTY_PREP_DOC_STATUS, ...(docStatuses[item.def.id] ?? {}) }}
                   // 源泉徴収票と課税証明書は金額を突き合わせるので、相手の金額も渡す
                   gensenKazei={
@@ -1488,9 +2061,67 @@ export function ApplicationPrepChecklist({
                   onDownloadFile={(f) => void downloadDoc(f.id)}
                   requestee={docRequesteeOf(item)}
                   mailMode={mailMode}
+                  extraSection={
+                    item.def.id === "suisenjo" ? (
+                      <SuisenFormPanel
+                        workerId={workerId}
+                        nationality={prepNationality}
+                        orgId={prepOrgId ?? null}
+                        orgName={prepOrgName}
+                        todoNo={current?.todo_no ?? ""}
+                        canEdit={canEdit}
+                        residenceStatus={workerRow?.residence_status ?? ""}
+                        docs={docs}
+                        passportFileCount={passportFiles.length}
+                        mode="summary"
+                        passportFiles={[
+                          ...passportFiles.map((f) => ({
+                            id: f.id,
+                            source: "passport" as const,
+                            label: `パスポート（${f.kind || "出入国の記録"}）${f.file_name ? `・${f.file_name}` : ""}`,
+                            date: f.created_at.slice(0, 10),
+                          })),
+                          ...docs
+                            .filter((d) => d.storage_path && d.doc_key.startsWith("cert_passport"))
+                            .map((d) => ({
+                              id: d.id,
+                              source: "doc" as const,
+                              label: `パスポートの写し（入社書類）${d.file_name ? `・${d.file_name}` : ""}`,
+                              date: (d.created_at ?? "").slice(0, 10),
+                            })),
+                        ]}
+                      />
+                    ) : null
+                  }
                 />
               );
   };
+
+  // 支援計画書の日付の章（一本化の試験中は提出書類一覧表の上、今の画面では「あっせん」の下に出す）
+  const planDatesSection = current ? (
+      <PrepSection id="prep-dates" title="支援計画書の日付">
+        <div className="flex flex-col gap-3">
+        {/* 支援計画書の日付計算ツール（求人日付のカレンダー表示付き）と保存済みの日付 */}
+        <Link
+          href={`/todos/plan-dates?workerId=${workerId}&name=${encodeURIComponent(
+            workerRow?.name ?? "",
+          )}&todo=${encodeURIComponent(current.todo_no)}`}
+          className="flex items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-2.5 text-xs font-bold text-brand"
+        >
+          📅 日付計算: 支援計画書の日付計算ツール（求人日付のカレンダー表示付き）を開く →
+        </Link>
+        <SavedPlanDatesSection
+          workerId={workerId}
+          todoNo={current.todo_no}
+          canEdit={canEdit}
+          workerName={workerRow?.name ?? ""}
+          appContent={meta.app_content ?? ""}
+          renewal={meta.app_type === "更新"}
+          onSaved={() => setPrepInfoKey((k) => k + 1)}
+        />
+        </div>
+      </PrepSection>
+  ) : null;
 
   return (
     <div>
@@ -1763,6 +2394,63 @@ export function ApplicationPrepChecklist({
           />
         )}
 
+        {/* あっせんの有無（必須）。先にここで選び、有りなら下の「あっせんについて」に職業紹介事業者の情報が出る */}
+        {current != null && (
+          <div
+            className={`mt-3 rounded-xl border-2 p-3 ${assenOk ? "border-border bg-background" : "border-seal/50 bg-seal/5"}`}
+            id="prep-assen-choice"
+          >
+            <PrepAssenSection
+              part="choice"
+              workerId={workerId}
+              todo={currentTodo ?? fallbackTodo}
+              mismatch={!currentTodo && fallbackTodo != null}
+              todoNo={current.todo_no}
+              todoTitle={meta.app_content ? prepSituationLabel(meta.app_content) : "申請準備"}
+              prepOrgId={prepOrgId}
+              prepOrgName={prepOrgName}
+              isRenewal={meta.app_type === "更新"}
+              canEdit={canEdit}
+              onError={setError}
+              onChanged={loadWorkerTodos}
+            />
+          </div>
+        )}
+
+        {/* 所属機関への採用条件の確認（LINEグループで時給・居住費用を聞く）。
+            ①所属機関の月給制／時給制 ②THANHに居住場所を聞く ③文章をコピー ＋ 履歴書の画像 */}
+        {current != null && (
+          <div className="mt-3" id="hire-check">
+            <HireCheckPanel
+              key={current.id}
+              checklistId={current.id}
+              workerName={workerRow?.name ?? ""}
+              orgId={prepOrgId}
+              orgName={prepOrgName}
+              orgPaySystem={orgIntake?.pay_system ?? ""}
+              stampFeePayer={effectiveStampFeePayer(current.stamp_fee_payer, prepOrgName, orgIntake?.stamp_fee_payer ?? "", current.app_content, { rules: stampRules, prepCreatedAt: current.created_at })}
+              askStampFee={!defaultStampFeePayer(prepOrgName, orgIntake?.stamp_fee_payer ?? "", current.app_content, { rules: stampRules, prepCreatedAt: current.created_at })}
+              onStampFeeSave={(v) => void saveExtras({ stamp_fee_payer: v })}
+              value={current.hire_check ?? EMPTY_HIRE_CHECK}
+              canEdit={canEdit}
+              onSave={(next) => saveExtras({ hire_check: next })}
+              newHireStatus={newHireStatusOfPrep(current.app_content ?? "", meta.app_type ?? "")}
+              newHireWage={pickNewHireWage(orgIntake?.new_hire_wages, newHireStatusOfPrep(current.app_content ?? "", meta.app_type ?? ""))}
+              newHireHousing={orgIntake?.new_hire_housing ?? ""}
+              wages={
+                embedEmployment ? (
+                  <PrepEmploymentSection workerId={workerId} canEdit={canEdit} showWages showContracts={false} />
+                ) : (
+                  <PrepWageSummary workerId={workerId} />
+                )
+              }
+              onOrgPaySaved={(pay) =>
+                setPrepOrgIntake((x) => (x && orgIntake ? { ...x, intake: { ...orgIntake, pay_system: pay } } : x))
+              }
+            />
+          </div>
+        )}
+
         {/* 申請準備（在留更新対象）と同じ入力欄。ここで「準備中」にすると
             申請一覧の「申請前＜入管提出！！＞」に出る（担当者は下の欄で選ぶ） */}
         {renewalWorker && canEdit && (
@@ -1789,14 +2477,38 @@ export function ApplicationPrepChecklist({
       {/* 条件の選択（申請種別の下に所属機関の情報を表示する） */}
       {current != null && (
       <div className="mb-3 space-y-2.5 rounded-xl border border-border bg-background p-3">
-        {/* 収入印紙代の負担（申請種別の上）。有限会社國崎青果は自動で本人負担。
+        {/* 収入印紙代の負担（申請種別の上）。特定技能2号に関わる申請は自動で本人負担、國崎青果の1号に関わる申請は自動で会社立替。
             未設定のまま（國崎青果以外）だと「収入印紙代の負担が未設定」の一覧に出る */}
         <StampFeePayerField
           value={current.stamp_fee_payer ?? ""}
           orgName={prepOrgName}
+          orgDefault={orgIntake?.stamp_fee_payer ?? ""}
+          appContent={meta.app_content}
           canEdit={canEdit}
           onSave={(v) => saveExtras({ stamp_fee_payer: v })}
           estimateHref={`${prepDetailHref(workerId)}/estimate?todo=${encodeURIComponent(current.todo_no)}`}
+          rules={stampRules}
+          prepCreatedAt={current.created_at}
+        />
+        {/* 見積・請求の明細（所属機関の売上明細から読み込んで、この申請の明細として登録する） */}
+        <PrepEstimateItemsPanel
+          key={current.id}
+          saved={current.estimate_items ?? null}
+          orgItems={
+            meta.app_content || meta.app_type
+              ? salesItemsForKind(orgIntake, salesKindOfPrep(meta.app_content, meta.app_type), prepOrgName)
+              : []
+          }
+          orgId={prepOrgId}
+          orgName={prepOrgName}
+          salesKind={meta.app_content || meta.app_type ? salesKindOfPrep(meta.app_content, meta.app_type) : ""}
+          orgUsesDefault={
+            !!(meta.app_content || meta.app_type) &&
+            !hasCustomSalesItems(orgIntake, salesKindOfPrep(meta.app_content, meta.app_type))
+          }
+          canEdit={canEdit}
+          estimateHref={`${prepDetailHref(workerId)}/estimate?todo=${encodeURIComponent(current.todo_no)}`}
+          onSave={(items) => saveExtras({ estimate_items: items })}
         />
         <div className="flex flex-wrap items-center gap-3">
           {/* 候補の文字が長いので、横並びにすると欄が枠からはみ出す。
@@ -1808,8 +2520,8 @@ export function ApplicationPrepChecklist({
             <select
               value={meta.app_content}
               disabled={!canEdit}
-              onChange={(e) =>
-                patchMeta({
+              onChange={(e) => {
+                void patchMeta({
                   app_content: e.target.value,
                   app_type: appTypeOfPrepSituation(e.target.value),
                   // 特定技能２号は２号の合格証だけ。ほかへ切り替えたときは未選択に戻す
@@ -1819,8 +2531,17 @@ export function ApplicationPrepChecklist({
                       : meta.cert_pattern === "特定技能2号"
                         ? ""
                         : meta.cert_pattern,
-                })
-              }
+                });
+                // 申請種別で収入印紙代の負担が決まるもの（2号に関わる申請は本人負担、
+                // 國崎青果の1号に関わる申請は会社立替）は、選んだときに負担も合わせる
+                const autoPayer = autoStampFeePayer(e.target.value, prepOrgName, {
+                  rules: stampRules,
+                  prepCreatedAt: current?.created_at,
+                });
+                if (autoPayer && autoPayer !== (current?.stamp_fee_payer ?? "")) {
+                  void saveExtras({ stamp_fee_payer: autoPayer });
+                }
+              }}
               className={`${inputCls} w-full min-w-0`}
             >
               <option value="">
@@ -1896,7 +2617,7 @@ export function ApplicationPrepChecklist({
             <label className="flex flex-col gap-1 text-xs font-bold text-muted">
               合格証の組み合わせ
               <select
-                value={meta.cert_pattern}
+                value={effectiveCertPattern(meta)}
                 disabled={!canEdit}
                 onChange={(e) =>
                   patchMeta({ cert_pattern: e.target.value as PrepChecklistMeta["cert_pattern"] })
@@ -2012,7 +2733,8 @@ export function ApplicationPrepChecklist({
         )}
         {/* 特定技能２号のときだけ、誓約書に書く指導対象者をここで選ぶ。
             申請種別のすぐ下に置いて、探さなくても目に入るようにする */}
-        {isSsw2Prep && workerRow && (
+        {(isSsw2Prep || meta.app_content === SSW2_RENEWAL_APP_CONTENT) && workerRow && (
+          <div id="prep-ssw2-instructees" className="scroll-mt-24">
           <Ssw2Instructees
             workerId={workerId}
             workerName={workerRow.name}
@@ -2020,6 +2742,7 @@ export function ApplicationPrepChecklist({
             field={workerRow.field}
             canEdit={canEdit}
           />
+          </div>
         )}
         {/* 特定技能２号のときだけ、誓約書（参考様式第１－３２号）に貼る文章のページへの導線を出す */}
         {isSsw2Prep && (
@@ -2106,30 +2829,30 @@ export function ApplicationPrepChecklist({
         )}
         {/* 在留資格認定・特定活動は国保・国民年金の加入を問わないため、チェック欄を出さない */}
         {meta.app_type !== "認定" && meta.app_type !== "特定活動" && (
-          <div className="flex flex-wrap items-center gap-4">
-            <label className="flex items-center gap-1.5 text-xs font-bold">
-              <input
-                type="checkbox"
-                checked={meta.has_kokuho}
-                disabled={!canEdit}
-                onChange={(e) => patchMeta({ has_kokuho: e.target.checked })}
-                className="h-4 w-4"
-              />
-              国民健康保険に加入
-            </label>
-            <label className="flex items-center gap-1.5 text-xs font-bold">
-              <input
-                type="checkbox"
-                checked={meta.has_nenkin}
-                disabled={!canEdit}
-                onChange={(e) => patchMeta({ has_nenkin: e.target.checked })}
-                className="h-4 w-4"
-              />
-              国民年金に加入
-            </label>
+          // 健康保険・年金の種類（申請時点）。小さなチェックでは見逃すので、2つのうち1つを押す大きなボタンにする
+          <div className="flex flex-col gap-2">
+            <p className="text-xs font-black">いまの健康保険・年金（申請時点）</p>
+            <InsuranceChoice
+              title="健康保険（保険証）"
+              value={meta.has_kokuho}
+              disabled={!canEdit}
+              onChange={(v) => patchMeta({ has_kokuho: v })}
+              off={{ label: "会社の健康保険（社会保険）", hint: "協会けんぽ・健康保険組合など。会社で加入" }}
+              on={{ label: "国民健康保険", hint: "市区町村で加入" }}
+              docs="必要な書類: 医療保険の資格情報（または資格確認書）の写し・国民健康保険料（税）の納付証明書"
+            />
+            <InsuranceChoice
+              title="年金"
+              value={meta.has_nenkin}
+              disabled={!canEdit}
+              onChange={(v) => patchMeta({ has_nenkin: v })}
+              off={{ label: "厚生年金", hint: "会社で加入" }}
+              on={{ label: "国民年金", hint: "自分で加入" }}
+              docs="必要な書類: 被保険者記録照会回答票・被保険者記録照会（納付Ⅱ）または24か月分の領収証書の写し"
+            />
             {isNenkinAlwaysRequired(meta.app_content) && (
               <span className="text-[11px] font-bold text-seal">
-                この準備の内容（特定技能の更新・変更・2号）では、加入のチェックにかかわらず年金記録が必ず必要です
+                この準備の内容（特定技能の更新・変更・2号）では、年金の種類にかかわらず年金記録が必ず必要です
               </span>
             )}
           </div>
@@ -2185,6 +2908,122 @@ export function ApplicationPrepChecklist({
           >
             ほかの人も含めて、まだ揃っていない書類を見る（書類別・所属機関別）→
           </Link>
+          {/* 添付した書類（在留カード・顔写真・パスポート以外）を1つの PDF にまとめてダウンロード。
+              添付の無い書類があれば赤字で知らせる */}
+          <div className="mb-3 space-y-1.5 rounded-xl border border-border bg-background p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={bundleBusy || bundlePlan.targets.length === 0}
+                onClick={() => void downloadBundle()}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-brand px-3 text-xs font-bold text-brand-foreground disabled:opacity-50"
+              >
+                {bundleBusy ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+                添付した書類をまとめて PDF でダウンロード
+              </button>
+              <span className="text-[11px] text-muted">
+                在留カード・顔写真・パスポートを除く、下の「PDF にまとめる書類」を、この並び順で1つの PDF にします
+              </span>
+            </div>
+            {/* PDF に入る書類（並び順のとおり）。書類ごとにファイル名と、どこに添付したものかを出す */}
+            {bundlePlan.targets.length > 0 ? (
+              <div className="rounded-lg border border-border bg-surface px-3 py-2 text-xs">
+                <p className="font-bold text-brand">
+                  PDF にまとめる書類（{bundlePlan.targets.length}件・{bundlePlan.targets.reduce((n, t) => n + t.files.length, 0)}ファイル）
+                </p>
+                <ol className="mt-1 list-decimal space-y-1 pl-5">
+                  {bundlePlan.targets.map((t) => (
+                    <li key={t.id}>
+                      <span className="font-bold">{t.label}</span>
+                      <span className="ml-1 text-[11px] text-muted">（{t.files.length}ファイル）</span>
+                      <ul className="mt-0.5 space-y-0.5">
+                        {t.files.map((f) => (
+                          <li key={f.key} className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                            <span className={f.link ? "text-muted line-through" : ""}>{f.name}</span>
+                            <span className="rounded-full bg-background px-1.5 py-0.5 text-[10px] text-muted">
+                              {f.source === "prep"
+                                ? "申請準備に添付"
+                                : f.source === "org"
+                                  ? "所属機関の添付"
+                                  : f.source === "support"
+                                    ? "登録支援機関の情報（全員共通）"
+                                    : "証明書類の請求で届いた証明書"}
+                            </span>
+                            {f.link && <span className="text-[10px] text-seal">リンクのため PDF に入りません</span>}
+                            <button
+                              type="button"
+                              onClick={() => void previewBundleFile(f)}
+                              className="text-[11px] font-bold text-brand underline"
+                            >
+                              見る
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            ) : (
+              <p className="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-muted">
+                PDF にまとめられる添付はまだありません（在留カード・顔写真・パスポートは入りません）。
+              </p>
+            )}
+            {bundlePlan.missing.length > 0 && (
+              <div className="rounded-lg bg-seal/10 px-3 py-2 text-xs text-seal">
+                <p className="flex items-center gap-1 font-bold">
+                  <TriangleAlert size={13} />
+                  まだ添付されていない書類があります（{bundlePlan.missing.length}件）
+                </p>
+                <ul className="mt-1 list-disc space-y-0.5 pl-5">
+                  {bundlePlan.missing.map((m) => (
+                    <li key={m.id}>
+                      {m.label}
+                      {m.reason !== "未添付" && <span className="ml-1 text-[11px]">（{m.reason}）</span>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {/* 課税・納税証明書で候補が2つ以上あるとき、PDF に入れる証明書を選ぶ */}
+            {bundleChosen.choosable.map((c) => {
+              const picked = new Set(bundleChoices[c.id] ?? []);
+              return (
+                <div
+                  key={c.id}
+                  className={`rounded-lg border px-3 py-2 text-xs ${picked.size === 0 ? "border-seal/40 bg-seal/5" : "border-border bg-surface"}`}
+                >
+                  <p className="font-bold">
+                    {c.label}：PDF に入れる証明書を選んでください（{c.files.length}件あります）
+                    {picked.size === 0 && <span className="ml-1 text-seal">← 未選択のため、まだ入りません</span>}
+                  </p>
+                  <ul className="mt-1 space-y-0.5">
+                    {c.files.map((f) => (
+                      <li key={f.key} className="flex flex-wrap items-center gap-2">
+                        <label className="flex items-center gap-1.5">
+                          <input type="checkbox" checked={picked.has(f.key)} onChange={() => toggleBundleChoice(c.id, f.key)} className="h-4 w-4" />
+                          <span>{f.name}</span>
+                        </label>
+                        <span className="rounded-full bg-background px-1.5 py-0.5 text-[10px] text-muted">
+                          {f.source === "prep"
+                                ? "申請準備に添付"
+                                : f.source === "org"
+                                  ? "所属機関の添付"
+                                  : f.source === "support"
+                                    ? "登録支援機関の情報（全員共通）"
+                                    : "証明書類の請求で届いた証明書"}
+                        </span>
+                        <button type="button" onClick={() => void previewBundleFile(f)} className="text-[11px] font-bold text-brand underline">
+                          見る
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              );
+            })}
+            {bundleNotice && <p className="text-[11px] font-bold text-brand">{bundleNotice}</p>}
+          </div>
           {/* 全部揃ったときだけ知らせる（足りない書類は下の「まだ揃っていない」に並ぶ） */}
           {missing.length === 0 && (
             <p className="mb-3 flex items-center gap-1.5 rounded-xl bg-status-approved-bg px-3 py-2.5 text-sm font-bold text-status-approved-fg">
@@ -2242,6 +3081,16 @@ export function ApplicationPrepChecklist({
           <p className="mb-2 rounded-lg border border-status-notice-fg/30 bg-status-notice-bg px-3 py-2 text-[11px] leading-relaxed">
             申請までに揃わない書類は、各行の<span className="font-bold">「申請後に郵送」</span>にチェックすると、下の「申請後に郵送」に移ります。ステータスを「入管へ申請！！」にしたときの確認でも追加できます。
           </p>
+          {canEdit && (
+            <p className="mb-2 flex items-start gap-1.5 rounded-lg border border-brand/30 bg-brand/5 px-3 py-2 text-[11px] leading-relaxed">
+              <Upload size={14} className="mt-px shrink-0 text-brand" aria-hidden />
+              <span>
+                <span className="font-bold text-brand">画像・PDF は、その書類の行にドラッグ＆ドロップで添付できます</span>
+                （パソコンのフォルダやデスクトップから、ファイルをつかんで行の上で離します。何枚でもまとめて添付できます）。
+                ファイルを持ってくると添付できる行が点線で囲まれ、行に重ねると「ここに離すと◯◯に添付します」と出ます。「添付」ボタンから選んでも同じです。
+              </span>
+            </p>
+          )}
           {shownMissing.length === 0 ? (
             <p className="mb-3 rounded-xl bg-background p-3 text-center text-xs text-muted">
               {whoFilter ? `${whoFilter}に頼んでいる書類はありません。` : "まだ揃っていない書類はありません。"}
@@ -2302,6 +3151,118 @@ export function ApplicationPrepChecklist({
       )}
       </PrepSection>
 
+      {/* 支援計画書の日付（一本化の試験中は、提出書類一覧表の上） */}
+      {submissionRows && planDatesSection}
+
+      {/* 提出書類一覧表（特定技能1号・2号の在留資格変更・在留期間更新。一本化の試験中だけ）。入管の一覧表の番号順に有／無を選び、
+          ○を付けて印刷する。「必要な書類の準備」のすぐ下に置く */}
+      {submissionRows && (
+        <PrepSection
+          id="prep-list"
+          title={`提出書類一覧表（特定技能${submissionSsw2 ? "2" : "1"}号・${submissionRenewal ? "在留期間更新" : "在留資格変更"}）`}
+          tone={submissionRows.some((r) => r.mark == null) ? "alert" : "normal"}
+        >
+          {/* 理由書の表（0233）が無いなどで読めないとき */}
+          {reasons.error && (
+            <p className="mb-2 rounded-lg bg-status-notice-bg px-3 py-2 text-xs text-status-notice-fg">{reasons.error}</p>
+          )}
+          <PrepSubmissionList
+            rows={submissionRows}
+            workerId={workerId}
+            field={workerRow?.field ?? ""}
+            nationality={prepNationality}
+            orgId={prepOrgId ?? null}
+            canEdit={canEdit}
+            workerName={workerRow?.name ?? ""}
+            orgName={prepOrgName}
+            todoNo={current?.todo_no ?? ""}
+            onError={setError}
+            // 過去に提出した申請情報（入管の様式の欄に書く）。前回の申請（1年以内）から入れられる
+            past={current?.submission_past ?? {}}
+            onPast={(key, v) => {
+              if (!current) return;
+              const next = { ...(current.submission_past ?? {}) };
+              if (v) next[key] = v;
+              else delete next[key];
+              void saveExtras({ submission_past: next });
+            }}
+            missingAttachKeys={missingAttachKeys}
+            onDownloadBundle={() => void downloadBundle()}
+            bundleBusy={bundleBusy}
+            onAttachedFiles={async () => {
+              await loadDocs();
+              notifyWorkerDocsChanged(workerId);
+            }}
+            renewal={meta.app_type === "更新"}
+            orgPastCandidates={priorApp.orgCandidates(prepOrgId ?? null).map((c) => ({
+              on: c.applicationOn,
+              no: c.applicationNo,
+              label: `${c.applicationOn}・${c.applicationNo}${c.content ? `（${c.content}）` : ""}${c.source === "manual" ? "・手入力" : ""}`,
+            }))}
+            pastCandidates={priorApp.candidates.map((c) => ({
+              on: c.applicationOn,
+              no: c.applicationNo,
+              label: `${c.applicationOn}・${c.applicationNo}${c.content ? `（${c.content}）` : ""}${c.source === "manual" ? "・手入力" : ""}`,
+            }))}
+            // どの行にも「理由書を添付する」（作って添付し、内容を記録する）
+            renderReason={(row) =>
+              current ? (
+                <ReasonLetterControl
+                  workerId={workerId}
+                  todoNo={current.todo_no}
+                  rowKey={row.key}
+                  rowLabel={`${row.no}${row.sub ?? ""} ${row.label}`}
+                  person={{ name: workerRow?.name ?? "", nationality: prepNationality, birth: workerRow?.birth || null }}
+                  record={reasons.records[row.key] ?? null}
+                  files={reasonFilesFor(row.key)}
+                  canEdit={canEdit}
+                  onChanged={async () => {
+                    await Promise.all([reasons.reload(), loadDocs()]);
+                    notifyWorkerDocsChanged(workerId);
+                  }}
+                  onPreview={(f) => void previewDoc(f.id)}
+                />
+              ) : null
+            }
+            renderAction={(row) => (
+              <SubmissionRowAction
+                row={row}
+                canEdit={canEdit}
+                busy={busyKey != null}
+                docs={(submissionLink(row.key)?.docs ?? []).map((id) => {
+                  const item = items.find((i) => i.def.id === id);
+                  return {
+                    id,
+                    label: item ? docLabelOf(item) : (PREP_DOC_DEFS.find((d) => d.id === id)?.label ?? id),
+                    inList: !!item,
+                    satisfied: !!item?.satisfied,
+                    fileCount: item ? docFilesFor(item.def).length : 0,
+                    files: item ? docFilesFor(item.def) : [],
+                  };
+                })}
+                onAttachDoc={(id) => {
+                  const item = items.find((i) => i.def.id === id);
+                  if (item) startAttach(item.def);
+                }}
+                attachFiles={canAttachToSubmissionRow(row.key) ? docFilesFor(submissionAttachDef(row)) : null}
+                onAttach={() => startAttach(submissionAttachDef(row))}
+                onDrop={(files) => void dropAttach(submissionAttachDef(row), files)}
+                onPreview={(f) => void previewDoc(f.id)}
+                onRemove={(f) => void removeDoc(f.doc_key, `${submissionAttachDef(row).label}（${f.file_name}）`)}
+                orgId={prepOrgId ?? null}
+                onOrgFilesChanged={() => setOrgInfoKey((k) => k + 1)}
+              />
+            )}
+            onMark={(key, mark) => {
+              const next = { ...current.submission_marks };
+              if (mark) next[key] = mark;
+              else delete next[key];
+              void saveExtras({ submission_marks: next });
+            }}
+          />
+        </PrepSection>
+      )}
+
       {/* 4. 申請書類に貼る情報のコピー（80項目・今と同じ） */}
       <PrepSection id="prep-copy">
         {/* 申請書に貼る情報（外国人・所属機関・賃金・職歴・日付から自動で抽出してコピー） */}
@@ -2311,6 +3272,7 @@ export function ApplicationPrepChecklist({
           todoNo={current.todo_no}
           desiredStatus={desiredResidenceStatus(meta.app_content, meta.app_type, workerRow?.residence_status ?? "")}
           agentName={(currentTodo ?? fallbackTodo)?.self_apply ? "" : ((currentTodo ?? fallbackTodo)?.agent_name ?? "")}
+          selfApply={(currentTodo ?? fallbackTodo)?.self_apply ?? false}
           assen={(currentTodo ?? fallbackTodo)?.assen ?? ""}
           appType={meta.app_type}
           canEdit={canEdit}
@@ -2319,8 +3281,10 @@ export function ApplicationPrepChecklist({
         />
       </PrepSection>
 
-      {/* 5. 署名・賃金（1-6号別紙）・雇用契約書 */}
-      <PrepSection id="prep-sign" title="署名・賃金・雇用契約書">
+      {/* 5. 署名・賃金（1-6号別紙）。雇用契約書・雇用条件書の欄は外した（外国人詳細で保管している）。
+          一本化の試験中は出さない（署名はステータス欄、賃金は「所属機関への採用条件の確認」で扱う） */}
+      {!unified && (
+      <PrepSection id="prep-sign" title="署名・賃金">
         <div className="flex flex-col gap-3">
         {/* 本人から署名をもらったかどうかのステータス */}
         <PrepSignStatusField
@@ -2331,17 +3295,15 @@ export function ApplicationPrepChecklist({
         {/* 賃金（1-6号別紙）: モーダル表示ではこの中で直接入力し、
             「申請の時点でこの内容」という記録を申請準備に残す。
             外国人詳細では賃金の記録カードが別にあるため、要約とリンクのみ */}
-        {embedEmployment ? (
-          <PrepEmploymentSection workerId={workerId} canEdit={canEdit} showWages />
-        ) : (
-          <>
-            <PrepWageSummary workerId={workerId} />
-            {/* 雇用契約書・雇用条件書（日付なし版・正式版）は申請準備の中で保管する */}
-            <PrepEmploymentSection workerId={workerId} canEdit={canEdit} showWages={false} />
-          </>
-        )}
+        {/* 賃金（時給・月給）は、上の「所属機関への採用条件の確認」④（所属機関からの返答）の下で入れる。
+            ここには案内だけを出す */}
+        <p className="rounded-lg bg-background px-3 py-2 text-[11px] text-muted">
+          賃金（時給・月給）は、上の「所属機関への採用条件の確認」の ④ 所属機関からの返答 の下で入れます。
+          <a href="#hire-check" className="ml-1 font-bold text-brand underline">賃金の欄へ</a>
+        </p>
         </div>
       </PrepSection>
+      )}
 
       {/* 6. あっせん（必須） */}
       <PrepSection
@@ -2354,8 +3316,9 @@ export function ApplicationPrepChecklist({
           )
         }
       >
-        {/* あっせんの有無（申請準備のTODOと共有） */}
+        {/* あっせん有りのときの職業紹介事業者の情報・採用の流れ（有無は上の基本情報で選ぶ） */}
         <PrepAssenSection
+          part="detail"
           workerId={workerId}
           todo={currentTodo ?? fallbackTodo}
           mismatch={!currentTodo && fallbackTodo != null}
@@ -2370,30 +3333,11 @@ export function ApplicationPrepChecklist({
         />
       </PrepSection>
 
-      {/* 7. 支援計画書の日付 */}
-      <PrepSection id="prep-dates" title="支援計画書の日付">
-        <div className="flex flex-col gap-3">
-        {/* 支援計画書の日付計算ツール（求人日付のカレンダー表示付き）と保存済みの日付 */}
-        <Link
-          href={`/todos/plan-dates?workerId=${workerId}&name=${encodeURIComponent(
-            workerRow?.name ?? "",
-          )}&todo=${encodeURIComponent(current.todo_no)}`}
-          className="flex items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-2.5 text-xs font-bold text-brand"
-        >
-          📅 日付計算: 支援計画書の日付計算ツール（求人日付のカレンダー表示付き）を開く →
-        </Link>
-        <SavedPlanDatesSection
-          workerId={workerId}
-          todoNo={current.todo_no}
-          canEdit={canEdit}
-          workerName={workerRow?.name ?? ""}
-          appContent={meta.app_content ?? ""}
-          onSaved={() => setPrepInfoKey((k) => k + 1)}
-        />
-        </div>
-      </PrepSection>
+      {/* 7. 支援計画書の日付（一本化の試験中は、提出書類一覧表の上に出す） */}
+      {!submissionRows && planDatesSection}
 
-      {/* 8. １－１７号の特定技能外国人支援計画書に記載する項目 */}
+      {/* 8. １－１７号の特定技能外国人支援計画書に記載する項目（在留期間の更新申請では出さない） */}
+      {meta.app_type !== "更新" && (
       <PrepSection id="prep-plan" title="１－１７号の特定技能外国人支援計画書に記載する項目">
         <Prep117Section
           orgId={prepOrgId}
@@ -2401,12 +3345,15 @@ export function ApplicationPrepChecklist({
           todoNo={current.todo_no}
           refreshKey={prepInfoKey}
           canEdit={canEdit}
+          rosterPrintedOn={current.print_marks?.roster ?? null}
+          onRosterPrinted={() => void saveExtras({ print_marks: { ...current.print_marks, roster: todayStr() } })}
         />
       </PrepSection>
+      )}
 
-      {/* 9. 農業の会社だけ: 所属機関の農業特定技能加入通知書 */}
-      {prepOrgAgri && prepOrgId && (
-        <PrepSection id="prep-farm" title="所属機関の農業特定技能加入通知書">
+      {/* 9. 農業分野だけ（所属機関の業種か外国人の分野が農業）: 農業特定技能協議会の加入通知書 */}
+      {(prepOrgAgri || isAgricultureIndustry(workerRow?.field)) && prepOrgId && (
+        <PrepSection id="prep-farm" title="農業特定技能協議会の加入通知書">
           <PrepAgriNoticeSection orgId={prepOrgId} canEdit={canEdit} onChanged={() => setOrgInfoKey((k) => k + 1)} />
         </PrepSection>
       )}
@@ -2414,6 +3361,15 @@ export function ApplicationPrepChecklist({
       {/* 10. 入管へ出す完成した書類・申請後の郵送 */}
       <PrepSection id="prep-submit" title="入管へ出す完成した書類">
         <div className="flex flex-col gap-3">
+        {/* 支援責任者・支援担当者の名簿は必ず印刷する。未印刷ならここでも知らせる */}
+        {!current.print_marks?.roster && (
+          <a
+            href="#prep-plan"
+            className="rounded-lg border border-seal/40 bg-seal/5 px-3 py-2 text-xs font-bold text-seal"
+          >
+            ⚠ 支援責任者・支援担当者の名簿をまだ印刷していません。「１－１７号」の 4. の「名簿をA4で印刷」を押して、必ず印刷してください →
+          </a>
+        )}
         {/* 申請する書類（最後に添付する、入管へ提出する完成した書類一式） */}
         <FileDropArea
           onFiles={(list) => void dropApplyDocs(list)}
@@ -2534,6 +3490,43 @@ export function ApplicationPrepChecklist({
       </div>
       </div>
 
+      {/* あっせん有りなのに求職の記録が無い・採用が未登録で「入管へ申請！！」にしようとしたとき */}
+      {jobRecordAlert && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="alertdialog" aria-modal="true">
+          <div className="w-full max-w-md rounded-2xl bg-surface p-5 shadow-xl">
+            <p className="mb-2 text-base font-black text-seal">
+              {jobRecordAlert === "none" ? "求職記録がありません" : "求職記録の「採用」が登録されていません"}
+            </p>
+            <p className="mb-1 text-sm leading-relaxed">
+              あっせんが「有り」ですが、
+              {prepOrgName ? `${prepOrgName}への` : ""}
+              {jobRecordAlert === "none" ? "求職の記録（応募）がありません。" : "応募の結果が「採用」になっていません。"}
+            </p>
+            <p className="mb-4 text-sm font-bold leading-relaxed">
+              ちゃんと求職記録してから、入管へ提出（入管へ申請！！）に切り替えてください。
+            </p>
+            <p className="mb-4 text-[11px] text-muted">ステータスは変えていません。</p>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setJobRecordAlert(null)}
+                className="min-h-[44px] rounded-lg border border-border bg-surface px-4 text-sm font-bold"
+              >
+                戻る
+              </button>
+              <Link
+                href="/jobs"
+                target="_blank"
+                onClick={() => setJobRecordAlert(null)}
+                className="inline-flex min-h-[44px] items-center rounded-lg bg-brand px-4 text-sm font-bold text-brand-foreground"
+              >
+                求職一覧で登録する →
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ステータスを「入管へ申請！！」にしたときの確認（足りない書類を申請後に郵送するリストへ） */}
       <PrepApplyConfirmDialog
         open={applyConfirm != null}
@@ -2638,7 +3631,9 @@ function DocRow({
   mailMode = "none",
   periodNote = "",
   nationality = "",
+  extraSection = null,
 }: {
+  extraSection?: ReactNode; // この行だけの欄（推薦状の発行に出す書類など）
   item: PrepDocStatus;
   periodNote?: string; // 在留期間の注意事項（在留カードの行だけ。備考の上に薄い赤で出す）
   nationality?: string; // 本人の国籍（立替払いのとき、国籍別の口座案内の画像を出す）
@@ -2708,8 +3703,10 @@ function DocRow({
 
   return (
     <FileDropArea
+      id={`prep-doc-${item.def.id}`}
       onFiles={onDropFiles}
       disabled={!canEdit || busy}
+      dropLabel={label}
       className="border-b border-border bg-background px-3 py-2.5 text-sm last:border-b-0"
     >
       <div className="flex items-center gap-2.5">
@@ -2938,15 +3935,9 @@ function DocRow({
         </div>
       )}
 
-      {/* 郵送請求への導線 */}
+      {/* 証明書類の請求への導線（課税・納税証明書。その人の記録の詳細を開く。無ければ請求の登録へ）。届いた証明書もここに出す */}
       {def.viaMail && (
-        <Link
-          href="/mailing"
-          className="ml-[18px] mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-brand hover:underline"
-        >
-          <ExternalLink size={11} />
-          郵送請求ツールを開く
-        </Link>
+        <PrepMailingLink kind="tax" docId={def.id} records={mailingRecords} workerId={workerId} todoNo={todoNo} />
       )}
 
       {/* 健康診断書: 様式・受診項目・就労可の後日結果は別ページで管理 */}
@@ -3010,6 +4001,8 @@ function DocRow({
           })()}
         </div>
       )}
+
+      {extraSection}
 
       {/* 年金記録: 記号の意味と未納アラートは別ページで確認。その確認結果はここにも出す */}
       {def.id === "nenkin" && (
@@ -3280,8 +4273,8 @@ function StatusExtraField({
       );
     case "amounts": {
       // 何件でも入れられる金額（源泉徴収票が複数枚のとき）。空の欄を1つは出しておく
-      const list = parsePrepAmounts(ds.amount);
-      const rows = list.length === 0 ? [""] : list;
+      // 「もう1枚追加」で足した空の欄も出す（保存するときに空の欄は落とす）
+      const rows = prepAmountRows(ds.amount);
       const total = sumPrepAmounts(ds.amount);
       const update = (next: string[], save: boolean) =>
         onPatch({ amount: serializePrepAmounts(next) }, save);
@@ -3499,36 +4492,61 @@ function IconButton({
   );
 }
 
-// 収入印紙代の負担（本人負担／会社負担）のボタン。申請準備の詳細の申請種別の上に置く。
-// 有限会社國崎青果は、未設定なら自動で本人負担として保存する（そのリストで一度だけ）
+// 収入印紙代の負担（本人負担／会社負担／会社立替）のボタン。申請準備の詳細の申請種別の上に置く。
+// 申請種別と所属機関で自動で決まる負担（特定技能2号に関わる申請は本人負担、
+// 有限会社國崎青果の特定技能1号に関わる申請は会社立替）は、未設定なら自動で保存する（申請種別ごとに一度だけ）。
+// 國崎青果でもそれ以外の申請は自動では決めず、申請ごとに選ぶ
 function StampFeePayerField({
   value,
   orgName,
+  orgDefault,
+  appContent,
   canEdit,
   onSave,
   estimateHref,
+  rules,
+  prepCreatedAt,
 }: {
+  rules?: StampFeeOrgRule[]; // 所属機関ごとの印紙代の自動設定
+  prepCreatedAt?: string; // この申請準備を登録した日時（自動設定の適用開始日と比べる）
   value: string;
   orgName: string;
+  orgDefault: string; // 所属機関の情報で選んだ負担の既定（6,000円を超える場合）
+  appContent: string; // 申請種別（準備の内容の保存値）
   canEdit: boolean;
   onSave: (v: string) => void;
   estimateHref: string; // 見積書の印刷ページ（負担を選ぶと開ける）
 }) {
-  const effective = effectiveStampFeePayer(value, orgName);
-  const kunisaki = isKunisakiSeika(orgName);
-  // 國崎青果で未設定なら本人負担を保存する（画面に出すだけでなく、一覧の「未設定」からも外れるように）
-  const autoSavedRef = useRef(false);
+  const ctx = { rules, prepCreatedAt };
+  const effective = effectiveStampFeePayer(value, orgName, orgDefault, appContent, ctx);
+  const auto = autoStampFeePayer(appContent, orgName, ctx);
+  const byOrgRule = orgRuleStampFeePayer(rules, appContent, orgName, prepCreatedAt);
+  // 自動で保存する負担（申請種別で決まる負担）
+  const autoSave = auto;
+  const fromOrg = !value.trim() && !!effective && !autoSave && isStampFeePayer(orgDefault);
+  // 未設定なら自動の負担を保存する（画面に出すだけでなく、一覧の「未設定」からも外れるように）
+  const autoSavedRef = useRef("");
   useEffect(() => {
-    if (!canEdit || !kunisaki || value || autoSavedRef.current) return;
-    autoSavedRef.current = true;
-    onSave("本人負担");
-    // onSave は親の関数で毎回変わるため依存に入れない（保存は一度だけ）
+    if (!canEdit || !autoSave || value || autoSavedRef.current === appContent) return;
+    autoSavedRef.current = appContent;
+    onSave(autoSave);
+    // onSave は親の関数で毎回変わるため依存に入れない（申請種別ごとに一度だけ保存する）
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canEdit, kunisaki, value]);
+  }, [canEdit, autoSave, value, appContent]);
+  const autoNote = byOrgRule
+    ? `${orgName}の申請は印紙代の自動設定で${stampFeePayerLabel(byOrgRule)}です`
+    : isSsw2StampAppContent(appContent)
+    ? "特定技能2号に関わる申請は自動で本人負担です"
+    : auto === "会社立替"
+      ? "有限会社國崎青果の特定技能1号に関わる申請は自動で会社立替です"
+      : "";
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <span className="text-xs font-bold text-muted">収入印紙代</span>
-      <div className="inline-flex overflow-hidden rounded-lg border border-border">
+      <span className="text-xs font-bold" title="上の「THANHさんの答え（印紙代）」と同じ設定です（どちらで押しても両方に入ります）">
+        収入印紙代
+      </span>
+      {/* 押して選ぶボタンだと分かるよう、1つずつ枠のあるボタンにする（選んだものは塗りつぶし＋✓） */}
+      <div className="flex flex-wrap gap-1.5">
         {STAMP_FEE_PAYERS.map((p) => {
           const on = effective === p;
           return (
@@ -3538,23 +4556,38 @@ function StampFeePayerField({
               disabled={!canEdit}
               onClick={() => onSave(on ? "" : p)}
               aria-pressed={on}
-              className={`min-h-[36px] px-3 text-xs font-bold disabled:opacity-60 ${
-                on ? "bg-brand text-brand-foreground" : "bg-background text-muted hover:bg-surface"
+              className={`inline-flex min-h-[38px] items-center gap-1 rounded-xl border-2 px-3 text-xs font-bold shadow-sm transition-colors disabled:opacity-60 ${
+                on
+                  ? "border-brand bg-brand text-brand-foreground"
+                  : "border-brand/40 bg-surface text-brand hover:border-brand hover:bg-brand/5"
               }`}
             >
-              {p}
+              {on && <Check size={13} />}
+              {stampFeePayerLabel(p)}
             </button>
           );
         })}
       </div>
-      {!effective ? (
+      {fromOrg ? (
+        <span className="text-[11px] text-muted">所属機関の情報で選んだ負担です（6,000円以下は会社負担）</span>
+      ) : !effective ? (
         <span className="inline-flex items-center gap-1 rounded-full bg-seal/10 px-2 py-0.5 text-[11px] font-bold text-seal">
           <TriangleAlert size={12} />
           未設定（どちらが負担するか確認してください）
         </span>
-      ) : kunisaki ? (
-        <span className="text-[11px] text-muted">有限会社國崎青果は自動で本人負担です</span>
+      ) : autoNote ? (
+        <span className="text-[11px] text-muted">{autoNote}</span>
       ) : null}
+      {/* 以前に保存した負担が、いまの申請種別で自動で決まる負担と違うとき（申請種別を変えた・以前の自動保存など） */}
+      {canEdit && auto && value.trim() && value.trim() !== auto && (
+        <button
+          type="button"
+          onClick={() => onSave(auto)}
+          className="rounded-full border border-seal/50 bg-seal/10 px-2 py-0.5 text-[11px] font-bold text-seal"
+        >
+          この申請種別は{stampFeePayerLabel(auto)}です。{stampFeePayerLabel(auto)}にする
+        </button>
+      )}
       {/* 見積書（所属機関あて）。負担の選択と所属機関の売上明細から作る。
           未設定でも開けるが、印刷ページ側で負担を選ぶよう案内する */}
       <Link
@@ -3563,7 +4596,11 @@ function StampFeePayerField({
           effective ? "border-brand bg-background text-brand hover:bg-brand/5" : "border-border text-muted"
         }`}
       >
-        🧾 見積書{effective ? `（${effective}）` : ""}
+        🧾 見積書{effective ? `（${stampFeePayerLabel(effective)}）` : ""}
+      </Link>
+      {/* 所属機関ごとの自動設定の一覧（ここから今後の会社を登録していく） */}
+      <Link href="/organizations/stamp-fee-rules" className="text-[11px] font-bold text-muted underline hover:text-brand">
+        印紙代の自動設定
       </Link>
     </div>
   );
@@ -3595,7 +4632,7 @@ const NENKIN_FILL_LABELS: Record<string, string> = { pensionNo: "基礎年金番
 // 交付申請書は外国人の登録内容を書き込んで作る（/api/nenkin-form）。委任状は様式のまま。
 // 在留カードは納税証明書その3と同じ印刷画面（現在の在留カードの両面）を使う。
 // 交付申請書に入れる登録内容が足りないときはアラートを出し、その場で入力して保存できる（外国人詳細にも反映）
-function NenkinOfficeDocs({ workerId, canEdit }: { workerId: string; canEdit: boolean }) {
+export function NenkinOfficeDocs({ workerId, canEdit }: { workerId: string; canEdit: boolean }) {
   const open = (url: string) => window.open(url, "_blank", "noopener");
   const [info, setInfo] = useState<NenkinWorkerInfo | null>(null);
   useEffect(() => {
@@ -3695,7 +4732,13 @@ function MailingStatusField({
 }) {
   const key = normalizeTodoKey(todoNo);
   const wantNozei3 = docId === "gensen";
-  const byKind = records.filter((r) => (r.requestKind === "nozei3") === wantNozei3);
+  // 推薦状の行（住民票を郵送請求中）では住民票の郵送請求を出す
+  const wantJuminhyo = docId === "suisenjo";
+  const byKind = records.filter((r) =>
+    wantJuminhyo
+      ? r.requestKind === "juminhyo"
+      : (r.requestKind === "nozei3") === wantNozei3 && r.requestKind !== "juminhyo",
+  );
   const sameTodo = key ? byKind.filter((r) => normalizeTodoKey(r.todoNumber ?? "") === key) : [];
   const shown = (sameTodo.length > 0 ? sameTodo : byKind).slice(0, 3);
   // 記録一覧をその人・そのTODOで絞った状態で開く
@@ -3705,8 +4748,10 @@ function MailingStatusField({
       {shown.length === 0 ? (
         <p className="text-[11px] text-muted">
           {wantNozei3
-            ? "納税証明書その3の郵送請求はまだ記録されていません。郵送請求ツールで税務署への投函を記録すると、ここに投函日・追跡番号・進捗が出ます。"
-            : "郵送請求はまだ記録されていません。郵送請求ツールで記録すると、ここに請求先・投函日が出ます。"}
+            ? "納税証明書その3の郵送請求はまだ記録されていません。証明書類の請求で税務署への投函を記録すると、ここに投函日・追跡番号・進捗が出ます。"
+            : wantJuminhyo
+              ? "住民票の郵送請求はまだ記録されていません。証明書類の請求の「住民票を郵送請求」で記録すると、ここに請求先・投函日が出ます。"
+              : "郵送請求はまだ記録されていません。証明書類の請求で記録すると、ここに請求先・投函日が出ます。"}
         </p>
       ) : (
         shown.map((r) => (
@@ -3720,7 +4765,7 @@ function MailingStatusField({
         className="inline-flex items-center gap-1 text-[11px] font-bold text-brand hover:underline"
       >
         <ExternalLink size={11} />
-        郵送請求ツールで請求状況を確認する
+        証明書類の請求で請求状況を確認する
       </Link>
     </div>
   );
@@ -3778,6 +4823,62 @@ function WorkerInfoFillLine({
         </button>
       )}
       {error && <span className="text-seal">{error}</span>}
+    </div>
+  );
+}
+
+// 健康保険・年金の種類を、2つのうち1つを押す大きなボタンで選ぶ（申請準備の詳細）。
+// value が true なら on（国民健康保険・国民年金）、false なら off（会社の健康保険・厚生年金）
+function InsuranceChoice({
+  title,
+  value,
+  disabled,
+  onChange,
+  off,
+  on,
+  docs,
+}: {
+  title: string;
+  value: boolean | null; // null = 未選択
+  disabled: boolean;
+  onChange: (v: boolean) => void;
+  off: { label: string; hint: string };
+  on: { label: string; hint: string };
+  docs: string; // on のときに要る書類
+}) {
+  const btn = (selected: boolean) =>
+    `flex min-h-[52px] min-w-[200px] flex-1 flex-col justify-center rounded-xl border-2 px-3 py-1.5 text-left disabled:cursor-not-allowed disabled:opacity-70 ${
+      selected ? "border-brand bg-brand text-brand-foreground" : "border-border bg-surface hover:border-brand/60"
+    }`;
+  return (
+    <div role="radiogroup" aria-label={title} className="rounded-xl border border-border p-2">
+      <p className="mb-1.5 text-xs font-bold">
+        {title}
+        {value == null && <span className="ml-2 rounded bg-seal/10 px-1.5 py-0.5 text-[11px] text-seal">未選択（どちらかを選んでください）</span>}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {[
+          { v: false, o: off },
+          { v: true, o: on },
+        ].map(({ v, o }) => (
+          <button
+            key={String(v)}
+            type="button"
+            role="radio"
+            aria-checked={value === v}
+            disabled={disabled}
+            onClick={() => value !== v && onChange(v)}
+            className={btn(value === v)}
+          >
+            <span className="text-sm font-black">
+              {value === v ? "✓ " : ""}
+              {o.label}
+            </span>
+            <span className={`text-[11px] ${value === v ? "text-brand-foreground/85" : "text-muted"}`}>{o.hint}</span>
+          </button>
+        ))}
+      </div>
+      {value && <p className="mt-1.5 rounded-md bg-background px-2 py-1 text-[11px]">{docs}</p>}
     </div>
   );
 }

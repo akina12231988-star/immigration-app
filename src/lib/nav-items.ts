@@ -1,6 +1,7 @@
 import {
   Home,
   Receipt,
+  HandCoins,
   Building2,
   Users,
   FilePlus2,
@@ -28,6 +29,7 @@ import {
   Sparkles,
   ShieldCheck,
   Stamp,
+  FileText,
   type LucideIcon,
 } from "lucide-react";
 
@@ -99,6 +101,13 @@ export const NAV_ENTRIES: NavEntry[] = [
         short: "収入印紙",
         icon: Receipt,
       },
+      // 印紙代の受け取り待ち: 許可が下りた本人負担の申請で、まだ本人から収入印紙代を受け取っていないもの
+      {
+        href: "/todos/stamp-fee-collection",
+        label: "印紙代の受け取り待ち",
+        short: "印紙代受取",
+        icon: HandCoins,
+      },
       {
         href: "/todos/exams",
         label: "試験の申込",
@@ -112,12 +121,19 @@ export const NAV_ENTRIES: NavEntry[] = [
         short: "総合保険",
         icon: ShieldCheck,
       },
+      // 住所・保険の手続き: 転出・転入・国保の加入・国民年金の加入のTODO（0217）
+      {
+        href: "/todos/procedures",
+        label: "住所・保険の手続き",
+        short: "住所・保険",
+        icon: Home,
+      },
     ],
   },
   { href: "/applications", label: "申請一覧", short: "申請一覧", icon: List },
   { href: "/applications/new", label: "申請登録", short: "申請登録", icon: FilePlus2, emphasize: true },
   // ★指定の並びに無かった項目（仮置き）: 申請準備で使う証明書の請求のためここに置いている
-  { href: "/mailing", label: "郵送請求", short: "郵送請求", icon: Mailbox },
+  { href: "/mailing", label: "証明書類の請求", short: "証明書請求", icon: Mailbox },
   { href: "/notices/search", label: "通知書", short: "通知書", icon: ScanLine },
   {
     href: "/workers/passports",
@@ -134,6 +150,8 @@ export const NAV_ENTRIES: NavEntry[] = [
     alert: "orientations",
   },
   { href: "/sales", label: "請求書作成", short: "請求", icon: Coins },
+  // 見積書: 新規のお客様向けの料金の一覧（合計なし・税抜）と、その後のやりとりの記録（0235）
+  { href: "/quotes", label: "見積書（新規のお客様）", short: "見積書", icon: FileText },
   {
     key: "assen",
     label: "あっせん",

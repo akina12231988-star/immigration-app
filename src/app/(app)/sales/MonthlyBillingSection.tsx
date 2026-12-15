@@ -1,8 +1,11 @@
 "use client";
 
+import { effectiveResidencePeriod } from "@/lib/residence-card";
 import { listSupportEnds } from "@/lib/supabase/queries/support-end";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
+import { buildMailTable, mailFeeForWorker, type MailTableRow } from "@/lib/immigration-mail-table";
+import { listMailsForTable } from "@/lib/supabase/queries/mail-notifications";
 import {
   AlertTriangle,
   ArrowDown,
@@ -32,6 +35,9 @@ import {
   slashDate,
   sswInsuranceExpiryState,
   sswLeaverCancelState,
+  sswInsuranceMonths,
+  sswPremium,
+  SSW_APPLY_MAX_MONTHS,
   type SswLeaverCancelState,
 } from "@/lib/ssw-insurance";
 import {
@@ -43,22 +49,29 @@ import { displayTodoNo } from "@/lib/todo";
 import { estimateHref, pickEstimateChecklist } from "@/lib/estimate-summary";
 import { listPrepChecklistBriefs, type PrepChecklistBrief } from "@/lib/supabase/queries/application-prep";
 import { CopyButton } from "@/components/ui/CopyButton";
+import { PermitInvoiceCell } from "@/components/sales/PermitInvoiceCell";
+import { buildPermitInvoice } from "@/lib/permit-invoice";
+import { stampFeePayerLabel } from "@/lib/stamp-fee";
+import { normalizeOrganizationIntake } from "@/lib/organization-intake";
 import { Button } from "@/components/ui/Button";
 import { createClient } from "@/lib/supabase/client";
-import { setWorkerRecurringSalesNo } from "@/lib/supabase/queries/workers";
+import { setWorkerRecurringSalesNo, updateWorker } from "@/lib/supabase/queries/workers";
 import { updateOrganization } from "@/lib/supabase/queries/organizations";
 import {
-  listGrantedPermits,
-  listPermitHistoryExtras,
+  listPermitHistory,
   listInReviewWorkerIds,
   listPermitContentsByMonth,
+  listPermitStampAppsByMonth,
+  updateApplicationRow,
   type GrantedPermit,
+  type PermitStampApp,
 } from "@/lib/supabase/queries/applications";
 import { effectivePermitForMonth } from "@/lib/billing-permits";
 import {
   createSalesNoEntry,
   listWorkerSalesNos,
   setSalesEntryFreeeNo,
+  setSalesEntryFreeeSalesRegistered,
   type WorkerSalesNos,
 } from "@/lib/supabase/queries/sales";
 import {
@@ -82,6 +95,7 @@ import {
   listOrgInvoices,
   listOrgInvoicesByMonth,
   listUnpaidInvoiceOrgIds,
+  listPaidOrgInvoices,
   stampOrgInvoice,
   updateOrgInvoice,
   upsertOrgInvoice,
@@ -107,10 +121,13 @@ import {
 import { reminderTotal, type ReminderInvoiceRow } from "@/lib/reminder-letter";
 import {
   billingExclusionReason,
+  isSupportScopeMissing,
+  supportScopeFixPatch,
   currentMonth,
   daysText,
   invoiceBilledOn,
   referralBilledOnPatch,
+  referralPaidOnFromInvoices,
   invoiceDueOn,
   isMonthStr,
   leftThisMonthRows,
@@ -136,6 +153,7 @@ import {
   billingFileName,
   monthlyBillingSheets,
   orgBillingSheets,
+  type StampFeeSheetRow,
 } from "@/lib/monthly-billing-sheets";
 import { buildXlsx, downloadBlob } from "@/lib/xlsx-export";
 import { InvoicePdfCheck } from "./InvoicePdfCheck";
@@ -289,11 +307,12 @@ export function MonthlyBillingSection({
   useEffect(() => {
     let cancelled = false;
     void Promise.resolve().then(() =>
-      Promise.all([listGrantedPermits(createClient()), listPermitHistoryExtras(createClient())])
-        .then(([rows, extras]) => {
+      // 在留資格の履歴で「削除」した許可は外す
+      listPermitHistory(createClient())
+        .then((rows) => {
           if (cancelled) return;
           const byWorker: Record<string, GrantedPermit[]> = {};
-          for (const r of [...rows, ...extras]) (byWorker[r.workerId] ??= []).push(r);
+          for (const r of rows) (byWorker[r.workerId] ??= []).push(r);
           setPermitHistory(byWorker);
         })
         .catch((err) => {
@@ -380,10 +399,15 @@ export function MonthlyBillingSection({
     };
   }, []);
 
+  // 支援区分の変え忘れをこの画面で直した人（保存した内容を名簿にすぐ反映する）
+  const [supportFixes, setSupportFixes] = useState<Record<string, ReturnType<typeof supportScopeFixPatch>>>({});
+  const [supportFixBusy, setSupportFixBusy] = useState<string | null>(null);
+
   // 定期売上No. は画面で編集した内容を優先して集計に反映する
   const merged = useMemo(
     () =>
-      workers.map((w) => {
+      workers.map((w0) => {
+        const w = supportFixes[w0.id] ? { ...w0, ...supportFixes[w0.id] } : w0;
         const withNo =
           salesNos[w.id] === undefined ? w : { ...w, recurring_sales_no: salesNos[w.id] };
         const next = supportEndedOn[w.id] ? { ...withNo, support_ended_on: supportEndedOn[w.id] } : withNo;
@@ -413,7 +437,7 @@ export function MonthlyBillingSection({
           residence_status: asOf.visa || next.residence_status,
         });
       }),
-    [workers, salesNos, permitHistory, month, supportEndedOn],
+    [workers, supportFixes, salesNos, permitHistory, month, supportEndedOn],
   );
   // 支援代（月額）もこのページで登録した内容を優先して集計に反映する
   const mergedOrgs = useMemo(
@@ -474,6 +498,27 @@ export function MonthlyBillingSection({
     [merged, month, orgNameById],
   );
   const [showExcluded, setShowExcluded] = useState(false);
+  // 変え忘れの一覧はふだん閉じておき、見出し（人数）だけ出す
+  const [showSupportMissing, setShowSupportMissing] = useState(false);
+  // 支援区分（申請準備中の状態）の変え忘れで名簿に載っていない人。請求漏れになるので目立つ枠で出す（一覧は開閉できる）
+  const supportMissing = useMemo(
+    () => excluded.filter(({ worker }) => isSupportScopeMissing(worker, month)),
+    [excluded, month],
+  );
+  async function fixSupportScope(worker: BillingWorker) {
+    const patch = supportScopeFixPatch(worker);
+    const what = patch.status ? "状態を「在籍中」・支援区分を「支援対象」" : "支援区分を「支援対象」";
+    if (!window.confirm(`${worker.name} さんの${what}にします。よろしいですか？`)) return;
+    setSupportFixBusy(worker.id);
+    try {
+      await updateWorker(createClient(), worker.id, patch);
+      setSupportFixes((prev) => ({ ...prev, [worker.id]: patch }));
+    } catch (err) {
+      setError(errorMessage(err, "状態・支援区分の保存に失敗しました"));
+    } finally {
+      setSupportFixBusy(null);
+    }
+  }
 
   // 当月に在留許可が下りた人・当月に退職した人（所属機関をまたいだ一覧）。
   // エクセルの「当月許可者」「当月退職者」シートと同じ中身を画面でも見られるようにする
@@ -789,6 +834,61 @@ export function MonthlyBillingSection({
     };
   }, [month]);
 
+  // 対象月に許可が下りた申請の、許可のときに入れた収入印紙代（worker_id → 円）。
+  // null は印紙代の列（0213）が読めなかったとき
+  // 申請ID も持っておき、当月許可者リストで印紙代をその場で入れて保存できるようにする
+  const [permitStampApps, setPermitStampApps] = useState<Record<string, PermitStampApp> | null>({});
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.resolve().then(() =>
+      listPermitStampAppsByMonth(createClient(), month)
+        .then((map) => {
+          if (!cancelled) setPermitStampApps(map);
+        })
+        .catch(() => {
+          if (!cancelled) setPermitStampApps(null);
+        }),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [month]);
+  const permitStampFees = useMemo<Record<string, number | null> | null>(
+    () =>
+      permitStampApps === null
+        ? null
+        : Object.fromEntries(Object.entries(permitStampApps).map(([k, v]) => [k, v.amount])),
+    [permitStampApps],
+  );
+  // 入管メール通知を申請ごとにまとめた表（手数料＝収入印紙代を当月許可者リストに出すため）。
+  // 読めなくても名簿は使える（手数料が出ないだけ）
+  const [mailRows, setMailRows] = useState<MailTableRow[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.resolve().then(() =>
+      listMailsForTable(createClient())
+        .then((mails) => {
+          if (!cancelled) setMailRows(buildMailTable(mails));
+        })
+        .catch(() => undefined),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  // 当月許可者リストで入れた収入印紙代を、許可の申請に保存する（申請詳細の「許可後の印紙代」と同じ欄）
+  const saveStampFee = async (workerId: string, amount: number | null) => {
+    const app = permitStampApps?.[workerId];
+    if (!app) return;
+    setPermitStampApps((prev) => (prev ? { ...prev, [workerId]: { ...app, amount } } : prev));
+    try {
+      await updateApplicationRow(createClient(), app.appId, { stampFeeAmount: amount ?? undefined });
+    } catch (err) {
+      setPermitStampApps((prev) => (prev ? { ...prev, [workerId]: app } : prev));
+      setError(dbErrorMessage(err, "0213_application_stamp_fee_amount.sql", "印紙代の保存に失敗しました"));
+    }
+  };
+
   // 許可売上No.・保険No.（売上明細の伝票番号を1人1つにまとめたもの）。
   // 番号の実体は sales_entries なので、ここでの編集はその行を書き換える
   const [salesNos2, setSalesNos2] = useState<Record<string, WorkerSalesNos>>({});
@@ -856,6 +956,34 @@ export function MonthlyBillingSection({
     }
   };
 
+  // 許可売上No.・保険No.の「freee売上登録」ボタン（押した日を売上明細に記録。取消で消す）
+  const toggleEntryRegistered = async (
+    workerId: string,
+    key: "permit" | "insurance",
+    entryId: string,
+    next: boolean,
+  ) => {
+    const on = next ? today : null;
+    setError(null);
+    try {
+      await setSalesEntryFreeeSalesRegistered(createClient(), entryId, on);
+      setSalesNos2((prev) => {
+        const cur = prev[workerId];
+        if (!cur?.[key]) return prev;
+        return { ...prev, [workerId]: { ...cur, [key]: { ...cur[key], freeeSalesRegisteredOn: on } } };
+      });
+    } catch (err) {
+      setError(
+        dbErrorMessage(
+          err,
+          "0242_sales_entry_freee_sales_registered.sql",
+          errorMessage(err, "freee売上登録の記録に失敗しました"),
+        ),
+      );
+      throw err;
+    }
+  };
+
   // 紹介手数料No.（紹介手数料台帳 referral_fees の行と1対1）。
   // 「外国人|所属機関」の鍵で持ち、その機関の行にはその機関のあっせんの手数料だけを出す
   // （転職した人の前の機関の手数料が、新しい機関の行に出ないようにする）。
@@ -864,16 +992,24 @@ export function MonthlyBillingSection({
   const [referralBusyKey, setReferralBusyKey] = useState<string | null>(null);
   // 申請準備のリストの要点（外国人ID → 新しい順）。収入印紙代の負担が決まっている人に見積書のリンクを出す
   const [prepBriefs, setPrepBriefs] = useState<Record<string, PrepChecklistBrief[]>>({});
+  const [prepBriefsError, setPrepBriefsError] = useState("");
   useEffect(() => {
     let cancelled = false;
     void Promise.resolve().then(() =>
       listPrepChecklistBriefs(createClient())
         .then((map) => {
-          if (!cancelled) setPrepBriefs(map);
+          if (!cancelled) {
+            setPrepBriefs(map);
+            setPrepBriefsError("");
+          }
         })
-        .catch(() => {
-          // 読めなくても名簿は使えるようにする（リンクが出ないだけ）
-          if (!cancelled) setPrepBriefs({});
+        .catch((err) => {
+          // 読めなくても名簿は使えるようにする（リンクが出ないだけ）。
+          // ただし印紙代の負担が「未設定」に見えてしまうので、読めなかった理由は当月許可者リストに出す
+          if (!cancelled) {
+            setPrepBriefs({});
+            setPrepBriefsError(errorMessage(err, "申請準備のリストを読めませんでした"));
+          }
         }),
     );
     return () => {
@@ -1015,6 +1151,46 @@ export function MonthlyBillingSection({
     }
   };
 
+  // 紹介手数料の請求年月日と同じ請求日の、その機関の請求（請求・入金の記録）が全額入金済みなら、
+  // その入金日を紹介手数料の入金年月日として自動で記録する（2026-12-06）。
+  // 入金を記録したら（unpaidReloadKey）読み込み直す
+  const [paidInvoices, setPaidInvoices] = useState<Awaited<ReturnType<typeof listPaidOrgInvoices>> | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.resolve().then(() =>
+      listPaidOrgInvoices(createClient())
+        .then((rows) => {
+          if (!cancelled) setPaidInvoices(rows);
+        })
+        .catch(() => undefined), // 読めなくても名簿は使える（自動で入らないだけ）
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [unpaidReloadKey]);
+  const autoPaidTried = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!paidInvoices) return;
+    const matches = Object.entries(referralPaidOnFromInvoices(referralFees, paidInvoices)).filter(
+      ([key, paidOn]) => !autoPaidTried.current.has(`${key}|${paidOn}`),
+    );
+    if (matches.length === 0) return;
+    for (const [key, paidOn] of matches) autoPaidTried.current.add(`${key}|${paidOn}`); // 失敗しても繰り返さない
+    setReferralFees((prev) => {
+      const next = { ...prev };
+      for (const [key, paidOn] of matches) if (next[key]) next[key] = { ...next[key], paidOn };
+      return next;
+    });
+    for (const [key, paidOn] of matches) {
+      const fee = referralFees[key];
+      if (!fee) continue;
+      void updateReferralFee(createClient(), fee.feeId, { paid_on: paidOn }).catch((err) => {
+        setReferralFees((prev) => ({ ...prev, [key]: fee })); // 失敗したら戻す
+        setError(errorMessage(err, "紹介手数料の入金の自動記録に失敗しました"));
+      });
+    }
+  }, [paidInvoices, referralFees]);
+
   const [regBusyId, setRegBusyId] = useState<string | null>(null);
 
   // メモ（請求しない理由）だけを取り出したもの（worker_id → メモ）。請求書PDFの照合で使う
@@ -1082,10 +1258,14 @@ export function MonthlyBillingSection({
     // 判定は申請の「申請内容」を正とし、申請が見つからない人は新規側に置く
     const isRenewal = (p: { worker: BillingWorker }) =>
       (permitContents[p.worker.id] ?? "").includes("更新");
-    const pushVisaGroups = (items: { worker: BillingWorker; ssw2EndOn: string }[]) => {
+    // 在留資格の見出しは、外国人情報の在留資格から「更新」「変更」などを取ってそろえ、
+    // 更新許可の側では「更新」を付ける（外国人情報の在留資格が「特定技能1号」のままの人も
+    // 「特定技能1号更新ビザ」にまとめる。2026-12-06）
+    const pushVisaGroups = (items: { worker: BillingWorker; ssw2EndOn: string }[], renewal: boolean) => {
       const byVisa = new Map<string, { worker: BillingWorker; ssw2EndOn: string }[]>();
       for (const p of items) {
-        const visa = p.worker.residence_status || "在留資格未設定";
+        const base = visaLabelOf(p.worker.residence_status);
+        const visa = base ? `${base}${renewal ? "更新" : ""}` : "在留資格未設定";
         if (!byVisa.has(visa)) byVisa.set(visa, []);
         byVisa.get(visa)!.push(p);
       }
@@ -1106,12 +1286,12 @@ export function MonthlyBillingSection({
     const renewed = permitted.filter(isRenewal);
     if (newly.length > 0) {
       lines.push("＜許可おりた人＞");
-      pushVisaGroups(newly);
+      pushVisaGroups(newly, false);
     }
     if (renewed.length > 0) {
       if (newly.length > 0) lines.push("");
       lines.push("＜更新許可＞");
-      pushVisaGroups(renewed);
+      pushVisaGroups(renewed, true);
     }
     // 支援委託終了の記録の終了年月日がこの月の人（2号への移行の人は許可の欄に書いているので除く）
     const ended = org.rows.filter(
@@ -1123,6 +1303,24 @@ export function MonthlyBillingSection({
       for (const r of ended) {
         lines.push(`${r.worker.name}さん　${mdText(r.periodTo)}をもって支援委託終了となります。`);
       }
+    }
+    // 収入印紙代を会社立替にした人（会社にいったん請求し、本人の給与から徴収してもらう）
+    const orgIntake = normalizeOrganizationIntake(mergedOrgs.find((o) => o.id === org.organizationId)?.intake);
+    const tatekae = permitted
+      .map((p) =>
+        buildPermitInvoice({
+          briefs: prepBriefs[p.worker.id] ?? [],
+          orgName: org.organizationName,
+          intake: orgIntake,
+          stampFeeAmount: permitStampFees?.[p.worker.id] ?? null,
+          workerName: p.worker.name,
+        }).stamp,
+      )
+      .filter((st) => st.payer === "会社立替" && st.billed && st.note);
+    if (tatekae.length > 0) {
+      if (lines.length > 0) lines.push("");
+      lines.push("＜収入印紙代（会社立替）＞");
+      for (const st of tatekae) lines.push(st.note);
     }
     if (left.length > 0) {
       if (lines.length > 0) lines.push("");
@@ -1157,7 +1355,12 @@ export function MonthlyBillingSection({
   const [pastPaid, setPastPaid] = useState("");
   const [pastPaidOn, setPastPaidOn] = useState("");
 
-  const digits = (v: string) => v.replace(/[^0-9]/g, "");
+  // 金額欄の値を数字だけにする。先頭のマイナス（値引き・返金など）は残す（「-」だけの打ちかけも残す）
+  const digits = (v: string) => {
+    const neg = /^\s*[-－−ー‐]/.test(v);
+    const d = v.replace(/[^0-9０-９]/g, "").replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+    return neg ? `-${d}` : d;
+  };
 
   // 税込金額 = 税抜（課税対象）＋ 消費税 ＋ 非課税
   const totalOf = (excl: string, tax: string, taxFree: string) =>
@@ -1359,7 +1562,8 @@ export function MonthlyBillingSection({
     try {
       await updateOrgInvoice(createClient(), id, patch);
       // 入金や金額を書き換えたら「未入金あり」の表示も読み込み直す
-      if (patch.paid !== undefined || patch.amount !== undefined) {
+      // （入金日を変えたときも、紹介手数料の入金日の自動記録のために読み込み直す）
+      if (patch.paid !== undefined || patch.amount !== undefined || patch.paid_on !== undefined) {
         setUnpaidReloadKey((k) => k + 1);
       }
     } catch (err) {
@@ -1561,11 +1765,36 @@ export function MonthlyBillingSection({
     }
   };
 
+  // 当月許可者のうち、この機関の人の収入印紙代（金額・負担・会社へ請求するか）。「この機関のみ」のエクセルの別シートに出す
+  const permitInvoiceOf = (row: MonthlyBillingRow, org: MonthlyBillingOrg) =>
+    buildPermitInvoice({
+      briefs: prepBriefs[row.worker.id] ?? [],
+      orgName: org.organizationName,
+      intake: normalizeOrganizationIntake(mergedOrgs.find((o) => o.id === org.organizationId)?.intake),
+      stampFeeAmount: permitStampFees?.[row.worker.id] ?? null,
+      workerName: row.worker.name,
+    });
+  const stampSheetRows = (org: MonthlyBillingOrg): StampFeeSheetRow[] =>
+    permittedRows
+      .filter((p) => p.org.organizationId === org.organizationId)
+      .map(({ org: o, row }) => {
+        const inv = permitInvoiceOf(row, o);
+        return {
+          permitDate: row.worker.residence_permit_date ?? "",
+          workerName: row.worker.name,
+          content: permitStampApps?.[row.worker.id]?.content ?? "",
+          amount: inv.stamp.amount,
+          payer: inv.stamp.payer || "",
+          billed: inv.stamp.billed,
+          note: inv.stamp.note,
+        };
+      });
+
   const download = async (org?: MonthlyBillingOrg) => {
     setBusy(true);
     setError(null);
     try {
-      const sheets = org ? orgBillingSheets(org, billing) : monthlyBillingSheets(billing);
+      const sheets = org ? orgBillingSheets(org, billing, stampSheetRows(org)) : monthlyBillingSheets(billing);
       const blob = await buildXlsx(sheets);
       downloadBlob(blob, billingFileName(billing, org?.organizationName));
       // 機関ごとに書き出したら、その機関の請求書は作成したものとして記録する
@@ -1653,6 +1882,52 @@ export function MonthlyBillingSection({
           </p>
         )}
 
+        {/* 支援区分の変え忘れ（申請準備中・支援開始前のまま）で名簿に載っていない人。
+            在留資格・許可日は名簿に載る条件を満たしているので、請求漏れにならないよう目立たせてその場で直せるようにする */}
+        {supportMissing.length > 0 && (
+          <div className="mt-3 rounded-xl border border-status-notice-fg/30 bg-status-notice-bg p-3 text-xs text-status-notice-fg">
+            <button
+              type="button"
+              onClick={() => setShowSupportMissing((v) => !v)}
+              aria-expanded={showSupportMissing}
+              className="flex w-full items-center gap-1 text-left font-bold"
+            >
+              {showSupportMissing ? <ChevronDown size={14} className="shrink-0" /> : <ChevronRight size={14} className="shrink-0" />}
+              ⚠ 状態・支援区分の変え忘れで名簿に載っていない人が {supportMissing.length}名います（{monthLabel(month)}に在留していて、請求の対象になる在留資格の人です）
+              <span className="ml-auto shrink-0 font-normal underline">{showSupportMissing ? "閉じる" : "開く"}</span>
+            </button>
+            {showSupportMissing && (
+              <ul className="mt-2 space-y-1.5">
+                {supportMissing.map(({ worker, reason }) => (
+                  <li key={worker.id} className="flex flex-wrap items-center gap-2">
+                    <Link
+                      href={`/workers/${worker.id}`}
+                      className="font-bold underline-offset-2 hover:underline"
+                    >
+                      {worker.name}
+                    </Link>
+                    <span>
+                      （{orgNameById.get(worker.current_organization_id ?? "") ?? "所属機関未設定"}）… {reason}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={supportFixBusy === worker.id}
+                      onClick={() => void fixSupportScope(worker)}
+                      className="rounded-lg border border-current px-2 py-0.5 font-bold disabled:opacity-50"
+                    >
+                      {supportFixBusy === worker.id
+                        ? "保存中…"
+                        : worker.status === "申請準備中"
+                          ? "在籍中・支援対象にする"
+                          : "支援対象にする"}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
         {/* 支援対象なのに名簿に載っていない人（理由つき）。「なぜ出てこない？」の確認用 */}
         {excluded.length > 0 && (
           <div className="mt-3">
@@ -1723,7 +1998,7 @@ export function MonthlyBillingSection({
                         特定技能総合保険の画面を開く
                       </Link>
                     </div>
-                  <table className="w-full min-w-[1420px] border-collapse text-xs">
+                  <table className="w-full min-w-[1700px] border-collapse text-xs">
                     <thead>
                       <tr className="border-b border-border text-left text-muted">
                         <th className="py-1.5 pr-2 font-bold">許可日</th>
@@ -1750,9 +2025,16 @@ export function MonthlyBillingSection({
                         <th className="py-1.5 pr-2 font-bold">定期売上No.</th>
                         <th className="py-1.5 pr-2 font-bold">在留資格</th>
                         <th className="py-1.5 pr-2 font-bold">在留期限</th>
+                        <th className="py-1.5 pr-2 font-bold" title="許可された在留期間（許可日と在留期限から計算）">許可の期間</th>
                         <th className="py-1.5 pr-2 font-bold">区分</th>
                         <th className="py-1.5 pr-2 text-right font-bold">支援費請求額</th>
                         <th className="py-1.5 pr-2 font-bold">案件</th>
+                        <th className="py-1.5 pr-2 font-bold" title="許可のときにかかった収入印紙代。ここで入れると申請の記録に保存されます">
+                          収入印紙代・負担
+                        </th>
+                        <th className="py-1.5 pr-2 font-bold" title="申請準備で登録した明細と、許可のときに入れた収入印紙代">
+                          許可の明細（freee登録用）
+                        </th>
                         <th className="py-1.5 pr-2 font-bold">許可売上No.</th>
                         <th className="py-1.5 pr-2 font-bold">紹介手数料No.</th>
                         <th className="py-1.5 pr-2 font-bold">保険No.</th>
@@ -1820,6 +2102,13 @@ export function MonthlyBillingSection({
                           <td className="py-1.5 pr-2 tabular-nums">
                             {row.worker.residence_expiry_date ?? "—"}
                           </td>
+                          {/* 許可された在留期間（許可日と在留期限から。1年・3年・6月 など） */}
+                          <td className="whitespace-nowrap py-1.5 pr-2 font-bold">
+                            {effectiveResidencePeriod({
+                              residence_permit_date: row.worker.residence_permit_date,
+                              residence_expiry_date: row.worker.residence_expiry_date,
+                            }) || <span className="font-normal text-muted">—</span>}
+                          </td>
                           <td className="py-1.5 pr-2">{row.kind}</td>
                           <td className="py-1.5 pr-2 text-right tabular-nums">
                             {formatSalesYen(row.amount)}
@@ -1831,10 +2120,43 @@ export function MonthlyBillingSection({
                             canEdit={canEdit}
                             onSave={(v) => saveOrgCaseUrl(org.organizationId, v)}
                           />
+                          {/* 収入印紙代（ここで入れて保存できる）と、誰の負担か（本人負担・会社負担・会社立替） */}
+                          <StampFeeCell
+                            app={permitStampApps?.[row.worker.id] ?? null}
+                            workerId={row.worker.id}
+                            mailFee={mailFeeForWorker(mailRows, row.worker.id, permitStampApps?.[row.worker.id]?.appId)}
+                            columnReady={permitStampApps !== null}
+                            payer={permitInvoiceOf(row, org).stamp.payer}
+                            billed={permitInvoiceOf(row, org).stamp.billed}
+                            canEdit={canEdit}
+                            onSave={(v) => void saveStampFee(row.worker.id, v)}
+                          />
+                          {/* 許可の明細（申請準備で登録した明細＋許可のときの収入印紙代）。
+                              本人負担なら印紙代は入れず「印紙代は本人負担です。」を備考に出す */}
+                          <PermitInvoiceCell
+                            workerId={row.worker.id}
+                            workerName={row.worker.name}
+                            prepCount={(prepBriefs[row.worker.id] ?? []).length}
+                            prepLoadError={prepBriefsError}
+                            stampColumnReady={permitStampFees !== null}
+                            invoice={buildPermitInvoice({
+                              briefs: prepBriefs[row.worker.id] ?? [],
+                              orgName: org.organizationName,
+                              intake: normalizeOrganizationIntake(
+                                mergedOrgs.find((o) => o.id === org.organizationId)?.intake,
+                              ),
+                              stampFeeAmount: permitStampFees?.[row.worker.id] ?? null,
+                              workerName: row.worker.name,
+                            })}
+                          />
                           {/* 許可売上No.・保険No.。下の所属機関ごとの名簿と同じ売上明細の番号なので、
                               ここで入れると名簿・外国人詳細にも同じ番号が出る */}
                           <SalesNoCell
                             entry={salesNos2[row.worker.id]?.permit ?? null}
+                            monthNum={monthNum}
+                            onToggleRegistered={(entryId, next) =>
+                              toggleEntryRegistered(row.worker.id, "permit", entryId, next)
+                            }
                             canEdit={canEdit}
                             active
                             placeholder="許可売上No."
@@ -1875,6 +2197,10 @@ export function MonthlyBillingSection({
                           />
                           <SalesNoCell
                             entry={salesNos2[row.worker.id]?.insurance ?? null}
+                            monthNum={monthNum}
+                            onToggleRegistered={(entryId, next) =>
+                              toggleEntryRegistered(row.worker.id, "insurance", entryId, next)
+                            }
                             canEdit={canEdit}
                             active
                             placeholder="保険No."
@@ -1889,6 +2215,8 @@ export function MonthlyBillingSection({
                             onSave={(v, entryId) =>
                               saveEntryNo(row.worker.id, "insurance", entryId, v, row, org.organizationId)
                             }
+                            // 許可の期間に応じた特定技能総合保険の保険料（加入タイプA・100％補償期間なし。12ヶ月まで）
+                            footer={<PermitPremiumNote permitOn={row.worker.residence_permit_date} expiryOn={row.worker.residence_expiry_date} />}
                           />
                           <td className="py-1.5">
                             <PermittedInsuranceCell
@@ -2972,6 +3300,12 @@ export function MonthlyBillingSection({
                           </button>
                         </th>
                         <th className="py-1.5 pr-2 font-bold">保険No.</th>
+                        <th
+                          className="py-1.5 pr-2 font-bold"
+                          title="特定技能総合保険の解約金（返戻金）の解約売上No.。TODO ＞ 特定技能総合保険の「解約済み・返戻金」で入れます"
+                        >
+                          保険解約No.
+                        </th>
                         <th className="py-1.5 pr-2 font-bold">紹介手数料No.</th>
                         <th className="py-1.5 pr-2 text-right font-bold">支援代（月額）</th>
                         <th className="py-1.5 pr-2 font-bold">支援費算定期間</th>
@@ -3030,19 +3364,29 @@ export function MonthlyBillingSection({
                             )}
                             {/* 申請準備の見積書（収入印紙代の負担を選んでいる人だけ）。申請詳細と同じ見積書を開く */}
                             {(() => {
-                              const picked = pickEstimateChecklist(prepBriefs[row.worker.id] ?? [], org.organizationName);
+                              const picked = pickEstimateChecklist(
+                                prepBriefs[row.worker.id] ?? [],
+                                org.organizationName,
+                                normalizeOrganizationIntake(mergedOrgs.find((o) => o.id === org.organizationId)?.intake).stamp_fee_payer,
+                              );
                               return picked ? (
                                 <Link
                                   href={estimateHref(row.worker.id, picked.checklist.todo_no)}
                                   className="ml-1 inline-flex items-center rounded-full border border-brand/40 px-1.5 py-0.5 text-[10px] font-bold text-brand hover:bg-brand/10"
-                                  title={`申請準備の見積書（収入印紙代 ${picked.payer}）を開く`}
+                                  title={`申請準備の見積書（収入印紙代 ${stampFeePayerLabel(picked.payer)}）を開く`}
                                 >
-                                  🧾 見積書（{picked.payer}）
+                                  🧾 見積書（{stampFeePayerLabel(picked.payer)}）
                                 </Link>
                               ) : null;
                             })()}
                           </td>
-                          <td className="py-1.5 pr-2 text-muted">{row.worker.residence_status}</td>
+                          {/* 今月が更新許可なのに外国人情報の在留資格に「更新」が無い人は「更新」を付けて出す */}
+                          <td className="py-1.5 pr-2 text-muted">
+                            {residenceWithRenewal(
+                              row.worker.residence_status,
+                              (permitContents[row.worker.id] ?? "").includes("更新"),
+                            )}
+                          </td>
                           {/* その機関での雇用開始日（所属機関別の記録を優先）。許可日の前に置く */}
                           <td className="py-1.5 pr-2 tabular-nums text-muted">
                             {employmentStartForOrg(row.worker, org.organizationId) || "—"}
@@ -3168,6 +3512,10 @@ export function MonthlyBillingSection({
                           {/* 許可売上No.・保険No.（売上明細の伝票番号をその場で直せる） */}
                           <SalesNoCell
                             entry={salesNos2[row.worker.id]?.permit ?? null}
+                            monthNum={monthNum}
+                            onToggleRegistered={(entryId, next) =>
+                              toggleEntryRegistered(row.worker.id, "permit", entryId, next)
+                            }
                             canEdit={canEdit}
                             active={permitInMonth(row.worker.residence_permit_date)}
                             placeholder="許可売上No."
@@ -3184,6 +3532,10 @@ export function MonthlyBillingSection({
                           />
                           <SalesNoCell
                             entry={salesNos2[row.worker.id]?.insurance ?? null}
+                            monthNum={monthNum}
+                            onToggleRegistered={(entryId, next) =>
+                              toggleEntryRegistered(row.worker.id, "insurance", entryId, next)
+                            }
                             canEdit={canEdit}
                             active={permitInMonth(row.worker.residence_permit_date)}
                             placeholder="保険No."
@@ -3218,6 +3570,10 @@ export function MonthlyBillingSection({
                               />
                             }
                           />
+                          {/* 保険解約No.（特定技能総合保険の解約金の売上No.）。入力は特定技能総合保険の画面で行う */}
+                          <td className="py-1.5 pr-2">
+                            <InsuranceRefundNo worker={row.worker} />
+                          </td>
                           {/* 紹介手数料No.（紹介手数料台帳の行とつながっていて、入金も記録できる）。
                               手数料・あっせんの有無は「この機関の分」だけを見る */}
                           <ReferralNoCell
@@ -3228,7 +3584,10 @@ export function MonthlyBillingSection({
                               row.transferredOut === true
                             }
                             assenNoneReason={assenNoneNotes[row.worker.id]}
-                            renewal={/更新$/.test((row.worker.residence_status ?? "").trim())}
+                            renewal={
+                              (permitContents[row.worker.id] ?? "").includes("更新") ||
+                              /更新$/.test((row.worker.residence_status ?? "").trim())
+                            }
                             busy={
                               referralBusyKey ===
                               referralWorkerOrgKey(row.worker.id, org.organizationId)
@@ -3317,8 +3676,8 @@ export function MonthlyBillingSection({
                         </tr>
                       ))}
                       <tr>
-                        {/* 雇用開始日の列を足したぶん、合計の位置も1つ右へ */}
-                        <td colSpan={11} className="py-1.5 pr-2 text-right font-bold">
+                        {/* 雇用開始日・保険解約No.の列を足したぶん、合計の位置も右へ */}
+                        <td colSpan={12} className="py-1.5 pr-2 text-right font-bold">
                           合計
                         </td>
                         <td className="py-1.5 pr-2 text-right font-bold tabular-nums text-brand">
@@ -3548,6 +3907,132 @@ function visaLabelOf(status: string | null | undefined): string {
     .replace(/\s*(更新|変更|認定)(許可)?$/, "");
 }
 
+// 名簿の在留資格の表示。更新許可（申請の申請内容で判定）なのに「更新」が無ければ付ける
+function residenceWithRenewal(status: string | null | undefined, renewal: boolean): string {
+  const raw = (status ?? "").trim();
+  if (!renewal || /更新(許可)?$/.test(raw.normalize("NFKC"))) return raw;
+  const base = visaLabelOf(raw);
+  return base ? `${base}更新` : raw;
+}
+
+// 在留期間の文字（6月・1年・1年6月・3年）を月数にする。読めなければ null
+function residencePeriodMonths(period: string): number | null {
+  const t = (period ?? "").normalize("NFKC").replace(/\s/g, "");
+  const m = /^(?:(\d+)年)?(?:(\d+)(?:月|か月|ヶ月|カ月))?$/.exec(t);
+  if (!m || (!m[1] && !m[2])) return null;
+  const n = Number(m[1] ?? 0) * 12 + Number(m[2] ?? 0);
+  return n > 0 ? n : null;
+}
+
+// 許可の期間に応じた特定技能総合保険の保険料。申込は12ヶ月まで
+function PermitPremiumNote({ permitOn, expiryOn }: { permitOn: string | null; expiryOn: string | null }) {
+  // 許可の期間（在留期間。6月・1年 など）の月数で数える（12ヶ月まで）。
+  // 更新の許可は前の在留期限の翌日から始まるので、許可日から在留期限までで数えると長くなる（6月の許可が7ヶ月になる）。
+  // 期間が読めないときだけ、許可日から在留期限までで数える
+  const period = effectiveResidencePeriod({ residence_permit_date: permitOn, residence_expiry_date: expiryOn });
+  const fromPeriod = residencePeriodMonths(period);
+  const months = fromPeriod ? Math.min(fromPeriod, SSW_APPLY_MAX_MONTHS) : permitOn ? sswInsuranceMonths(permitOn, expiryOn) : null;
+  const yen = sswPremium(months);
+  if (!months || yen == null) return null;
+  return (
+    <span
+      className="mt-0.5 block whitespace-nowrap text-[11px] font-bold text-brand"
+      title="許可日から在留期限まで（12ヶ月を超えるときは12ヶ月）の保険料。加入タイプA・100％補償期間なし"
+    >
+      保険料 {yen.toLocaleString("ja-JP")}円（{months}ヶ月）
+      {/* 許可の期間が1年以上でも、申込は12ヶ月まで（1年分の料金） */}
+      {months === 12 && <span className="block font-normal text-seal">＊料金は１年以上になる</span>}
+    </span>
+  );
+}
+
+// 名簿の「保険解約No.」: 解約売上No.があれば番号（コピーできる）、返戻金があるのに未入力なら赤字で知らせる
+function InsuranceRefundNo({
+  worker,
+}: {
+  worker: { name: string; ssw_insurance_refund_amount?: number | null; ssw_insurance_refund_sales_no?: string };
+}) {
+  const no = (worker.ssw_insurance_refund_sales_no ?? "").trim();
+  const amount = worker.ssw_insurance_refund_amount ?? null;
+  if (no) {
+    return (
+      <span className="inline-flex items-center gap-1 text-xs tabular-nums">
+        {no}
+        <CopyButton value={no} label={`${worker.name}の保険解約No.をコピー`} size={12} />
+      </span>
+    );
+  }
+  if (amount && amount > 0) {
+    return (
+      <Link
+        href="/todos/ssw-insurance"
+        className="text-[11px] font-bold text-seal underline-offset-2 hover:underline"
+        title="返戻金はあるが、解約売上No.がまだです。特定技能総合保険の「解約済み・返戻金」で入れてください"
+      >
+        返戻金 {amount.toLocaleString("ja-JP")}円・未入力
+      </Link>
+    );
+  }
+  return <span className="text-muted">—</span>;
+}
+
+// 伝票番号として入っているか（「なし」「-」「—」などの書き込みは番号ではない）
+function isRealSalesNo(no: string | null | undefined): boolean {
+  const v = (no ?? "").normalize("NFKC").trim();
+  return v !== "" && !/^(なし|無し|無|-+|ー+|—+|×|❌)$/.test(v);
+}
+
+// 許可売上No.・保険No.の下の「freee売上登録」ボタン。押した日を記録し、登録済みなら日付と取消を出す
+function FreeeSalesRegButton({
+  registeredOn,
+  canEdit,
+  title,
+  onToggle,
+}: {
+  registeredOn: string | null;
+  canEdit: boolean;
+  title: string;
+  onToggle: (next: boolean) => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const run = async (next: boolean) => {
+    setBusy(true);
+    try {
+      await onToggle(next);
+    } catch {
+      // エラーは画面の上に出る
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (registeredOn) {
+    const [, m, d] = registeredOn.split("-");
+    return (
+      <span className="mt-1 flex w-fit items-center gap-1 rounded-full bg-status-approved-bg px-2 py-0.5 text-[10px] font-bold text-status-approved-fg">
+        <Check size={11} />
+        freee登録済み {Number(m)}/{Number(d)}
+        {canEdit && (
+          <button type="button" onClick={() => void run(false)} disabled={busy} className="ml-0.5 underline">
+            取消
+          </button>
+        )}
+      </span>
+    );
+  }
+  if (!canEdit) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => void run(true)}
+      disabled={busy}
+      title={title}
+      className="mt-1 block rounded-lg border border-brand px-2 py-1 text-[10px] font-bold text-brand disabled:opacity-50"
+    >
+      freee売上登録
+    </button>
+  );
+}
+
 // 許可売上No.・保険No.の1マス。売上明細の行があればその場で直せる。
 // 明細がまだ無い人（更新申請などで売上登録を通していない人）も、
 // ここに番号を入れればその時点で明細を作るので、更新でも入力できる。
@@ -3564,8 +4049,10 @@ function SalesNoCell({
   disabledTitle,
   onSave,
   footer = null,
+  monthNum,
+  onToggleRegistered,
 }: {
-  entry: { entryId: string; freeeNo: string; itemName: string } | null;
+  entry: { entryId: string; freeeNo: string; itemName: string; freeeSalesRegisteredOn?: string | null } | null;
   canEdit: boolean;
   // 対象月に許可（新規・更新・変更）が下りた人だけ入力できる。
   // それ以外の人は保存済みの番号の表示のみ（無ければ —）
@@ -3575,6 +4062,9 @@ function SalesNoCell({
   disabledTitle?: string;
   onSave: (value: string, entryId: string) => Promise<void>;
   footer?: ReactNode; // 番号の下に出す補足（保険の有効期限など）。番号が発生しない（❌）ときは出さない
+  monthNum?: number; // 何月分の請求書か（ボタンの説明に使う）
+  // 「freee売上登録」ボタン（番号が入っているときに出す）。next = true で登録、false で取消
+  onToggleRegistered?: (entryId: string, next: boolean) => Promise<void>;
 }) {
   const saved = entry?.freeeNo ?? "";
   const [value, setValue] = useState(saved);
@@ -3609,6 +4099,19 @@ function SalesNoCell({
     }
   };
 
+  // 番号が入っていれば、その下に「freee売上登録」ボタン（登録済みなら日付と取消）を出す
+  // 対象月に許可が下りた人（＝この月に番号を入れる人）だけに出す。前の月以前の許可の番号には出さない。
+  // 「なし」「-」のような、番号ではない書き込みにも出さない
+  const regBox =
+    onToggleRegistered && active && entry && isRealSalesNo(entry.freeeNo) ? (
+      <FreeeSalesRegButton
+        registeredOn={entry.freeeSalesRegisteredOn ?? null}
+        canEdit={canEdit}
+        title={`freeeに${monthNum ? `${monthNum}月分の` : ""}${placeholder.replace(/No\.$/, "")}（${entry.freeeNo}）の売上を登録したら押して記録します`}
+        onToggle={(next) => onToggleRegistered(entry.entryId, next)}
+      />
+    ) : null;
+
   if (disabledText) {
     return (
       <td className="py-1.5 pr-2 text-muted" title={disabledTitle}>
@@ -3623,6 +4126,7 @@ function SalesNoCell({
         title="対象月に許可が下りた人だけ入力できます"
       >
         {entry?.freeeNo || "—"}
+        {regBox}
         {footer}
       </td>
     );
@@ -3630,7 +4134,8 @@ function SalesNoCell({
   if (!entry && !canEdit) {
     return (
       <td className="py-1.5 pr-2 text-muted" title="売上明細がまだありません（申請詳細の売上登録で作られます）">
-        —{footer}
+        —{regBox}
+        {footer}
       </td>
     );
   }
@@ -3638,6 +4143,7 @@ function SalesNoCell({
     return (
       <td className="py-1.5 pr-2 tabular-nums">
         {entry?.freeeNo || "—"}
+        {regBox}
         {footer}
       </td>
     );
@@ -3683,7 +4189,8 @@ function SalesNoCell({
       {!busy && !failed && dirty && (
         <span className="ml-1 text-[10px] text-muted">未確定</span>
       )}
-      {footer}
+      {regBox}
+        {footer}
     </td>
   );
 }
@@ -4184,5 +4691,90 @@ function PeriodPrintLinks({
         A4印刷（個人票・1人1ページ）
       </Link>
     </div>
+  );
+}
+
+// 当月許可者リストの「収入印紙代・負担」の1マス。金額はここで入れて保存できる（申請の「許可後の印紙代」と同じ欄）
+function StampFeeCell({
+  app,
+  workerId,
+  mailFee,
+  columnReady,
+  payer,
+  billed,
+  canEdit,
+  onSave,
+}: {
+  app: PermitStampApp | null;
+  workerId: string;
+  mailFee: number | null; // 入管メール通知に書かれた手数料（無ければ null）
+  columnReady: boolean; // 印紙代の列（0213）が読めたか
+  payer: string; // 本人負担 / 会社負担 / 会社立替（未設定は ''）
+  billed: boolean; // 会社への請求に入れるか
+  canEdit: boolean;
+  onSave: (amount: number | null) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  if (!columnReady) return <td className="py-1.5 pr-2 align-top text-[11px] text-seal">印紙代の列が未作成（0213）</td>;
+  if (!app) return <td className="py-1.5 pr-2 align-top text-[11px] text-muted">許可の申請の記録なし</td>;
+  const value = draft ?? (app.amount != null ? String(app.amount) : "");
+  const commit = () => {
+    if (draft === null) return;
+    const digits = draft.normalize("NFKC").replace(/[^\d]/g, "");
+    const next = digits ? Number(digits) : null;
+    setDraft(null);
+    if (next !== app.amount) onSave(next);
+  };
+  const payerClass =
+    payer === "本人負担"
+      ? "bg-status-notice-bg text-status-notice-fg"
+      : payer
+        ? "bg-brand/10 text-brand"
+        : "bg-seal/10 text-seal";
+  return (
+    <td className="min-w-[150px] py-1.5 pr-2 align-top">
+      <label className="flex items-center gap-1">
+        <input
+          value={value}
+          inputMode="numeric"
+          disabled={!canEdit}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+          placeholder="例: 6000"
+          className={`w-20 rounded-lg border px-1.5 py-1 text-right text-xs tabular-nums ${app.amount == null ? "border-seal/50" : "border-border"} bg-background`}
+        />
+        <span className="text-[11px] text-muted">円</span>
+      </label>
+      {mailFee != null && (
+        <p className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-muted">
+          <Link href="/notifications" className="hover:underline" title="入管メール通知を開く">
+            入管メール: <span className="font-bold tabular-nums text-foreground">{mailFee.toLocaleString("ja-JP")}円</span>
+          </Link>
+          {canEdit && app.amount !== mailFee && (
+            <button
+              type="button"
+              onClick={() => onSave(mailFee)}
+              className="rounded border border-brand/40 px-1 font-bold text-brand hover:bg-brand/10"
+            >
+              この金額を入れる
+            </button>
+          )}
+        </p>
+      )}
+      <p className="mt-0.5 flex flex-wrap items-center gap-1">
+        {/* 負担は申請準備の詳細で選ぶ。押すと申請準備を開く */}
+        <Link
+          href={`/workers/${workerId}/application-prep`}
+          title="申請準備を開く（収入印紙代の負担はここで選びます）"
+          className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold hover:underline ${payerClass}`}
+        >
+          {payer ? stampFeePayerLabel(payer as Parameters<typeof stampFeePayerLabel>[0]) : "負担が未設定"}
+        </Link>
+        {app.amount != null && app.amount > 0 && (
+          <span className="text-[10px] text-muted">{billed ? "会社へ請求" : "請求しない"}</span>
+        )}
+      </p>
+    </td>
   );
 }

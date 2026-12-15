@@ -1,5 +1,7 @@
 "use client";
 
+import { MunicipalCertFormPanel, type MunicipalFormFiles } from "@/components/mailing/MunicipalCertFormPanel";
+import { MUNICIPAL_FORM_DOCS } from "@/lib/municipal-form";
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
@@ -170,12 +172,15 @@ export function MunicipalityModal({
   busy,
   onClose,
   onSave,
+  onCertFormChanged,
 }: {
+  onCertFormChanged?: (m: Municipality) => void; // 申請書PDF・記入位置を変えたとき（その場で保存済み）
   initial: Municipality | null;
   initialName?: string; // 新規登録のときに最初から入れておく自治体名（請求フォームで入力した名前）
   busy: boolean;
   onClose: () => void;
-  onSave: (form: MunicipalityInput) => void;
+  // files: 追加のときに選んだ申請書・委任状のPDF（自治体を登録したあとにアップロードする）
+  onSave: (form: MunicipalityInput, files: MunicipalFormFiles) => void;
 }) {
   const [form, setForm] = useState<MunicipalityInput>(
     initial
@@ -183,10 +188,19 @@ export function MunicipalityModal({
       : { name: initialName, prefecture: guessPrefecture(initialName), website_url: "", cert_name: "課税証明書", has_income: true, has_tax: true, needs_tax_payment_cert: false, show_asterisk: false, note: "", tenshutsu_self_only: false, juminhyo_self_only: false },
   );
   const set = <K extends keyof MunicipalityInput>(k: K, v: MunicipalityInput[K]) => setForm((f) => ({ ...f, [k]: v }));
+  // 申請書のページのURL（0212）。入れた・消したときだけ保存に含める（未適用の環境でもほかの保存は通るように）
+  const [certFormUrl, setCertFormUrl] = useState(initial?.cert_form_url ?? "");
+  const [juminhyoFormUrl, setJuminhyoFormUrl] = useState(initial?.juminhyo_form_url ?? "");
+  const formUrlPatch = (key: "cert_form_url" | "juminhyo_form_url", value: string): Partial<MunicipalityInput> => {
+    const v = value.trim();
+    const before = (initial?.[key] ?? "").trim();
+    return v || before ? { [key]: v } : {};
+  };
   // 自治体名を打つと都道府県を推定して入れる（手で選び直せる）
   const setName = (name: string) =>
     setForm((f) => ({ ...f, name, prefecture: f.prefecture && f.prefecture !== guessPrefecture(f.name) ? f.prefecture : guessPrefecture(name) }));
   const canSave = form.name.trim() !== "" && form.cert_name.trim() !== "";
+  const [files, setFiles] = useState<MunicipalFormFiles>({});
 
   return (
     <Modal open title={initial ? "自治体情報を編集" : "自治体を追加"} onClose={onClose}>
@@ -209,6 +223,62 @@ export function MunicipalityModal({
           <input type="url" inputMode="url" value={form.website_url} onChange={(e) => set("website_url", e.target.value)} placeholder="https://www.city.example.lg.jp/..." className={INPUT} />
         </label>
         <label className="flex flex-col gap-1">
+          <span className={LABEL}>課税・納税証明書の申請書のページ（ダウンロードするページのURL）</span>
+          <input type="url" inputMode="url" value={certFormUrl} onChange={(e) => setCertFormUrl(e.target.value)} placeholder="https://www.city.example.lg.jp/.../shinseisho.html" className={INPUT} />
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className={LABEL}>住民票・転出届の申請書のページ（URL）</span>
+          <input type="url" inputMode="url" value={juminhyoFormUrl} onChange={(e) => setJuminhyoFormUrl(e.target.value)} placeholder="https://www.city.example.lg.jp/..." className={INPUT} />
+        </label>
+        {/* 課税・納税証明書の申請書・委任状のPDF（自動入力用）。
+            編集のときはその場で保存、追加のときは選んでおいて自治体の保存のあとにアップロードする */}
+        <div className="rounded-xl border border-border p-2.5">
+          <span className={LABEL}>課税・納税証明書の申請書・委任状のPDF（氏名・住所などの自動入力用）</span>
+          {initial ? (
+            <>
+              <MunicipalCertFormPanel municipality={initial} doc="cert" canEdit onChanged={onCertFormChanged} />
+              {/* 納税証明書の郵送請求の申請書が課税証明書と別の様式の自治体だけ、2つ目の申請書を登録する（0232） */}
+              <MunicipalCertFormPanel municipality={initial} doc="nozei" canEdit onChanged={onCertFormChanged} />
+              <MunicipalCertFormPanel municipality={initial} doc="proxy" canEdit onChanged={onCertFormChanged} />
+            </>
+          ) : (
+            <div className="mt-1.5 flex flex-col gap-2">
+              {(["cert", "nozei", "proxy"] as const).map((doc) => (
+                <PdfDropField
+                  key={doc}
+                  label={`${MUNICIPAL_FORM_DOCS[doc].label}のPDF`}
+                  file={files[doc] ?? null}
+                  onChange={(f) => setFiles((x) => ({ ...x, [doc]: f }))}
+                />
+              ))}
+              <span className="text-[11px] text-muted">
+                「保存する」で自治体を登録したあとにアップロードします。記入位置（どこに何を書くか）は、登録後に自治体の編集か請求フォームの「記入位置を置く」で置きます。
+              </span>
+            </div>
+          )}
+        </div>
+        {/* 住民票の申請書・委任状のPDF（自動入力用。0231）。課税・納税証明書と同じ操作 */}
+        <div className="rounded-xl border border-border p-2.5">
+          <span className={LABEL}>住民票の申請書・委任状のPDF（氏名・住所などの自動入力用）</span>
+          {initial ? (
+            <>
+              <MunicipalCertFormPanel municipality={initial} doc="juminhyo" canEdit onChanged={onCertFormChanged} />
+              <MunicipalCertFormPanel municipality={initial} doc="juminhyo_proxy" canEdit onChanged={onCertFormChanged} />
+            </>
+          ) : (
+            <div className="mt-1.5 flex flex-col gap-2">
+              {(["juminhyo", "juminhyo_proxy"] as const).map((doc) => (
+                <PdfDropField
+                  key={doc}
+                  label={`${doc === "juminhyo" ? "住民票の申請書" : "住民票の委任状"}のPDF`}
+                  file={files[doc] ?? null}
+                  onChange={(f) => setFiles((x) => ({ ...x, [doc]: f }))}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+        <label className="flex flex-col gap-1">
           <span className={LABEL}>証明書名称</span>
           <input value={form.cert_name} onChange={(e) => set("cert_name", e.target.value)} placeholder="例：市民税・県民税 課税証明書" className={INPUT} />
         </label>
@@ -224,10 +294,71 @@ export function MunicipalityModal({
           <span className={LABEL}>備考</span>
           <textarea value={form.note} onChange={(e) => set("note", e.target.value)} placeholder="窓口情報、注意事項など" className={`${INPUT} min-h-[56px] py-2`} />
         </label>
-        <Button fullWidth disabled={!canSave || busy} onClick={() => onSave({ ...form, name: form.name.trim(), website_url: form.website_url.trim(), cert_name: form.cert_name.trim() })}>
+        <Button fullWidth disabled={!canSave || busy} onClick={() =>
+            onSave({
+              ...form,
+              name: form.name.trim(),
+              website_url: form.website_url.trim(),
+              cert_name: form.cert_name.trim(),
+              ...formUrlPatch("cert_form_url", certFormUrl),
+              ...formUrlPatch("juminhyo_form_url", juminhyoFormUrl),
+            }, files)
+          }>
           {busy ? "保存中…" : "保存する"}
         </Button>
       </div>
     </Modal>
+  );
+}
+
+// 自治体の追加で選んでおくPDF。押して選ぶか、ドラッグ＆ドロップで選ぶ
+function PdfDropField({ label, file, onChange }: { label: string; file: File | null; onChange: (f: File | null) => void }) {
+  const [dragging, setDragging] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const pick = (f: File | undefined | null) => {
+    if (!f) return;
+    if (f.type !== "application/pdf") {
+      setError("PDFを選んでください");
+      return;
+    }
+    setError(null);
+    onChange(f);
+  };
+  return (
+    <div className="flex flex-col gap-1 text-xs">
+      <span className="font-bold">{label}</span>
+      <label
+        className={`flex min-h-[56px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg border-2 border-dashed px-3 py-2 text-center transition-colors ${
+          dragging ? "border-brand bg-brand/5" : file ? "border-status-approved-fg/40 bg-status-approved-bg/40" : "border-border bg-background hover:border-brand"
+        }`}
+        onDragOver={(e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+          if (!dragging) setDragging(true);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          pick(Array.from(e.dataTransfer.files)[0]);
+        }}
+      >
+        <input type="file" accept="application/pdf" className="hidden" onChange={(e) => pick(e.target.files?.[0])} />
+        {file ? (
+          <span className="font-bold text-status-approved-fg">✓ {file.name}</span>
+        ) : (
+          <span className="font-bold text-brand">{dragging ? "ここに離して選ぶ" : "PDFをドラッグ＆ドロップ、または押して選ぶ"}</span>
+        )}
+        {file && <span className="text-[10px] text-muted">別のPDFをドロップすると選び直せます</span>}
+      </label>
+      {file && (
+        <button type="button" onClick={() => onChange(null)} className="self-start text-[11px] font-bold text-muted underline">
+          選んだPDFを外す
+        </button>
+      )}
+      {error && <span className="text-[11px] text-seal">{error}</span>}
+    </div>
   );
 }

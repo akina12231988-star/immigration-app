@@ -1,5 +1,6 @@
 "use client";
 
+import { PostalCode } from "@/components/workers/PostalCode";
 import { messengerWebUrl } from "@/lib/messenger-link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -33,6 +34,7 @@ import { ResumeToolShare } from "@/components/workers/ResumeToolShare";
 import { FieldJumpSearch } from "@/components/workers/FieldJumpSearch";
 import {
   WORKER_TAB_SHOW_EVENT,
+  WORKER_TABS,
   WorkerTabBar,
   WorkerTabIndex,
   WorkerTabPanel,
@@ -42,7 +44,7 @@ import {
 import { WorkerDocuments } from "@/components/workers/WorkerDocuments";
 import { WorkerVisaHistory } from "@/components/workers/WorkerVisaHistory";
 import { WorkerEmploymentInsurance } from "@/components/workers/WorkerEmploymentInsurance";
-import { WorkerFollowups } from "@/components/workers/WorkerFollowups";
+import { WorkerProcedureTodos } from "@/components/workers/WorkerProcedureTodos";
 import { WorkerMailingRecords } from "@/components/workers/WorkerMailingRecords";
 import { WorkerInsuranceCards } from "@/components/workers/WorkerInsuranceCards";
 import { OnboardingDocuments } from "@/components/workers/OnboardingDocuments";
@@ -100,7 +102,7 @@ import {
   WorkerStatusBadge,
   isCanceledWorker,
 } from "@/components/workers/badges";
-import { workerShowsInReview } from "@/lib/renewal-filter";
+import { workerInReviewReason } from "@/lib/renewal-filter";
 import {
   calcDocumentTotal,
   calcSsw,
@@ -137,7 +139,8 @@ import {
   changedFieldCount,
   workerFieldString,
 } from "@/lib/worker-inline-edit";
-import { employmentStartPatch, suggestSupportScope, type EnrollPatch } from "@/lib/worker-support";
+import { WorkerMemos } from "@/components/workers/WorkerMemos";
+import { employmentStartPatch, enrollBlockedReasons, suggestSupportScope, type EnrollPatch } from "@/lib/worker-support";
 import {
   RESIDENCE_PERIODS,
   cardFaceDate,
@@ -248,6 +251,18 @@ export function WorkerDetail({
     window.addEventListener(WORKER_TAB_SHOW_EVENT, onShow);
     return () => window.removeEventListener(WORKER_TAB_SHOW_EVENT, onShow);
   }, []);
+  // 「#wd-dependents」のように見出しの id 付きで来たら（会社からの書類の依頼の「金額を入力」など）、
+  // そのタブに切り替えて見出しまで移動する
+  useEffect(() => {
+    const hash = typeof window !== "undefined" ? window.location.hash.slice(1) : "";
+    if (!hash.startsWith("wd-")) return;
+    const owner = WORKER_TABS.find((t) => t.sections.some((s) => s.id === hash));
+    if (!owner) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- ブラウザ専用APIからの初期化
+    setTab(owner.id);
+    const timer = window.setTimeout(() => document.getElementById(hash)?.scrollIntoView({ block: "start" }), 300);
+    return () => window.clearTimeout(timer);
+  }, []);
   useEffect(() => {
     const measure = () => {
       const el = document.querySelector("header");
@@ -297,7 +312,8 @@ export function WorkerDetail({
   const autoSituationValue = autoSituation(worker.residence_status, applications[0] ?? null);
   // 入管で審査中か（見出しの青い「審査中」。審査中なら「申請準備中」の状態バッジは出さない）。
   // 一覧のカードと同じ判定・同じ只今の状況の文を使う
-  const inReview = workerShowsInReview(worker, shownSituation(worker, applications[0] ?? null), applications);
+  const inReviewWhy = workerInReviewReason(worker, shownSituation(worker, applications[0] ?? null), applications);
+  const inReview = inReviewWhy !== null;
 
   // 特定技能総合保険の負担区分（現在の所属機関の設定）。
   // 外国人負担の場合は、本人が自己負担加入を希望したときだけリンク先・有効期限を表示する
@@ -324,8 +340,20 @@ export function WorkerDetail({
   // 直したことは下の案内で知らせる（黙って書き換えない）
   const [autoEnrolled, setAutoEnrolled] = useState<EnrollPatch | null>(null);
   const autoEnrollRan = useRef(false);
+  // 入管で審査中（許可前）の人と、雇用開始日がまだ先の人は在籍中にしない（2026-12-06）。
+  // 転職・新規の申請中に予定の雇用開始日を入れると、開いただけで在籍中になっていたため
+  const enrollOnOpenBlocked = inReview || (!!currentOrgStart && currentOrgStart > today);
+  // 働ける在留資格なのに申請準備中のまま、在籍中にしていない理由（請求書作成の名簿から漏れないように知らせる）
+  const enrollBlocked = enrollBlockedReasons({
+    status: worker.status,
+    residenceStatus: worker.residence_status,
+    hasOrganization: !!worker.current_organization_id,
+    employmentStart: currentOrgStart,
+    today,
+    inReviewReason: inReviewWhy,
+  });
   useEffect(() => {
-    if (!canEdit || autoEnrollRan.current) return;
+    if (!canEdit || autoEnrollRan.current || enrollOnOpenBlocked) return;
     const auto = employmentStartPatch(
       worker.status,
       worker.residence_status,
@@ -350,6 +378,7 @@ export function WorkerDetail({
     worker.employment_start_on,
     worker.current_situation,
     currentOrgStart,
+    enrollOnOpenBlocked,
     router,
   ]);
 
@@ -490,7 +519,9 @@ export function WorkerDetail({
             ? payload.employment_start_on
             : worker.employment_start_on || currentOrgStart;
         const auto =
-          "status" in payload
+          "status" in payload ||
+          inReview || // 審査中（許可前）は在籍中にしない
+          (!!nextStart && nextStart > today) // 雇用開始日がまだ先なら在籍中にしない
             ? null // 状態を手で選んで保存したときは自動では進めない
             : employmentStartPatch(
                 worker.status,
@@ -732,6 +763,26 @@ export function WorkerDetail({
             : ""}
           に変更しました。違うときは「編集」から直してください。
         </p>
+      )}
+
+      {!autoEnrolled && enrollBlocked && (
+        <div
+          role="status"
+          className="rounded-lg border border-status-notice-fg/30 bg-status-notice-bg px-3 py-2 text-sm text-status-notice-fg"
+        >
+          <p className="font-bold">
+            在留資格が「{worker.residence_status}」ですが、状態が「申請準備中」のままです（請求書作成の名簿に載りません）。
+            次の理由で在籍中にしていません:
+          </p>
+          <ul className="mt-1 list-disc pl-5">
+            {enrollBlocked.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+          <p className="mt-1 text-xs">
+            働き始めているなら、所属機関・雇用開始日を入れるか、「編集」で状態を「在籍中」・支援区分を「支援対象」にしてください。
+          </p>
+        </div>
       )}
 
       {/* バッジと操作ボタン。下へスクロールしてもヘッダーの真下に固定する
@@ -1115,7 +1166,17 @@ export function WorkerDetail({
             <CardItem
               onCard
               label="住居地 ADDRESS"
-              value={worker.address}
+              value={
+                worker.address ? (
+                  <>
+                    {/* 郵便番号は住所から自動で探して前に出す（見つからなければ出さない） */}
+                    <PostalCode address={worker.address} />
+                    {worker.address}
+                  </>
+                ) : (
+                  ""
+                )
+              }
               edit={textInput("address", "例: 熊本県熊本市中央区◯◯1-2-3", true)}
             />
             {/* 就労制限の有無は在留資格から自動表示（実物と同じ水色の帯） */}
@@ -1638,6 +1699,11 @@ export function WorkerDetail({
             edit={textInput("assigned_office", "例: 熊本営業所")}
           />
           <InfoItem
+            label="社員コード（所属機関）"
+            value={worker.employee_code ?? ""}
+            edit={textInput("employee_code", "例: 1246")}
+          />
+          <InfoItem
             label="居住先"
             value={worker.residence_note}
             edit={textInput("residence_note", "例: 社宅 / 自分のアパート")}
@@ -2011,7 +2077,8 @@ export function WorkerDetail({
       {/* あとでやる手続き（転居手続き・退職書類が出てからの国保/国民年金の加入）。
           国保の欄には現在の保険証（上の保険証の欄の最新）からの目安も出す */}
       <div id="wd-followup">
-      <WorkerFollowups
+      {/* 住所・保険の手続き（転出・転入・国保・国民年金）は手続きごとのTODOにした（0217） */}
+      <WorkerProcedureTodos
         workerId={worker.id}
         followups={worker.followups}
         canEdit={canEdit}
@@ -2019,10 +2086,6 @@ export function WorkerDetail({
       />
       </div>
 
-      {/* 郵送請求（何年度をどこに請求したか・郵送請求した書類／届いた証明書／領収書の添付） */}
-      <div id="wd-mailing">
-      <WorkerMailingRecords workerId={worker.id} workerName={worker.name} canEdit={canEdit} />
-      </div>
 
       {/* 旧「外国人書類（PDF・画像で保存）」カードは解体した:
           合格証4種→基本情報の各合格名の下 / パスポート→出入国の記録のパスポートの記録 /
@@ -2238,6 +2301,11 @@ export function WorkerDetail({
       <WorkerTodoLinks workerId={worker.id} />
       </div>
 
+      {/* 証明書類の請求（入管申請の上。何年度をどこに請求したか・進捗・届いた証明書） */}
+      <div id="wd-mailing">
+      <WorkerMailingRecords workerId={worker.id} workerName={worker.name} canEdit={canEdit} />
+      </div>
+
       {/* 入管申請（申請受付日・申請番号） */}
       <div id="wd-apply">
       <section>
@@ -2298,6 +2366,14 @@ export function WorkerDetail({
           </Card>
         )}
       </section>
+      </div>
+
+      </WorkerTabPanel>
+      <WorkerTabPanel tab="memo">
+
+      {/* メモ（作成した日・入力者の名前・内容）。保存せずに別の画面へ行こうとしたら確認を出す */}
+      <div id="wd-memo">
+      <WorkerMemos workerId={worker.id} canEdit={canEdit} />
       </div>
 
       </WorkerTabPanel>

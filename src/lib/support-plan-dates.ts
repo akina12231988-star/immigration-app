@@ -11,6 +11,7 @@ export interface PlanDateInput {
   docDate?: string | null; // 書類作成日（任意。無ければ申請予定日の1日前／雇用開始日の3日前と推定）
   healthDate?: string | null; // 健康診断の受診日（任意。署名日の基準になる）
   isLegal: boolean; // 所属機関が法人か（雇用終了日: 法人=2年 / 個人=1年）
+  contractYears?: number; // 雇用契約の年数（2年・3年など。指定があれば isLegal より優先）
 }
 
 export interface PlanDates {
@@ -61,7 +62,7 @@ export function computePlanDates(input: PlanDateInput): PlanDates {
   const doc = di ?? (ap ? addDaysYmd(ap, -1) : addDaysYmd(es, -3));
   const cond = addDaysYmd(con, -1);
   const scEnd = addDaysYmd(addYearsYmd(con, 5), -1);
-  const eeYears = input.isLegal ? 2 : 1;
+  const eeYears = input.contractYears && input.contractYears > 0 ? input.contractYears : input.isLegal ? 2 : 1;
   const eeEnd = addDaysYmd(addYearsYmd(es, eeYears), -1);
   const guid = midYmd(con, doc);
   const orient = addDaysYmd(es, 14);
@@ -135,6 +136,8 @@ export const PLAN_DATE_FIELDS = [
   { key: "guid", label: "事前ガイダンス実施日" },
   { key: "orient", label: "生活オリエンテーション実施日" },
   { key: "sign", label: "署名日" },
+  // 支援計画書に限らず、この申請の様式に共通で書く作成日（日付計算ツールでは出さず、ここで入れる）
+  { key: "docAll", label: "書類作成日（全様式共通）" },
 ] as const;
 
 export type PlanDateKey = (typeof PLAN_DATE_FIELDS)[number]["key"];
@@ -185,6 +188,7 @@ export const PLAN_DATE_GROUPS: PlanDateGroup[] = [
     rows: [
       { key: "apply", label: "申請予定日（入管）" },
       { key: "sign", label: "署名日" },
+      { key: "docAll", label: "書類作成日（全様式共通）" },
     ],
   },
 ];
@@ -193,6 +197,18 @@ export const PLAN_DATE_GROUPS: PlanDateGroup[] = [
 // 雇用開始日から2年間の契約なので、終了日は2年後の前日（例: 2026-11-29 → 2028-11-28）
 export function contractPeriodEnd(employStart: string, years: number = CONTRACT_YEARS): string {
   return addDaysYmd(addYearsYmd(employStart, years), -1);
+}
+
+// 日付計算ツールで保存し直しても消さない日付（申請準備の「支援計画書の日付」でだけ入れるもの）
+export const PLAN_DATE_KEEP_KEYS = ["docAll"] as const;
+
+// 雇用契約の年数（申請準備の「支援計画書の日付」で選ぶ。既定は2年、3年で結ぶ人もいる）。
+// 保存は日付一覧（support_plan_dates.dates）の "eeYears" に "3" のように入れる（マイグレーション不要）
+export const CONTRACT_YEARS_KEY = "eeYears";
+export const CONTRACT_YEAR_CHOICES = [2, 3] as const;
+export function contractYearsOf(dates: Record<string, string> | null | undefined): number {
+  const n = Number((dates?.[CONTRACT_YEARS_KEY] ?? "").trim());
+  return Number.isInteger(n) && n >= 1 && n <= 5 ? n : CONTRACT_YEARS;
 }
 
 // 「2026年11月29日」の形
@@ -210,7 +226,11 @@ export function isTokuteiKatsudoContent(title: string): boolean {
 
 // 申請の内容に合わせた枠。特定活動は 1-5号・1-6号と「その他」（申請予定日・署名日・書類作成日）だけで、
 // 支援計画書（1-17号）と支援委託契約書（1-25号）の枠は出さない
-export function planDateGroupsFor(tokuteiKatsudo: boolean): PlanDateGroup[] {
+// renewal=true（在留期間の更新）は、支援計画書（1-17号）と支援委託契約書（1-25号）を出さないので、その枠も出さない
+export function planDateGroupsFor(tokuteiKatsudo: boolean, renewal = false): PlanDateGroup[] {
+  if (renewal && !tokuteiKatsudo) {
+    return PLAN_DATE_GROUPS.filter((g) => !g.title.startsWith("参考様式1-17号") && !g.title.startsWith("参考様式1-25号"));
+  }
   if (!tokuteiKatsudo) return PLAN_DATE_GROUPS;
   return [
     ...PLAN_DATE_GROUPS.filter((g) => g.title.startsWith("参考様式1-5号") || g.title.startsWith("参考様式1-6号")),
@@ -232,6 +252,7 @@ export function planDatesToMap(
   applyDate: string | null,
   hideSupport = false,
 ): Record<string, string> {
+  // 雇用契約の年数（2年以外のときだけ保存。申請準備・申請書の雇用契約期間に使う）
   const out: Record<string, string> = {
     cond: r.cond,
     con: r.con,
@@ -246,6 +267,7 @@ export function planDatesToMap(
     out.orient = r.orient;
   }
   if (applyDate) out.apply = applyDate;
+  if (r.eeYears !== CONTRACT_YEARS) out[CONTRACT_YEARS_KEY] = String(r.eeYears);
   return out;
 }
 

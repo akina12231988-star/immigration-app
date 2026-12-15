@@ -516,12 +516,36 @@ export function PostingSheetPrint({
                 </C>
               </tr>
               <tr style={{ height: pt(32) }}>
-                <L>仕事内容</L>
+                <L rowSpan={2}>仕事内容</L>
                 <C colSpan={7}>
                   <F
                     value={sheet.job_description}
                     onChange={(v) => set("job_description", v)}
                   />
+                </C>
+              </tr>
+              {/* 仕事内容（従事すべき業務）の変更の範囲。勤務地と同じく「変更なし」か、変更の可能性がある場合の内容 */}
+              <tr style={{ height: pt(29) }}>
+                <C colSpan={7}>
+                  <span className="flex items-center gap-1">
+                    <span className="shrink-0">（変更の範囲）</span>
+                    <Check
+                      label="変更なし"
+                      on={sheet.job_description_change === "変更なし"}
+                      onClick={() =>
+                        set(
+                          "job_description_change",
+                          sheet.job_description_change === "変更なし" ? "" : "変更なし",
+                        )
+                      }
+                    />
+                    <F
+                      value={sheet.job_description_change === "変更なし" ? "" : sheet.job_description_change}
+                      onChange={(v) => set("job_description_change", v)}
+                      placeholder="変更の可能性がある場合の内容"
+                      className="min-w-0 flex-1"
+                    />
+                  </span>
                 </C>
               </tr>
               <tr style={{ height: pt(24) }}>

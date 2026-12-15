@@ -21,6 +21,8 @@ import { normalizeOrganizationIntake } from "@/lib/organization-intake";
 import { formatYmdJa } from "@/lib/support-plan-dates";
 import { PassportMrzPanel, SavedMrzCopyList } from "@/components/workers/PassportMrzPanel";
 import { ExamFeeAccountCard } from "@/components/todos/ExamFeeAccount";
+import { PrometricAddressCopy } from "@/components/todos/PrometricAddressCopy";
+import { AsatFormsPanel } from "@/components/todos/AsatFormsPanel";
 import { dbErrorMessage } from "@/lib/errors";
 import { sumHistoryDays, todayStr, toYMD, ymdFullText, ymdText } from "@/lib/ssw/calc";
 import {
@@ -33,6 +35,7 @@ import {
   examAccountMissing,
   examOpenSection,
   examProgress,
+  isAppNoTodoTitle,
   isSsw2ExamTitle,
   normalizeTodoExam,
   overdueExamAttempts,
@@ -81,6 +84,9 @@ export function ExamTodoSection({
   const today = todayStr();
   // 本人の情報・職歴（外国人詳細と同じデータ）。要約を見出しに出すためここで読み込む
   const workerData = useExamWorkerData(todo.worker_id);
+  // 職歴の合計に入れる行（外した行の id）と書類作成日。職歴の欄と、証明書（様式第1号）の就業期間で同じものを使う
+  const [historyExcluded, setHistoryExcluded] = useState<Set<string>>(() => new Set());
+  const [historyAsOf, setHistoryAsOf] = useState(todayStr());
 
   // 見るだけのときは、保存されている内容をそのまま出す
   const exam = editing ? draft : saved;
@@ -249,8 +255,9 @@ export function ExamTodoSection({
         </p>
       ))}
 
-      {/* 進み具合の帯（いまどこか・何が足りないか） */}
-      <ExamProgressBand steps={steps} />
+      {/* 進み具合の帯（いまどこか・何が足りないか）。
+          アプリケーションNo.の申込と試験の申込は進み方が違うので、見出しと色を分ける */}
+      <ExamProgressBand steps={steps} appNo={isAppNoTodoTitle(todo.title)} />
 
       {/* 見るだけ ⇔ 編集 */}
       {canEdit && (
@@ -412,10 +419,21 @@ export function ExamTodoSection({
               />
             ))}
           </div>
-          {editing && canAddExamAttempt(exam) && (
+          {/* 不合格のあとは「編集」を押さなくても次の回を足せる（押すと編集を開いて、新しい回の欄を出す） */}
+          {canEdit && canAddExamAttempt(exam) && (
             <button
               type="button"
-              onClick={() => set({ attempts: [...exam.attempts, emptyExamAttempt()] })}
+              onClick={() => {
+                if (editing) {
+                  set({ attempts: [...exam.attempts, emptyExamAttempt()] });
+                  return;
+                }
+                const base = normalizeTodoExam(todo.exam);
+                setDraft({ ...base, attempts: [...base.attempts, emptyExamAttempt()] });
+                setNotice(`${base.attempts.length + 1}回目の欄を足しました。試験日・代金などを入れて「保存」を押してください。`);
+                setError(null);
+                setEditing(true);
+              }}
               className="mt-2 flex min-h-[36px] items-center gap-1 rounded-lg border border-dashed border-brand px-2.5 py-1.5 text-[11px] font-bold text-brand"
             >
               <Plus size={12} />
@@ -473,9 +491,30 @@ export function ExamTodoSection({
               histories={histories}
               canEdit={canEdit}
               onChanged={workerData.reload}
+              excluded={historyExcluded}
+              setExcluded={setHistoryExcluded}
+              asOf={historyAsOf}
+              setAsOf={setHistoryAsOf}
             />
           )}
         </ExamSection>
+
+        {/* アプリケーションNo.の申込で出す書類（様式第1号 証明書・様式第2号 誓約書）を Word で作る */}
+        {todo.title === "２号アプリケーションナンバーの申込" && (
+          <ExamSection title="書類の作成（様式第1号 証明書・様式第2号 誓約書）" summary="Word" open={false}>
+            {todo.worker_id && workerData.data ? (
+              <AsatFormsPanel
+                worker={workerData.data.worker}
+                org={workerData.data.org}
+                histories={histories.filter((h) => !historyExcluded.has(h.id))}
+                certDate={historyAsOf}
+                setCertDate={setHistoryAsOf}
+              />
+            ) : (
+              <p className="text-[11px] text-muted">{todo.worker_id ? "外国人の情報を読み込み中…" : "外国人のひも付けがありません"}</p>
+            )}
+          </ExamSection>
+        )}
 
         {/* ⑤ 発行されたアプリケーションNo.（PDF・画像）の添付 */}
         <ExamSection title="添付（発行されたアプリケーションNo.）" summary="PDF・画像" open={false}>
@@ -487,15 +526,23 @@ export function ExamTodoSection({
 }
 
 // 進み具合の帯。段階ごとに色の棒と「いまここ」「済」を出す
-function ExamProgressBand({ steps }: { steps: ExamStep[] }) {
+function ExamProgressBand({ steps, appNo = false }: { steps: ExamStep[]; appNo?: boolean }) {
   return (
-    <ol className="grid gap-1.5 rounded-xl bg-background p-2.5" style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}>
+    <div className={`rounded-xl border-l-4 bg-background p-2.5 ${appNo ? "border-violet-500" : "border-brand"}`}>
+    <p className={`mb-1.5 text-[11px] font-bold ${appNo ? "text-violet-700" : "text-brand"}`}>
+      {appNo ? "アプリケーションNo.の申込の進み具合（試験の申込は別のTODOで管理）" : "試験の申込の進み具合"}
+    </p>
+    <ol className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}>
       {steps.map((s, i) => {
         const bar =
           s.state === "done"
-            ? "bg-brand"
+            ? appNo
+              ? "bg-violet-600"
+              : "bg-brand"
             : s.state === "current"
-              ? "bg-brand/60"
+              ? appNo
+                ? "bg-violet-400"
+                : "bg-brand/60"
               : s.state === "alert"
                 ? "bg-seal"
                 : "bg-border";
@@ -518,6 +565,7 @@ function ExamProgressBand({ steps }: { steps: ExamStep[] }) {
         );
       })}
     </ol>
+    </div>
   );
 }
 
@@ -1163,6 +1211,9 @@ function ExamWorkerInfo({
         {item("パスポート有効期限", w.passport_expiry_date)}
       </div>
 
+      {/* プロメトリックID取得の電話番号・住所（英字）。日本での住所を英字に直して欄ごとにコピーする */}
+      <PrometricAddressCopy address={w.address} />
+
       {/* 所属機関（アプリケーションNo.の申込で会社の情報も書くため）。外国人の現在の所属機関から */}
       {showOrg && (
         <div className="mt-2 border-t border-dashed border-border pt-1.5">
@@ -1238,16 +1289,23 @@ function ExamHistoryEditor({
   histories,
   canEdit,
   onChanged,
+  excluded,
+  setExcluded,
+  asOf,
+  setAsOf,
 }: {
   workerId: string;
   histories: WorkHistoryRow[];
   canEdit: boolean;
   onChanged: () => void;
+  // 職歴の合計に入れる行（既定は全部。外した行の id を持つ）と、合計を出す基準日（書類作成日）。
+  // 証明書（様式第1号）の就業期間にも使うので、親で持つ
+  excluded: Set<string>;
+  setExcluded: React.Dispatch<React.SetStateAction<Set<string>>>;
+  asOf: string;
+  setAsOf: (v: string) => void;
 }) {
   const [error, setError] = useState<string | null>(null);
-  // 職歴の合計に入れる行（既定は全部。外した行の id を持つ）と、合計を出す基準日（書類作成日）
-  const [excluded, setExcluded] = useState<Set<string>>(() => new Set());
-  const [asOf, setAsOf] = useState(todayStr());
   const selected = histories.filter((h) => !excluded.has(h.id));
   const totalDays = sumHistoryDays(
     selected.map((h) => ({ start: h.start_date, end: h.end_date })),

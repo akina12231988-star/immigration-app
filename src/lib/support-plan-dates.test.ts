@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  contractYearsOf,
   PLAN_DATE_FIELDS,
   PLAN_DATE_GROUPS,
   planDateGroupsFor,
@@ -113,5 +114,39 @@ describe("planDateGroupsFor（特定活動の枠）", () => {
     expect(groups.map((g) => g.title)).toEqual(["参考様式1-5号（雇用契約書）", "参考様式1-6号（雇用条件書）", "その他の申請書類"]);
     expect(groups[2].rows.map((r) => r.key)).toEqual(["apply", "sign", "doc"]);
     expect(planDateGroupsFor(false)).toBe(PLAN_DATE_GROUPS);
+  });
+});
+
+describe("contractYearsOf（雇用契約の年数）", () => {
+  test("保存が無ければ2年、eeYears があればその年数", () => {
+    expect(contractYearsOf({})).toBe(2);
+    expect(contractYearsOf({ eeYears: "3" })).toBe(3);
+    expect(contractYearsOf({ eeYears: "abc" })).toBe(2);
+  });
+});
+
+describe("雇用契約の年数（3年）", () => {
+  test("contractYears=3 なら雇用終了日は3年後の前日で、保存の日付一覧に eeYears が入る", async () => {
+    const { computePlanDates, planDatesToMap } = await import("./support-plan-dates");
+    const r = computePlanDates({ employStart: "2026-12-14", isLegal: true, contractYears: 3 });
+    expect(r.eeYears).toBe(3);
+    expect(r.eeEnd).toBe("2029-12-13");
+    expect(planDatesToMap(r, null).eeYears).toBe("3");
+    const r2 = computePlanDates({ employStart: "2026-12-14", isLegal: true });
+    expect(r2.eeEnd).toBe("2028-12-13");
+    expect(planDatesToMap(r2, null).eeYears).toBeUndefined();
+  });
+});
+
+describe("planDateGroupsFor（在留期間の更新）", () => {
+  test("更新では 1-17号（支援計画書）と 1-25号（支援委託契約書）の枠を出さない", () => {
+    const titles = planDateGroupsFor(false, true).map((g) => g.title);
+    expect(titles.some((t) => t.startsWith("参考様式1-17号"))).toBe(false);
+    expect(titles.some((t) => t.startsWith("参考様式1-25号"))).toBe(false);
+    expect(titles.some((t) => t.startsWith("参考様式1-5号"))).toBe(true);
+    expect(titles.some((t) => t.startsWith("参考様式1-6号"))).toBe(true);
+  });
+  test("更新でないときはこれまでどおり全部", () => {
+    expect(planDateGroupsFor(false, false).length).toBe(planDateGroupsFor(false).length);
   });
 });

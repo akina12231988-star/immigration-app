@@ -6,6 +6,26 @@ export interface Municipality {
   name: string;
   prefecture: string; // 都道府県（0145。空は未設定 → 画面では名前から推定）
   website_url: string; // 自治体のサイトのURL（0146。空は未登録）
+  // 申請書（交付請求書）をダウンロードするページのURL（0212。未適用・未登録は空）
+  cert_form_url?: string; // 課税・納税証明書
+  juminhyo_form_url?: string; // 住民票・転出届
+  // 課税・納税証明書の申請書PDFと自動入力の記入位置（0215。未適用・未登録は空）
+  cert_form_pdf_path?: string;
+  cert_form_pdf_name?: string;
+  cert_form_layout?: unknown;
+  nozei_form_pdf_path?: string; // 納税証明書の申請書PDF（課税証明書と別の様式のとき。0232）
+  nozei_form_pdf_name?: string;
+  nozei_form_layout?: unknown;
+  proxy_form_pdf_path?: string; // 委任状PDF（0215）
+  proxy_form_pdf_name?: string;
+  proxy_form_layout?: unknown;
+  // 住民票の申請書・委任状のPDFと記入位置（0231。未適用・未登録は空）
+  juminhyo_form_pdf_path?: string;
+  juminhyo_form_pdf_name?: string;
+  juminhyo_form_layout?: unknown;
+  juminhyo_proxy_form_pdf_path?: string;
+  juminhyo_proxy_form_pdf_name?: string;
+  juminhyo_proxy_form_layout?: unknown;
   cert_name: string;
   has_income: boolean;
   has_tax: boolean;
@@ -24,8 +44,9 @@ export type RequestMethod = "window" | "agent_window" | "mail";
 export type RecipientType = "self" | "agent";
 export type PaymentStatus = "" | "unpaid" | "paid" | "receipt_sent";
 
-// 請求の種別（課税・納税証明書 / 転出届 / 住民票 / 納税証明書その3（税務署））。既存の記録は undefined = tax
-export type RequestKind = "tax" | "tenshutsu" | "juminhyo" | "nozei3";
+// 請求の種別（課税・納税証明書 / 転出届 / 住民票 / 納税証明書その3（税務署） / 年金記録（年金事務所））。既存の記録は undefined = tax
+export type RequestKind = "tax" | "tenshutsu" | "juminhyo" | "nozei3" | "nenkin";
+export type NenkinMethod = "mail" | "window"; // 年金記録の請求方法（郵送請求 / 代理人が窓口で取得）
 export type ApplicantType = "self" | "agent"; // 本人申請 / 代理人
 export type JuminhyoMethod = "mail" | "window"; // 住民票の発行方法（郵送請求 / 窓口発行）
 export type Nozei3Method = "mail" | "window"; // 納税証明書その3の請求方法（郵送請求 / 代理人窓口発行）
@@ -167,12 +188,15 @@ export interface JudgmentRecord {
   taxOfficeId?: string; // 投函先の税務署（税務署マスタのID）
   taxOfficeName?: string; // 投函先の税務署名（記録時点）
   trackingNumber?: string; // 投函した郵便の追跡番号
-  mailingProgress?: "preparing" | "waiting" | "done"; // 進捗（準備中 / 税務署からの郵送待ち / 完了）
+  mailingProgress?: "preparing" | "agent" | "waiting" | "done"; // 進捗（準備中 / 代理人の発行待ち / 郵送待ち / 完了）
   receivedDate?: string; // 税務署から証明書が届いた日
   mailingNote?: string; // メモ
   nozei3Method?: Nozei3Method; // 郵送請求 / 代理人窓口発行（未設定は郵送請求）
   applicantAgentAddress?: string; // 代理人の住所（納税証明書その3）
   agentHandedDate?: string; // 代理人に交付請求書を渡した日（納税証明書その3の代理人窓口発行）
+  // ---- 年金記録（年金事務所への請求。requestKind が nenkin のとき） ----
+  nenkinMethod?: NenkinMethod; // 郵送請求 / 代理人が窓口で取得（未設定は郵送請求）
+  pensionOffice?: string; // 請求先の年金事務所（例: 八代年金事務所）
   [key: string]: unknown;
 }
 
@@ -472,8 +496,8 @@ export function mailedDocTitles(r: MailedSource): string[] {
   // 転出届は手数料がかからないため、定額小為替は自動では出さない
   // （同封した場合は手で1枚追加できる）
   if (r.requestKind === "tenshutsu") return [];
-  // 納税証明書その3の手数料は収入印紙（定額小為替ではない）
-  if (r.requestKind === "nozei3") return [];
+  // 納税証明書その3の手数料は収入印紙（定額小為替ではない）。年金記録は手数料がかからない
+  if (r.requestKind === "nozei3" || r.requestKind === "nenkin") return [];
   if (r.requestKind === "juminhyo") {
     if (r.juminhyoMethod === "window") return [];
     const title = juminhyoTitle(!!r.juminhyoMyNumber);
@@ -535,6 +559,7 @@ export function requestKindLabel(kind?: RequestKind): string {
   if (kind === "tenshutsu") return "転出届";
   if (kind === "juminhyo") return "住民票";
   if (kind === "nozei3") return "納税証明書その3（税務署）";
+  if (kind === "nenkin") return "年金記録";
   return "課税・納税証明書";
 }
 
@@ -605,4 +630,13 @@ export function yearWithReiwa(fiscalStartYear: number): string {
 
 export function fiscalYearLabel(fiscalStartYear: number): string {
   return `${fiscalStartYear}年度【${toReiwaLabel(fiscalStartYear)}年度】（${fiscalStartYear}年6月〜${fiscalStartYear + 1}年5月）`;
+}
+
+// 自治体マスタの保存で列が無いエラーになったとき、どのマイグレーションが未適用かをエラーの文から選ぶ
+export function municipalityMigrationFor(err: unknown): string {
+  const msg = err instanceof Error ? err.message : typeof err === "object" && err && "message" in err ? String((err as { message: unknown }).message) : String(err ?? "");
+  if (/cert_form_pdf|cert_form_layout|proxy_form/.test(msg)) return "0215_municipality_cert_form_pdf.sql";
+  if (/cert_form_url|juminhyo_form_url/.test(msg)) return "0212_municipality_form_urls.sql";
+  if (/website_url/.test(msg)) return "0146_municipality_website.sql";
+  return "0145_municipality_prefecture.sql";
 }

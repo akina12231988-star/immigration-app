@@ -22,6 +22,7 @@ export const ROSTER_HEADERS = [
   "No.",
   "氏名",
   "フリガナ",
+  "社員コード",
   "国籍",
   "性別",
   "生年月日",
@@ -43,7 +44,7 @@ export const ROSTER_HEADERS = [
   "退職日",
 ] as const;
 
-const ROSTER_WIDTHS = [5, 26, 22, 12, 6, 12, 22, 16, 12, 8, 12, 12, 12, 14, 18, 12, 24, 8, 16, 12, 10, 12];
+const ROSTER_WIDTHS = [5, 26, 22, 10, 12, 6, 12, 22, 16, 12, 8, 12, 12, 12, 14, 18, 12, 24, 8, 16, 12, 10, 12];
 
 function rosterRow(
   row: MonthlyBillingRow,
@@ -59,6 +60,8 @@ function rosterRow(
     index + 1,
     w.name,
     w.kana,
+    // 所属機関がつけている社員コード（0240。未登録・古い読み込みは空）
+    w.employee_code ?? "",
     w.nationality,
     w.gender,
     w.birth ?? "",
@@ -84,6 +87,14 @@ function rosterRow(
   ];
 }
 
+function rosterTotalRow(total: number): CellValue[] {
+  const iAmount = ROSTER_HEADERS.indexOf("支援費請求額");
+  const row: CellValue[] = Array.from({ length: iAmount + 1 }, () => "");
+  row[iAmount - 1] = "合計";
+  row[iAmount] = total;
+  return row;
+}
+
 // 所属機関1社分の在籍名簿シート
 export function orgRosterSheet(org: MonthlyBillingOrg, billing: MonthlyBilling): SheetSpec {
   const countText =
@@ -105,7 +116,8 @@ export function orgRosterSheet(org: MonthlyBillingOrg, billing: MonthlyBilling):
         rosterRow(row, i, billing.month, org.organizationId),
       ),
       [],
-      ["", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "合計", org.total],
+      // 「合計」は区分の列、金額は支援費請求額の列にそろえる（列を足しても位置がずれないよう見出しから決める）
+      rosterTotalRow(org.total),
     ],
   };
 }
@@ -235,8 +247,53 @@ export function monthlyBillingSheets(billing: MonthlyBilling): SheetSpec[] {
 }
 
 // 所属機関1社分だけのブック（その機関へ送るとき用）
-export function orgBillingSheets(org: MonthlyBillingOrg, billing: MonthlyBilling): SheetSpec[] {
-  return [orgRosterSheet(org, billing)];
+// 当月許可者の収入印紙代の1行（請求書作成の画面で、印紙代の金額と負担を決めたもの）
+export interface StampFeeSheetRow {
+  permitDate: string; // 在留許可日
+  workerName: string;
+  content: string; // 申請内容（在留期間の更新許可 など）
+  amount: number | null; // 収入印紙代（未入力は null）
+  payer: string; // 本人負担 / 会社負担 / 会社立替（未設定は ''）
+  billed: boolean; // 会社への請求に入れるか（会社負担・会社立替）
+  note: string; // 備考（印紙代は本人負担です。など）
+}
+
+// 「収入印紙代」シート: 誰にいくら印紙代がかかり、誰の負担か（会社へ請求するか）の一覧
+export function stampFeeSheet(org: MonthlyBillingOrg, billing: MonthlyBilling, rows: StampFeeSheetRow[]): SheetSpec {
+  const billedTotal = rows.reduce((n, r) => n + (r.billed && r.amount ? r.amount : 0), 0);
+  const allTotal = rows.reduce((n, r) => n + (r.amount ?? 0), 0);
+  return {
+    name: "収入印紙代",
+    headerRows: 1,
+    columnWidths: [5, 12, 26, 26, 14, 12, 14, 30],
+    rows: [
+      [`収入印紙代（${org.organizationName}・${monthLabel(billing.month)}に許可が下りた人）`],
+      [],
+      ["No.", "在留許可日", "氏名", "申請内容", "収入印紙代（円）", "負担", "会社への請求", "備考"],
+      ...rows.map((r, i) => [
+        i + 1,
+        r.permitDate,
+        r.workerName,
+        r.content,
+        r.amount ?? "未入力",
+        r.payer || "未設定",
+        r.billed ? "請求する" : "請求しない",
+        r.note,
+      ]),
+      [],
+      ["", "", "", "合計", allTotal, "", "", ""],
+      ["", "", "", "うち会社へ請求する額", billedTotal, "", "", ""],
+    ],
+  };
+}
+
+export function orgBillingSheets(
+  org: MonthlyBillingOrg,
+  billing: MonthlyBilling,
+  stampRows: StampFeeSheetRow[] = [],
+): SheetSpec[] {
+  // 当月に許可が下りた人がいれば、印紙代の一覧を別シートで付ける
+  return stampRows.length > 0 ? [orgRosterSheet(org, billing), stampFeeSheet(org, billing, stampRows)] : [orgRosterSheet(org, billing)];
 }
 
 // ダウンロードするファイル名

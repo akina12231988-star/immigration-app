@@ -19,6 +19,7 @@ import {
   parsePrepAmounts,
   prepAmountValue,
   serializePrepAmounts,
+  prepAmountRows,
   sumPrepAmounts,
   PREP_DOC_ATTACH_ITEMS,
   PREP_DOC_DEFS,
@@ -38,6 +39,7 @@ import {
   docYearFor,
   otherAttachedYears,
   yearOfPrepDocKey,
+  SSW2_APP_CONTENT,
 } from "./application-prep";
 
 
@@ -63,6 +65,12 @@ describe("isRequired", () => {
     expect(isRequired(def("nozei_kokuho"), meta({ app_type: "更新" }))).toBe(false);
     expect(isRequired(def("nozei_kokuho"), meta({ app_type: "更新", has_kokuho: true }))).toBe(true);
     expect(isRequired(def("hokensho"), meta({ app_type: "変更", has_kokuho: true }))).toBe(true);
+  });
+
+  it("健康保険・年金は最初は未選択（null）。未選択のあいだは国保・国民年金の書類を出さない", () => {
+    expect(EMPTY_PREP_META.has_kokuho).toBeNull();
+    expect(EMPTY_PREP_META.has_nenkin).toBeNull();
+    expect(isRequired(def("nozei_kokuho"), meta({ app_type: "更新", has_kokuho: null }))).toBe(false);
   });
 
   it("保険証・資格確認証は国保加入なら更新でも必要（認定・特定活動は加入を問わず不要）", () => {
@@ -342,6 +350,17 @@ describe("合格証の組み合わせ（cert_pattern）", () => {
   it("専門級以外の分野で就職（技能評価調書あり）→ 専門外＋技能評価調書", () => {
     expect(ids("専門外・技能評価調書")).toEqual(["cert_senmongai", "hyoka_chosho"].sort());
   });
+  it("特定技能２号の申請は、組み合わせが空のままでも２号の合格証だけ（日本語・専門外は出ない）", () => {
+    const got = evaluatePrepChecklist(
+      meta({ app_type: "変更", app_content: SSW2_APP_CONTENT, cert_pattern: "" }),
+      sources({}),
+    ).items
+      .map((x) => x.def.id)
+      .filter((id) =>
+        ["cert_senmonkyu", "cert_nihongo", "cert_senmongai", "cert_ssw2", "hyoka_chosho"].includes(id),
+      );
+    expect(got).toEqual(["cert_ssw2"]);
+  });
   it("更新申請には合格証・調書は出ない", () => {
     const updateIds = evaluatePrepChecklist(
       meta({ app_type: "更新", cert_pattern: "専門級" }),
@@ -586,5 +605,25 @@ describe("立替払いの準備状況（納税証明書・年金記録）", () =
   });
   it("課税証明書には立替払いの選択肢を出さない", () => {
     expect(prepStatusOption("kazei", PREP_STATUS_ADVANCE_INSTRUCTED)).toBeNull();
+  });
+});
+
+describe("源泉徴収票の金額の入力欄（もう1枚追加）", () => {
+  it("足した空の欄も並べる。何も無ければ空欄1つ", () => {
+    expect(prepAmountRows("184648+")).toEqual(["184648", ""]);
+    expect(prepAmountRows("")).toEqual([""]);
+    expect(prepAmountRows("871608+500000")).toEqual(["871608", "500000"]);
+  });
+});
+
+describe("推薦状が要るか", () => {
+  it("カンボジアは在留資格を問わず、ベトナムは技能実習のときだけ（未登録は出す）", async () => {
+    const { suisenjoRequired } = await import("./application-prep");
+    expect(suisenjoRequired("カンボジア", "特定活動")).toBe(true);
+    expect(suisenjoRequired("ベトナム", "技能実習3号ロ")).toBe(true);
+    expect(suisenjoRequired("ベトナム", "特定活動")).toBe(false);
+    expect(suisenjoRequired("ベトナム", "")).toBe(true);
+    expect(suisenjoRequired("インドネシア", "技能実習2号ロ")).toBe(false);
+    expect(suisenjoRequired("", "")).toBe(true);
   });
 });

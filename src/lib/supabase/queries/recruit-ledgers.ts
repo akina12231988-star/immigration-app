@@ -94,6 +94,10 @@ interface SeekerWorkerRow {
 
 interface SeekerAppRow {
   worker_id: string;
+  // この応募の求職受付（0239。未適用・空なら外国人の求職受付）
+  jobseeker_no?: string | null;
+  jobseeker_accepted_on?: string | null;
+  jobseeker_valid_until?: string | null;
   applied_on: string;
   result: string;
   result_on: string | null;
@@ -123,13 +127,18 @@ export async function fetchSeekerLedger(
         "id, name, address, birth, field, jobseeker_no, jobseeker_accepted_on, jobseeker_valid_until",
       )
       .order("name", { ascending: true }),
-    supabase
-      .from("job_applications")
-      .select(
+    (async () => {
+      const cols =
         "worker_id, applied_on, result, result_on, employment_term, separation_status, separation_checked_on, separation_check_method, " +
-          "organizations(name), job_postings(acceptance_no, contact_person, sheet)",
-      )
-      .order("applied_on", { ascending: true }),
+        "organizations(name), job_postings(acceptance_no, contact_person, sheet)";
+      // 応募ごとの求職受付（0239）。未適用なら外国人の求職受付だけで作る
+      const withReception = await supabase
+        .from("job_applications")
+        .select(`${cols}, jobseeker_no, jobseeker_accepted_on, jobseeker_valid_until`)
+        .order("applied_on", { ascending: true });
+      if (!withReception.error) return withReception;
+      return supabase.from("job_applications").select(cols).order("applied_on", { ascending: true });
+    })(),
   ]);
   if (workersRes.error) throw workersRes.error;
   if (appsRes.error) throw appsRes.error;
@@ -145,29 +154,65 @@ export async function fetchSeekerLedger(
   for (const w of (workersRes.data as unknown as SeekerWorkerRow[]) ?? []) {
     const apps = appsByWorker.get(w.id) ?? [];
     if (apps.length === 0 && !w.jobseeker_no && !w.jobseeker_accepted_on) continue;
-    entries.push({
-      jobseeker_no: w.jobseeker_no ?? "",
-      name: w.name,
-      address: w.address ?? "",
-      birth: w.birth ?? "",
-      desired_job_type: w.field ?? "",
-      accepted_on: w.jobseeker_accepted_on ?? apps[0]?.applied_on ?? "",
-      valid_until: w.jobseeker_valid_until ?? "",
-      note: "",
-      applications: apps.map((a) => ({
-        applied_on: a.applied_on,
-        acceptance_no: a.job_postings?.acceptance_no ?? "",
-        employer_name: a.organizations?.name ?? "",
-        contact_person: a.job_postings?.contact_person ?? "",
-        contract_term: contractTermOf(a.job_postings?.sheet),
-        result: a.result,
-        result_on: a.result_on,
-        employment_term: a.employment_term ?? "",
-        separation_status: a.separation_status ?? "",
-        separation_checked_on: a.separation_checked_on,
-        separation_check_method: a.separation_check_method ?? "",
-      })),
+    // 求職受付ごとに分ける（応募に受付が入っていればそれ、無ければ外国人の求職受付）。
+    // 退職後の新しい求職は新しい受付として別の行のまとまりになる
+    const groups = groupSeekerApps(apps, {
+      no: w.jobseeker_no ?? "",
+      acceptedOn: w.jobseeker_accepted_on,
+      validUntil: w.jobseeker_valid_until,
     });
+    for (const g of groups) {
+      entries.push({
+        jobseeker_no: g.no,
+        name: w.name,
+        address: w.address ?? "",
+        birth: w.birth ?? "",
+        desired_job_type: w.field ?? "",
+        accepted_on: g.acceptedOn ?? g.apps[0]?.applied_on ?? "",
+        valid_until: g.validUntil ?? "",
+        note: "",
+        applications: g.apps.map((a) => ({
+          applied_on: a.applied_on,
+          acceptance_no: a.job_postings?.acceptance_no ?? "",
+          employer_name: a.organizations?.name ?? "",
+          contact_person: a.job_postings?.contact_person ?? "",
+          contract_term: contractTermOf(a.job_postings?.sheet),
+          result: a.result,
+          result_on: a.result_on,
+          employment_term: a.employment_term ?? "",
+          separation_status: a.separation_status ?? "",
+          separation_checked_on: a.separation_checked_on,
+          separation_check_method: a.separation_check_method ?? "",
+        })),
+      });
+    }
   }
   return entries;
+}
+
+// 1人の応募を求職受付ごとにまとめる（受付年月日の古い順）。応募が無い人は外国人の求職受付だけの1つ
+export function groupSeekerApps<
+  A extends { jobseeker_no?: string | null; jobseeker_accepted_on?: string | null; jobseeker_valid_until?: string | null; applied_on: string },
+>(
+  apps: A[],
+  worker: { no: string; acceptedOn: string | null; validUntil: string | null },
+): { no: string; acceptedOn: string | null; validUntil: string | null; apps: A[] }[] {
+  if (apps.length === 0) return [{ ...worker, apps: [] }];
+  const out = new Map<string, { no: string; acceptedOn: string | null; validUntil: string | null; apps: A[] }>();
+  for (const a of apps) {
+    const own = !!(a.jobseeker_no || a.jobseeker_accepted_on);
+    const no = own ? (a.jobseeker_no ?? "") : worker.no;
+    const key = no || `受付日:${own ? (a.jobseeker_accepted_on ?? "") : (worker.acceptedOn ?? "")}`;
+    const g = out.get(key) ?? {
+      no,
+      acceptedOn: own ? (a.jobseeker_accepted_on ?? null) : worker.acceptedOn,
+      validUntil: own ? (a.jobseeker_valid_until ?? null) : worker.validUntil,
+      apps: [],
+    };
+    g.apps.push(a);
+    out.set(key, g);
+  }
+  return [...out.values()].sort((x, y) =>
+    (x.acceptedOn ?? x.apps[0]?.applied_on ?? "").localeCompare(y.acceptedOn ?? y.apps[0]?.applied_on ?? ""),
+  );
 }

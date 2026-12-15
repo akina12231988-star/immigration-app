@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  compareSswRefundRecords,
+  isSswRefundRecord,
+  needsSswRefundSalesNo,
+  sumSswRefunds,
   excelDateSerial,
   sswInsuranceExpiryState,
   sswStartOnFromPaidOn,
@@ -24,6 +28,8 @@ import {
   sswBurdenUnsetCount,
   isSswTodoInProgress,
   sswColumnOf,
+  sswPermitInfo,
+  type SswPermitApplication,
   sswDeclineNote,
   sswInsuranceMonths,
   sswInsuranceState,
@@ -352,6 +358,14 @@ describe("加入月数の計算", () => {
     expect(sswInsuranceMonths("2026-09-08", "2027-04-07")).toBe(7);
     expect(sswInsuranceMonths("2026-09-08", "2026-10-08")).toBe(1);
     expect(sswInsuranceMonths("2026-09-08", "2026-10-09")).toBe(2);
+  });
+
+  it("12ヶ月を超える在留期限でも、申込は12ヶ月まで", async () => {
+    const { isSswMonthsCapped } = await import("./ssw-insurance");
+    expect(sswInsuranceMonths("2026-12-02", "2028-02-01")).toBe(12);
+    expect(isSswMonthsCapped("2026-12-02", "2028-02-01")).toBe(true);
+    expect(sswInsuranceMonths("2026-12-02", "2027-12-02")).toBe(12);
+    expect(isSswMonthsCapped("2026-12-02", "2027-12-02")).toBe(false);
   });
 
   it("在留期限が未登録・始期が期限より後のときは計算しない", () => {
@@ -776,15 +790,15 @@ describe("sswStatusOptionsFor（加入と解約で進行中の言い方を分け
   });
   const all = [opt("未着手", "未着手"), opt("申込手続中", "進行中"), opt(SSW_CANCEL_MAILED_STATUS, "進行中"), opt("完了", "完了")];
   it("加入手続きの表には「解約書類郵送済み」を出さない", () => {
-    expect(sswStatusOptionsFor("join", all).map((o) => o.name)).toEqual(["未着手", "申込手続中", "完了"]);
+    expect(sswStatusOptionsFor("join", all).map((o) => o.name)).toEqual(["未着手", "申込手続中", "完了", "キャンセル"]);
   });
   it("解約手続きの表には「申込手続中」を出さない", () => {
-    expect(sswStatusOptionsFor("cancel", all).map((o) => o.name)).toEqual(["未着手", SSW_CANCEL_MAILED_STATUS, "完了"]);
+    expect(sswStatusOptionsFor("cancel", all).map((o) => o.name)).toEqual(["未着手", SSW_CANCEL_MAILED_STATUS, "完了", "キャンセル"]);
   });
   it("0194 未適用で「解約書類郵送済み」が無くても、完了の前に足して選べるようにする", () => {
     const old = [opt("未着手", "未着手"), opt("申込手続中", "進行中"), opt("完了", "完了")];
     const list = sswStatusOptionsFor("cancel", old);
-    expect(list.map((o) => o.name)).toEqual(["未着手", SSW_CANCEL_MAILED_STATUS, "完了"]);
+    expect(list.map((o) => o.name)).toEqual(["未着手", SSW_CANCEL_MAILED_STATUS, "完了", "キャンセル"]);
     expect(list[1].stage).toBe("進行中");
   });
   it("ほかの構成の選択肢は混ぜない", () => {
@@ -800,5 +814,124 @@ describe("sswCancelMailToText（解約書類の送付先の宛名）", () => {
     expect(lines[1]).toBe(SSW_CANCEL_MAIL_TO.address);
     expect(lines[2]).toBe(`${SSW_CANCEL_MAIL_TO.company} 御中`);
     expect(lines[3]).toContain(SSW_CANCEL_MAIL_TO.tel);
+  });
+});
+
+describe("sswPermitInfo（特定技能1号の許可が下りているか）", () => {
+  const w = { residence_status: "特定技能1号", residence_permit_date: "2025-04-01" };
+  const app = (p: Partial<SswPermitApplication>): SswPermitApplication => ({
+    worker_id: "w1", content: "在留資格の変更許可", approved: false, approval_date: null, granted_permit_date: null, visa_at_grant: "", withdrawn_on: null, ...p,
+  });
+  it("特定技能1号への変更許可・1号の更新許可が下りていれば出す", () => {
+    expect(sswPermitInfo(w, [app({ approved: true, granted_permit_date: "2026-11-01", visa_at_grant: "特定技能1号" })])).toMatchObject({ ok: true, kind: "変更許可", permitDate: "2026-11-01" });
+    expect(sswPermitInfo(w, [app({ content: "在留期間の更新許可", granted_permit_date: "2026-10-01", visa_at_grant: "特定技能1号更新" })])).toMatchObject({ ok: true, kind: "更新許可" });
+  });
+  it("申請中で許可がまだなら出さない（在留資格の欄が先に特定技能1号になっていても）", () => {
+    const r = sswPermitInfo(w, [app({})]);
+    expect(r.ok).toBe(false);
+    expect(r.reason).toContain("申請中");
+  });
+  it("最後の許可が特定活動なら出さない", () => {
+    expect(sswPermitInfo(w, [app({ granted_permit_date: "2026-05-01", visa_at_grant: "特定活動（特定技能1号以降準備）" })]).ok).toBe(false);
+  });
+  it("取下げた申請は見ない。申請の記録が無い人は在留許可日と在留資格で判断", () => {
+    expect(sswPermitInfo(w, [app({ withdrawn_on: "2026-01-01" })])).toMatchObject({ ok: true, kind: "許可（申請の記録なし）" });
+    expect(sswPermitInfo({ residence_status: "特定技能1号", residence_permit_date: null }, []).ok).toBe(false);
+  });
+});
+
+describe("キャンセル（TODOを作ったあとに加入しないことになった）", () => {
+  it("キャンセルのTODOは完了の扱い", () => {
+    const map = sswTodosByWorker(
+      [{ id: "t1", todo_no: "TODO-1", kind: "特定技能総合保険", worker_id: "w1", title: "特定技能総合保険の加入手続き", status: "キャンセル" }],
+      [],
+    );
+    expect(map.get("w1")?.join?.done).toBe(true);
+  });
+});
+
+describe("採用がキャンセルになった人・帰国した人", () => {
+  it("加入していなければ一覧に出さない（加入手続きの対象にしない）", () => {
+    const base = { residence_status: "特定技能1号", ssw_insurance_expiry_date: null, ssw_insurance_no: "" };
+    expect(sswInsuranceState(worker({ ...base, status: "キャンセル" }), "会社負担", "2026-11-08")).toBe("none");
+    expect(sswInsuranceState(worker({ ...base, status: "帰国" }), "会社負担", "2026-11-08")).toBe("none");
+  });
+  it("加入したままなら解約手続きに出す", () => {
+    expect(
+      sswInsuranceState(worker({ status: "キャンセル", ssw_insurance_expiry_date: "2027-04-07", ssw_insurance_no: "B1" }), "会社負担", "2026-11-08"),
+    ).toBe("cancel");
+  });
+});
+
+describe("sswPermitInfo の所属機関・審査中", () => {
+  const w = { residence_status: "特定技能1号", residence_permit_date: "2025-04-01" };
+  const base: SswPermitApplication = { worker_id: "w1", content: "在留資格の変更許可", approved: false, approval_date: null, granted_permit_date: null, visa_at_grant: "", withdrawn_on: null };
+  it("許可した申請の所属機関を返す", () => {
+    expect(sswPermitInfo(w, [{ ...base, granted_permit_date: "2026-09-07", visa_at_grant: "特定技能1号", organization_id: "o1" }]).orgId).toBe("o1");
+  });
+  it("審査中の申請があれば、許可が下りていても審査中を返す（更新の審査中など）", () => {
+    const r = sswPermitInfo(w, [
+      { ...base, granted_permit_date: "2025-04-01", visa_at_grant: "特定技能1号", organization_id: "o1" },
+      { ...base, content: "在留期間の更新許可", status: "申請済", application_date: "2026-10-30", organization_id: "o2" },
+    ]);
+    expect(r.ok).toBe(true);
+    expect(r.reviewing).toEqual({ orgId: "o2", appliedOn: "2026-10-30", content: "在留期間の更新許可" });
+  });
+  it("申請前・取下げは審査中にしない", () => {
+    expect(sswPermitInfo(w, [{ ...base, status: "申請前" }]).reviewing).toBeNull();
+    expect(sswPermitInfo(w, [{ ...base, status: "申請済", withdrawn_on: "2026-10-01" }]).reviewing).toBeNull();
+  });
+});
+
+describe("解約済み・返戻金の記録", () => {
+  const rec = (name: string, amount: number | null, paidOn: string | null = null, salesNo = "") => ({
+    name,
+    ssw_insurance_refund_amount: amount,
+    ssw_insurance_refund_paid_on: paidOn,
+    ssw_insurance_refund_sales_no: salesNo,
+  });
+
+  it("解約手続きが完了した人と、返戻金・振込日を入れた人を出す", () => {
+    expect(isSswRefundRecord(rec("A", null), true)).toBe(true);
+    expect(isSswRefundRecord(rec("B", 1320), false)).toBe(true);
+    expect(isSswRefundRecord(rec("C", 0), false)).toBe(true); // 返戻金 0円も記録として残す
+    expect(isSswRefundRecord(rec("D", null, "2026-12-23"), false)).toBe(true);
+    expect(isSswRefundRecord(rec("E", null), false)).toBe(false);
+  });
+
+  it("解約売上No.が要るのは返戻金が1円以上で売上No.が空の人", () => {
+    expect(needsSswRefundSalesNo(rec("A", 1320))).toBe(true);
+    expect(needsSswRefundSalesNo(rec("B", 1320, null, "SP-0000000300"))).toBe(false);
+    expect(needsSswRefundSalesNo(rec("C", 0))).toBe(false);
+    expect(needsSswRefundSalesNo(rec("D", null))).toBe(false);
+  });
+
+  it("振込日が無い人を先頭に、振込日の新しい順・氏名順に並べる", () => {
+    const list = [
+      rec("B", 1, "2026-12-23"),
+      rec("A", 1, "2026-12-23"),
+      rec("C", 1, "2027-01-20"),
+      rec("D", 1, null),
+    ];
+    expect([...list].sort(compareSswRefundRecords).map((r) => r.name)).toEqual(["D", "C", "A", "B"]);
+  });
+
+  it("返戻金の合計（明細の合計 34,720円）", () => {
+    const amounts = [0, 1320, 1320, 3990, 3990, 4100, 5320, 7340, 7340];
+    expect(sumSswRefunds(amounts.map((a) => rec("x", a)))).toBe(34720);
+    expect(sumSswRefunds([rec("x", null), rec("y", 100)])).toBe(100);
+  });
+});
+
+describe("保険料（加入タイプA・100％補償期間なし）", () => {
+  it("申込サイトの画面の金額。合計は分かる人だけ足し、分からない人数を返す", async () => {
+    const { sswPremium, sswPremiumTotal } = await import("./ssw-insurance");
+    expect(sswPremium(8)).toBe(6140);
+    expect(sswPremium(11)).toBe(8180);
+    expect(sswPremium(1)).toBe(1480);
+    expect(sswPremium(12)).toBe(8820);
+    expect(sswPremium(14)).toBeNull(); // 料金表に無い
+    expect(sswPremium(null)).toBeNull();
+    expect(sswPremiumTotal([8, 9, 10, 11, null])).toEqual({ total: 28660, counted: 4, unknown: 1 });
   });
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  sortedFinancialIndices,
   councilSubmissionsLine,
   FINANCIAL_DEFAULT_ROWS,
   digitsOnly,
@@ -388,6 +389,16 @@ describe("ownedRentPerPerson / lodgingCalcText", () => {
     expect(ownedRentPerPerson({ ...base, max_residents: "" })).toBeNull();
     expect(lodgingCalcText({ ...base, total_cost: "" })).toBe("");
   });
+  it("自己所有物件で総費用・耐用年数が無くても、家賃・人数・上限だけで文を作る", async () => {
+    const { lodgingCalcText } = await import("./organization-intake");
+    const old = { ...base, purchase_state: "中古", total_cost: "", useful_years: "" };
+    expect(lodgingCalcText({ ...old, rent: "20,000", max_residents: "5", rent_cap: "15,000" })).toBe(
+      "大家方面: 自己所有物件・中古。家賃 1人あたり 月額 20,000円 × 最大入居人数 5名 ＝ 物件全体の家賃 月額 100,000円。本人からの徴収は上限 月額 15,000円とし、差額 5,000円は会社負担",
+    );
+    expect(lodgingCalcText({ ...old, max_residents: "5", rent_cap: "15,000" })).toBe(
+      "大家方面: 自己所有物件・中古。本人から徴収する額 1人あたり 月額 15,000円（上限）、最大入居人数 5名",
+    );
+  });
   it("本人から徴収する上限があれば、上限と会社負担を説明に足す", async () => {
     const { lodgingCalcText, lodgingCharge } = await import("./organization-intake");
     expect(lodgingCharge({ rent_cap: "15,000" }, 20000)).toEqual({ charge: 15000, employer: 5000, capped: true });
@@ -491,5 +502,31 @@ describe("lodgingCalcNote（寮の計算内容の説明）", () => {
     expect(lodgingCalcNote({ ...base, calc_note: "会社が借り上げた社宅の家賃を3名で按分" })).toBe(
       "会社が借り上げた社宅の家賃を3名で按分",
     );
+  });
+});
+
+describe("sortedFinancialIndices（決算情報の期の並び）", () => {
+  const row = (p: Partial<import("@/types/db").OrgFinancialYear>) => ({
+    year: "", term: "", period_from: "", period_to: "", sales: "", ordinary: "", net: "", assets: "", ...p,
+  });
+  it("法人は期の数字で並べ、空の行は最後のまま", () => {
+    const rows = [row({ term: "10" }), row({ term: "12" }), row({}), row({ term: "11" })];
+    expect(sortedFinancialIndices(rows, "法人", "desc")).toEqual([1, 3, 0, 2]);
+    expect(sortedFinancialIndices(rows, "法人", "asc")).toEqual([0, 3, 1, 2]);
+  });
+  it("期が無ければ期間の終了、個人事業主は令和の年で並べる", () => {
+    expect(sortedFinancialIndices([row({ period_to: "7年3月" }), row({ period_to: "８年３月" })], "法人", "desc")).toEqual([1, 0]);
+    expect(sortedFinancialIndices([row({ year: "5" }), row({ year: "7" }), row({ year: "6" })], "個人事業主", "desc")).toEqual([1, 2, 0]);
+  });
+});
+
+describe("financialsWithSalesNewestFirst", () => {
+  it("あとから足した新しい年の行を先頭にする（入れた順ではなく期の順）", async () => {
+    const { financialsWithSalesNewestFirst, emptyFinancialYear } = await import("./organization-intake");
+    const row = (year: string, sales: string) => ({ ...emptyFinancialYear(), year, sales });
+    const rows = [row("6", "89176595"), row("5", "90081045"), row("4", "53161240"), row("7", "98905429"), row("", "")];
+    expect(financialsWithSalesNewestFirst(rows, "個人事業主").map((f) => f.year)).toEqual(["7", "6", "5", "4"]);
+    expect(financialsWithSalesNewestFirst(rows, "個人事業主")[0].sales).toBe("98905429");
+    expect(financialsWithSalesNewestFirst(null, "")).toEqual([]);
   });
 });

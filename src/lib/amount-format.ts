@@ -17,11 +17,16 @@ export function stripAmountCommas(value: string): string {
   return value.replace(/[,，]/g, "");
 }
 
-// 数字だけの入力か（「,」と全角数字、小数点は許す）。
+// 先頭のマイナス記号（半角・全角・長音・数学のマイナス）を半角の「-」にそろえる
+function normalizeMinus(s: string): string {
+  return s.replace(/^[-－−ー‐]/, "-");
+}
+
+// 数字だけの入力か（「,」と全角数字、小数点、先頭のマイナスは許す）。
 // 「無し」「約1万円」「なし」などが混じっているときは false
 function isNumericAmount(value: string): boolean {
-  const half = toHalfWidthDigits(value.trim());
-  return half !== "" && /^[0-9,，]*\.?[0-9]*$/.test(half) && /[0-9]/.test(half);
+  const half = normalizeMinus(toHalfWidthDigits(value.trim()));
+  return half !== "" && /^-?[0-9,，]*\.?[0-9]*$/.test(half) && /[0-9]/.test(half);
 }
 
 // 入力欄に出す文字。数字だけのときは3桁ごとに「,」を入れる（小数はそのまま後ろに付ける）
@@ -30,10 +35,12 @@ export function formatAmountInput(value: string | number | null | undefined): st
   const text = typeof value === "number" ? (value === 0 ? "" : String(value)) : value;
   if (!isNumericAmount(text)) return text;
 
-  const half = toHalfWidthDigits(text.trim());
-  const [intPart = "", decimalPart] = stripAmountCommas(half).split(".");
+  const half = normalizeMinus(toHalfWidthDigits(text.trim()));
+  // マイナス（値引き・返金など）は符号を残して、数字の部分だけに「,」を入れる
+  const sign = half.startsWith("-") ? "-" : "";
+  const [intPart = "", decimalPart] = stripAmountCommas(sign ? half.slice(1) : half).split(".");
   // 先頭の余分な0は残す（「0」「007」と打った内容を勝手に変えない）
-  const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const grouped = sign + intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   return decimalPart === undefined ? grouped : `${grouped}.${decimalPart}`;
 }
 

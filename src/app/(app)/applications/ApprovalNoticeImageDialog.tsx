@@ -17,6 +17,9 @@ import {
   type ApprovalNoticeOverride,
 } from "@/lib/approval-notice-image";
 import type { Application } from "@/types/application";
+import { createClient } from "@/lib/supabase/client";
+import { stampPayersForApplications } from "@/lib/supabase/queries/stamp-payer";
+import type { StampFeePayer } from "@/lib/stamp-fee";
 
 const INPUT = "min-h-[36px] rounded-lg border border-border bg-surface px-2 text-sm focus:border-brand focus:outline-none";
 
@@ -46,6 +49,21 @@ export function ApprovalNoticeImageDialog({
   const [todoNos] = useState<Record<string, string>>(() =>
     Object.fromEntries(apps.map((a) => [a.id, todoNoLabel?.(a) ?? ""])),
   );
+  // 収入印紙代の負担（申請準備で選んだもの。請求書作成と同じ選び方）。読めなければ「未設定」
+  const [stampPayers, setStampPayers] = useState<Record<string, StampFeePayer | "">>({});
+  // 開いた時点の申請で一度だけ読む（親の再描画で配列が作り直されても読み直さない）
+  const [stampApps] = useState(() => apps);
+  useEffect(() => {
+    let cancelled = false;
+    stampPayersForApplications(createClient(), stampApps)
+      .then((m) => {
+        if (!cancelled) setStampPayers(m);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [stampApps]);
   // まとめて決める「連絡が来た日」「手段」。人ごとに直したものは overrides に入る
   const [dateAll, setDateAll] = useState(today);
   const [via, setVia] = useState<string>(APPROVAL_NOTICE_VIAS[0]);
@@ -63,9 +81,10 @@ export function ApprovalNoticeImageDialog({
         custodyNoLabel: (a) => custodyNos[a.id] ?? "—",
         tantouLabel: (a) => tantous[a.id] ?? "",
         todoNoLabel: (a) => todoNos[a.id] ?? "",
+        stampPayerOf: (a) => stampPayers[a.id] ?? "",
         overrides,
       }),
-    [apps, today, via, custodyNos, tantous, todoNos, overrides],
+    [apps, today, via, custodyNos, tantous, todoNos, stampPayers, overrides],
   );
   const chunks = useMemo(() => chunkApprovalNoticeItems(items, perImage), [items, perImage]);
 

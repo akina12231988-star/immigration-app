@@ -59,8 +59,9 @@ export interface PrepChecklistMeta {
   // 選んだ申請の内容（準備の内容・只今の状況と同じ7つ。0121）。
   // app_type はこれを元に決まる（必要書類のチェックリストは従来どおり app_type で決まる）
   app_content: string;
-  has_kokuho: boolean;
-  has_nenkin: boolean;
+  // いまの健康保険・年金（申請時点）。true = 国民健康保険・国民年金、false = 社会保険・厚生年金、null = 未選択（0246）
+  has_kokuho: boolean | null;
+  has_nenkin: boolean | null;
   target_reiwa: number | null;
   kenshin_items_ok: boolean;
   tantou: string; // 担当者（'' = 未定。申請一覧からもあとで設定できる）
@@ -93,8 +94,8 @@ export const PREP_CERT_PATTERNS: { value: PrepCertPattern; label: string }[] = [
 export const EMPTY_PREP_META: PrepChecklistMeta = {
   app_type: "",
   app_content: "",
-  has_kokuho: false,
-  has_nenkin: false,
+  has_kokuho: null,
+  has_nenkin: null,
   target_reiwa: null,
   kenshin_items_ok: false,
   tantou: "",
@@ -282,8 +283,9 @@ export const PREP_DOC_DEFS: PrepDocDef[] = [
     id: "suisenjo",
     label: "推薦状",
     appliesTo: ["変更", "認定"],
-    // 推薦状が要るのはカンボジア国籍だけ（ベトナムは資格変更なら発行不要）
-    nationalities: ["カンボジア"],
+    // 推薦状が要るのは、カンボジア国籍（いまの在留資格を問わない）と、
+    // いまの在留資格が技能実習のベトナム国籍（suisenjoRequired で判定）
+    nationalities: ["カンボジア", "ベトナム"],
     note: "送り出し機関、または大使館への郵送請求で取得する（カンボジア国籍のみ必要）",
     source: { kind: "doc", docKey: "prep_suisenjo" },
     manageInline: true,
@@ -367,16 +369,44 @@ export function prepDocLabel(
   return `${y}${def.yearKind} ${def.label}`;
 }
 
+// 実際に使う合格証の組み合わせ。特定技能２号の申請は、保存されている値にかかわらず
+// 「特定技能２号の合格証のみ」（申請種別だけ２号に変わり、組み合わせが空のまま残っていることがある）
+export function effectiveCertPattern(meta: PrepChecklistMeta): "" | PrepCertPattern {
+  if (meta.app_content === SSW2_APP_CONTENT) return "特定技能2号";
+  return meta.cert_pattern;
+}
+
+// 推薦状が要るか（国籍と、いまの在留資格から）。
+//  ・カンボジア国籍 … いまの在留資格を問わず必要
+//  ・ベトナム国籍   … いまの在留資格が技能実習のときだけ必要（在留資格が未登録のときは出す）
+//  ・国籍が未登録   … 出す（選んでもらう）
+export function suisenjoRequired(nationality: string, residenceStatus = ""): boolean {
+  const n = nationality.trim();
+  if (!n) return true;
+  if (n.includes("カンボジア")) return true;
+  if (n.includes("ベトナム")) {
+    const s = residenceStatus.trim();
+    return !s || s.includes("技能実習");
+  }
+  return false;
+}
+
 // その申請種別・条件で必要な書類か
+// residenceStatus はいまの在留資格（推薦状の判定に使う）
 export function isRequired(
   def: PrepDocDef,
   meta: PrepChecklistMeta,
   nationality = "",
+  residenceStatus = "",
 ): boolean {
   if (!meta.app_type) return false;
   if (!def.appliesTo.includes(meta.app_type)) return false;
-  // 国籍が決まっている書類（推薦状＝カンボジアのみ）。国籍が未登録のときは出す
-  if (def.nationalities && nationality && !def.nationalities.includes(nationality)) return false;
+  if (def.id === "suisenjo") {
+    if (!suisenjoRequired(nationality, residenceStatus)) return false;
+  } else if (def.nationalities && nationality && !def.nationalities.includes(nationality)) {
+    // 国籍が決まっている書類。国籍が未登録のときは出す
+    return false;
+  }
   // 申請の内容で外す書類（特定活動ビザの更新のときの税の証明書など）
   if (def.excludeAppContents?.includes(meta.app_content)) return false;
   // 在留資格認定・特定活動は国保・国民年金の加入を問わない（チェック欄も出さない）ため、
@@ -386,9 +416,10 @@ export function isRequired(
   // 年金記録は、特定技能の更新・変更・2号への変更では加入のチェックにかかわらず必ず必要
   if (def.requiredIf === "nenkin" && !meta.has_nenkin && !isNenkinAlwaysRequired(meta.app_content)) return false;
   if (def.certPatterns) {
+    const pattern = effectiveCertPattern(meta);
     // 組み合わせ未選択のときは調書以外（合格証3種）を表示して選択を促す
-    if (!meta.cert_pattern) return def.id !== "hyoka_chosho";
-    return def.certPatterns.includes(meta.cert_pattern);
+    if (!pattern) return def.id !== "hyoka_chosho";
+    return def.certPatterns.includes(pattern);
   }
   return true;
 }
@@ -513,8 +544,9 @@ export function evaluatePrepChecklist(
   sources: PrepDocSources,
   docStatuses: Record<string, string> = {},
   nationality = "",
+  residenceStatus = "",
 ): { items: PrepDocStatus[]; missing: PrepDocStatus[] } {
-  const items = PREP_DOC_DEFS.filter((def) => isRequired(def, meta, nationality)).map((def) => {
+  const items = PREP_DOC_DEFS.filter((def) => isRequired(def, meta, nationality, residenceStatus)).map((def) => {
     const fileSatisfied = isSatisfied(def, meta, sources);
     return {
       def,
@@ -765,6 +797,9 @@ export const PREP_DOC_STATUS_OPTIONS: Record<string, PrepDocStatusOption[]> = {
   suisenjo: [
     { value: "送り出し機関に依頼中", done: false },
     { value: "大使館へ郵送請求中", done: false, extras: [{ kind: "tracking" }] },
+    // 推薦状の発行に住民票が要るとき（大使館などへ出す住民票を先に取る）
+    { value: "住民票を郵送請求中", done: false, extras: [{ kind: "mailing" }] },
+    { value: "住民票を代理人で発行依頼中", done: false, extras: [{ kind: "issuer", label: "発行依頼先（代理人）" }, { kind: "date", label: "依頼日" }] },
     { value: "発行済", done: true },
     { value: "特定活動からの資格変更の為、発行なし（国籍：ベトナム）", done: true, noFile: true },
   ],
@@ -807,6 +842,12 @@ export function parsePrepAmounts(amount: string): string[] {
     .split("+")
     .map((s) => s.trim())
     .filter((s) => s !== "");
+}
+
+// 入力欄に並べる金額（空の欄も残す。「もう1枚追加」で足した空の欄を出すため）。何も無ければ空欄1つ
+export function prepAmountRows(amount: string): string[] {
+  const rows = (amount ?? "").split("+").map((s) => s.trim());
+  return rows.length === 0 ? [""] : rows;
 }
 
 // 配列を保存形式にする（数字だけ・「+」区切り。空の項目は落とす）

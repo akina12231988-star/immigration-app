@@ -15,6 +15,7 @@ export default async function BlankPostingSheetPage() {
   const sheet = {
     ...emptyPostingSheet(),
     work_location_change: "",
+    job_description_change: "",
     contract_term_kind: "",
     social_insurance: "",
     employment_insurance: "",

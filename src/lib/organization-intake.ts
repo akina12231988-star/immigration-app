@@ -6,6 +6,7 @@ import type {
   OrgFinancialYear,
   OrgJapaneseStaff,
   OrgLodging,
+  OrgNewHireWage,
   OrgOfficer,
   OrgShift,
   OrgWorkplace,
@@ -17,6 +18,45 @@ import { orgSupportManagers, orgSupportStaff } from "@/lib/support-system";
 
 // 決算情報の初期行数（年月の経過に合わせて行は追加できる）
 export const FINANCIAL_DEFAULT_ROWS = 3;
+
+// 決算情報の期の並べ替え用の値（大きいほど新しい）。
+// 法人は「◯期分」の数字（無ければ期間の終了「8年3月」）、個人事業主は「令和◯年分」の数字。読めなければ null
+export function financialOrderKey(row: OrgFinancialYear, fiscalKind: string): number | null {
+  const num = (s: string) => {
+    const m = /\d+/.exec((s ?? "").normalize("NFKC"));
+    return m ? Number(m[0]) : null;
+  };
+  if (fiscalKind === "個人事業主") return num(row.year);
+  const term = num(row.term);
+  if (term !== null) return term;
+  const m = /(\d+)\s*年\s*(\d+)?/.exec((row.period_to ?? "").normalize("NFKC"));
+  return m ? Number(m[1]) * 12 + Number(m[2] ?? 0) : null;
+}
+
+// 画面に出す期の順番（元の並びの番号の配列）。desc=新しい期が上・asc=古い期が上。
+// 期が読めない行（まだ空の行など）は、入れた順のまま最後に出す
+export function sortedFinancialIndices(
+  rows: OrgFinancialYear[],
+  fiscalKind: string,
+  dir: "asc" | "desc",
+): number[] {
+  const keyed = rows.map((r, i) => ({ i, k: financialOrderKey(r, fiscalKind) }));
+  const known = keyed.filter((x): x is { i: number; k: number } => x.k !== null);
+  known.sort((a, b) => (dir === "desc" ? b.k - a.k : a.k - b.k) || a.i - b.i);
+  return [...known.map((x) => x.i), ...keyed.filter((x) => x.k === null).map((x) => x.i)];
+}
+
+// 売上高が入っている決算情報を、新しい期から順に（申請書の「年間売上金額（直近年度）」などに使う）。
+// 入れた順ではなく期で並べるので、新しい年の行をあとから足しても最新が先頭になる
+export function financialsWithSalesNewestFirst(
+  rows: OrgFinancialYear[] | null | undefined,
+  fiscalKind: string | null | undefined,
+): OrgFinancialYear[] {
+  const list = rows ?? [];
+  return sortedFinancialIndices(list, fiscalKind ?? "", "desc")
+    .map((i) => list[i])
+    .filter((f) => !!f && String(f.sales ?? "").trim() !== "");
+}
 
 export function emptyFinancialYear(): OrgFinancialYear {
   return {
@@ -163,6 +203,15 @@ export function normalizeSalesItems(raw: unknown): OrgSalesItems {
   return out;
 }
 
+// 新人の時給（月給）の決まり。知らない形の行は捨て、足りない項目は空にする
+export function normalizeNewHireWages(v: unknown): OrgNewHireWage[] {
+  if (!Array.isArray(v)) return [];
+  const s = (x: unknown) => (typeof x === "string" ? x : "");
+  return v
+    .filter((r): r is Record<string, unknown> => !!r && typeof r === "object")
+    .map((r) => ({ status: s(r.status), amount: s(r.amount), note: s(r.note) }));
+}
+
 // 寮・宿泊物件の空行。id は添付ファイルとの紐付けに使うため呼び出し側で採番する
 // （normalize が毎回同じ結果を返せるよう、この関数内では乱数を使わない）
 export function emptyLodging(id: string): OrgLodging {
@@ -229,6 +278,9 @@ export function emptyOrganizationIntake(): OrganizationIntake {
     job_overtime: "",
     job_holiday_weekly: "",
     job_holiday_other: "",
+    job_holiday_irregular_unit: "",
+    job_holiday_irregular_days: "",
+    job_holiday_irregular_other: "",
     job_wage_deduction: "有",
     job_raise: "",
     job_raise_note: "",
@@ -248,11 +300,18 @@ export function emptyOrganizationIntake(): OrganizationIntake {
     ssw_insurance_burden: "",
     sales_items: {},
     sales_items_custom: [],
+    stamp_fee_payer: "",
+    pay_system: "",
+    new_hire_wages: [],
+    new_hire_housing: "",
     freee_case_url: "",
     work_address: "",
     work_contact: "",
     rep_kana: "",
     rep_name: "",
+    name_en: "",
+    rep_title_en: "",
+    rep_name_en: "",
     capital: "",
     fiscal_month: "",
     staff_japanese: "",
@@ -369,6 +428,10 @@ export function normalizeOrganizationIntake(raw: unknown): OrganizationIntake {
     sales_items_custom: Array.isArray(src.sales_items_custom)
       ? src.sales_items_custom.filter((k): k is string => typeof k === "string")
       : [],
+    stamp_fee_payer: typeof src.stamp_fee_payer === "string" ? src.stamp_fee_payer : "",
+    pay_system: typeof src.pay_system === "string" ? src.pay_system : "",
+    new_hire_wages: normalizeNewHireWages(src.new_hire_wages),
+    new_hire_housing: typeof src.new_hire_housing === "string" ? src.new_hire_housing : "",
     job_workplaces: workplacesWithWorkSite(normalizeWorkplaces(src.job_workplaces, true), src),
     job_workplace_changes: normalizeWorkplaces(src.job_workplace_changes, false),
     job_shifts: normalizeShifts(src.job_shifts),
@@ -675,8 +738,9 @@ export function lodgingCalcText(lodging: OrgLodging): string {
     const equipment = parseAmount(lodging.equipment_cost) ?? 0;
     const years = parseAmount(lodging.useful_years);
     const whole = ownedMonthlyRent(lodging.total_cost, lodging.equipment_cost, lodging.useful_years);
-    if (total == null || years == null || whole == null) return "";
     const state = lodging.purchase_state ? `・${lodging.purchase_state}` : "";
+    // 総費用・耐用年数が無い（築年数が古く耐用年数を過ぎているなど）ときは、家賃・人数・上限だけで書く
+    if (total == null || years == null || whole == null) return rentOnlyText(lodging, `${name}自己所有物件${state}。`);
     const n = parseAmount(lodging.max_residents);
     const per = ownedRentPerPerson(lodging);
     const head =
@@ -686,11 +750,20 @@ export function lodgingCalcText(lodging: OrgLodging): string {
       ? `${head}。最大入居人数 ${n}名で按分 ＝ 1人あたり 月額 ${formatYen(per)}${capText(lodging, per)}`
       : `${head}（最大入居人数を入れると1人あたりの金額が出ます）`;
   }
+  return rentOnlyText(lodging, `${name}${lodging.kind ? `${lodging.kind}。` : ""}`);
+}
+
+// 家賃（1人あたり）・最大入居人数・徴収の上限だけで作る文（賃貸物件と、費用の入っていない自己所有物件）。
+// 家賃が無く上限だけ入っているときは、上限の額を本人から徴収する額として書く
+function rentOnlyText(lodging: OrgLodging, head: string): string {
   const r = parseAmount(lodging.rent);
   const n = parseAmount(lodging.max_residents);
-  if (r == null) return "";
-  const kind = lodging.kind ? `${lodging.kind}。` : "";
+  if (r == null) {
+    const cap = lodgingRentCap(lodging);
+    if (cap == null) return "";
+    return `${head}本人から徴収する額 1人あたり 月額 ${formatYen(cap)}（上限）${n != null ? `、最大入居人数 ${n}名` : ""}`;
+  }
   return n != null
-    ? `${name}${kind}家賃 1人あたり 月額 ${formatYen(r)} × 最大入居人数 ${n}名 ＝ 物件全体の家賃 月額 ${formatYen(r * n)}${capText(lodging, r)}`
-    : `${name}${kind}家賃 1人あたり 月額 ${formatYen(r)}${capText(lodging, r)}`;
+    ? `${head}家賃 1人あたり 月額 ${formatYen(r)} × 最大入居人数 ${n}名 ＝ 物件全体の家賃 月額 ${formatYen(r * n)}${capText(lodging, r)}`
+    : `${head}家賃 1人あたり 月額 ${formatYen(r)}${capText(lodging, r)}`;
 }
