@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   allowanceMethodTemplate,
+  housingNoteChargeMismatch,
+  lodgingHousingNote,
   constructionMinMonthly,
   calcIncomeTaxMonthly,
   calcWageDetail,
@@ -323,5 +325,21 @@ describe("wageDetailFormText", () => {
     expect(text).toContain("家賃60,000円を3名で按分");
     expect(text).toContain("（備品代）（約1,000円）");
     expect(text).toContain("５．手取り支給額");
+  });
+});
+
+describe("居住費の説明文（1-6号別紙）", () => {
+  it("説明文の徴収額が居住費と違えば、その額を返す", () => {
+    const note = "寮について、…入居者6名で按分した1人当たり月額0円を徴収する。敷金・礼金等の初期費用は含まない。";
+    expect(housingNoteChargeMismatch(note, 13291)).toBe(0);
+    expect(housingNoteChargeMismatch("…1人当たり月額13,291円を徴収する。", 13291)).toBeNull();
+    expect(housingNoteChargeMismatch("家賃は実費", 13291)).toBeNull();
+    // 上限をかけた文は徴収の上限の額で比べる
+    expect(housingNoteChargeMismatch("1人当たり月額20,000円のところ、本人からの徴収は上限15,000円とし、", 15000)).toBeNull();
+  });
+  it("所属機関の寮費の説明があればそれを使う", () => {
+    const lodging = { name: "第2寮", rent: "13291", max_residents: "6", kind: "自己所有物件" };
+    expect(lodgingHousingNote({ ...lodging, calc_note: "  手で直した説明  " }, 13291)).toBe("手で直した説明");
+    expect(lodgingHousingNote(lodging, 13291)).toContain("1人当たり月額13,291円を徴収する。");
   });
 });

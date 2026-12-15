@@ -302,6 +302,25 @@ export function lodgingNoteTemplate(
   );
 }
 
+// 1-6号別紙の居住費の説明文。所属機関の寮・宿泊物件で「計算内容の説明」を手で直してあればその文を、
+// 無ければ物件の登録内容と1人当たりの居住費から作った文例を使う
+export function lodgingHousingNote(
+  lodging: Parameters<typeof lodgingNoteTemplate>[0] & { calc_note?: string },
+  perPerson: number,
+): string {
+  return (lodging.calc_note ?? "").trim() || lodgingNoteTemplate(lodging, perPerson);
+}
+
+// 居住費の説明文に書いてある「徴収する額」が、1人当たり居住費と違うときにその額を返す（同じ・書いていないなら null）。
+// 寮を選んだ時点で家賃が未登録だと「1人当たり月額0円を徴収する」のまま残るので、それに気づけるようにする
+export function housingNoteChargeMismatch(note: string, amount: number): number | null {
+  // 上限をかけた文は「1人当たり月額◯円のところ、本人からの徴収は上限◯円」なので、上限の額を先に見る
+  const m = note.match(/徴収は上限\s*([0-9,，]+)\s*円/) ?? note.match(/1人当たり月額\s*([0-9,，]+)\s*円を徴収/);
+  if (!m) return null;
+  const n = Number(m[1].replace(/[,，]/g, ""));
+  return Number.isFinite(n) && n !== (Number(amount) || 0) ? n : null;
+}
+
 // ---- 既定値・保存された内容の読み込み ----
 export function emptyWageDetail(): WageDetail {
   return {

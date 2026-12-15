@@ -132,7 +132,7 @@ import {
 import { getAppSetting } from "@/lib/supabase/queries/app-settings";
 import { PrepEstimateItemsPanel } from "@/components/workers/PrepEstimateItemsPanel";
 import { HireCheckPanel } from "@/components/workers/HireCheckPanel";
-import { EMPTY_HIRE_CHECK } from "@/lib/hire-check";
+import { EMPTY_HIRE_CHECK, newHireStatusOfPrep, pickNewHireWage } from "@/lib/hire-check";
 import { normalizeOrganizationIntake } from "@/lib/organization-intake";
 import { hasCustomSalesItems, salesItemsForKind } from "@/lib/sales";
 import { salesKindOfPrep } from "@/lib/estimate";
@@ -2434,6 +2434,18 @@ export function ApplicationPrepChecklist({
               value={current.hire_check ?? EMPTY_HIRE_CHECK}
               canEdit={canEdit}
               onSave={(next) => saveExtras({ hire_check: next })}
+              newHireStatus={newHireStatusOfPrep(current.app_content ?? "", meta.app_type ?? "")}
+              newHireWage={pickNewHireWage(orgIntake?.new_hire_wages, newHireStatusOfPrep(current.app_content ?? "", meta.app_type ?? ""))}
+              newHireHousing={orgIntake?.new_hire_housing ?? ""}
+              assen={assenTodo?.assen ?? ""}
+              onAssenSave={
+                assenTodo
+                  ? (v) =>
+                      void updateTodo(createClient(), assenTodo.id, { assen: v })
+                        .then(loadWorkerTodos)
+                        .catch((err) => setError(err instanceof Error ? err.message : "あっせんの保存に失敗しました"))
+                  : undefined
+              }
               wages={
                 embedEmployment ? (
                   <PrepEmploymentSection workerId={workerId} canEdit={canEdit} showWages showContracts={false} />

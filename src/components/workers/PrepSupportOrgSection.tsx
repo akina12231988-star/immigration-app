@@ -40,7 +40,7 @@ import { uploadOrgFiles } from "@/lib/org-file-upload";
 import { rosterJpDate } from "@/lib/roster";
 import { todayStr } from "@/lib/ssw/calc";
 import { findPlanDatesForTodo, listPlanDates } from "@/lib/supabase/queries/plan-dates";
-import { listWorkerWages } from "@/lib/supabase/queries/wages";
+import { listWorkerWages, updateWorkerWage } from "@/lib/supabase/queries/wages";
 import {
   HOUSING_PATTERNS,
   effectiveHousingMain,
@@ -52,7 +52,7 @@ import {
   type HousingPatternKey,
   type HousingPlan,
 } from "@/lib/prep-117-housing";
-import { formatYen } from "@/lib/wage-calc";
+import { formatYen, housingNoteChargeMismatch, lodgingHousingNote } from "@/lib/wage-calc";
 import { OrgAttachmentPreview } from "@/components/workers/ApplicationPrepExtras";
 import type { Employee, Organization, OrganizationFileRow, WorkerWage } from "@/types/db";
 
@@ -169,6 +169,15 @@ export function Prep117Section({
   // 6. 住居の選択の保存中・エラー
   const [housingBusy, setHousingBusy] = useState(false);
   const [housingError, setHousingError] = useState<string | null>(null);
+  // 別のタブで賃金（1-6号別紙）や所属機関の寮を直して戻ってきたときに読み直す
+  const [focusKey, setFocusKey] = useState(0);
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") setFocusKey((k) => k + 1);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -228,7 +237,7 @@ export function Prep117Section({
     return () => {
       cancelled = true;
     };
-  }, [orgId, workerKey, todoNo, refreshKey]);
+  }, [orgId, workerKey, todoNo, refreshKey, focusKey]);
 
   if (!data || data.key !== `${orgId ?? ""}|${workerKey}|${todoNo}`) return null;
   const { workers, employees, supportWorkers, org, planDates, wage, housingPlan, interpreters } = data;
@@ -247,6 +256,23 @@ export function Prep117Section({
       setData((d) => (d ? { ...d, housingPlan: normalizeHousingPlan(housingPlanToJson(next)) } : d));
     } catch (err) {
       setHousingError(dbErrorMessage(err, "0209_worker_housing_plan.sql", "住居の選択を保存できませんでした"));
+    } finally {
+      setHousingBusy(false);
+    }
+  };
+  // 1-6号別紙の居住費の説明文を、選んだ寮（所属機関の寮費の説明、無ければいまの居住費で作った文）で直して保存する
+  const housingNoteFresh = housing.lodging ? lodgingHousingNote(housing.lodging, housing.amount) : "";
+  const housingNoteMismatch = housing.key && housing.key !== "A" ? housingNoteChargeMismatch(housing.note, housing.amount) : null;
+  const fixHousingNote = async () => {
+    if (!wage || !housingNoteFresh) return;
+    setHousingBusy(true);
+    setHousingError(null);
+    try {
+      const detail = { ...(wage.detail ?? {}), housing_note: housingNoteFresh };
+      await updateWorkerWage(createClient(), wage.id, { detail });
+      setData((d) => (d && d.wage ? { ...d, wage: { ...d.wage, detail } } : d));
+    } catch (err) {
+      setHousingError(dbErrorMessage(err, "", "1-6号別紙の居住費の説明を保存できませんでした"));
     } finally {
       setHousingBusy(false);
     }
@@ -578,6 +604,29 @@ export function Prep117Section({
                 </a>
               )}
               {housing.note && <p className="whitespace-pre-wrap text-muted">{housing.note}</p>}
+              {/* 説明文の徴収額が居住費と違う（寮を選んだときに家賃が未登録だった など）／所属機関の寮費の説明と違うとき */}
+              {housing.lodging && housingNoteFresh && housingNoteFresh !== housing.note && (
+                <div className="mt-1 space-y-1 rounded-lg border border-seal/30 bg-seal/5 px-2 py-1.5">
+                  <p className="font-bold text-seal">
+                    {housingNoteMismatch != null
+                      ? `説明文の徴収額（${formatYen(housingNoteMismatch)}円）が、居住費（${formatYen(housing.amount)}円）と違います。`
+                      : (housing.lodging.calc_note ?? "").trim()
+                        ? "所属機関に入れた寮費の説明と違います。"
+                        : "いまの寮の登録内容で作った説明文と違います。"}
+                  </p>
+                  <p className="whitespace-pre-wrap">{housingNoteFresh}</p>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      disabled={housingBusy}
+                      onClick={() => void fixHousingNote()}
+                      className="inline-flex min-h-[32px] items-center rounded-lg bg-brand px-2.5 text-[11px] font-bold text-brand-foreground disabled:opacity-50"
+                    >
+                      {housingBusy ? "保存中…" : "この説明文で1-6号別紙を直す"}
+                    </button>
+                  )}
+                </div>
+              )}
             </>
           )}
           {!employStart && (

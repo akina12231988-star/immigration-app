@@ -6,6 +6,7 @@ import type {
   OrgFinancialYear,
   OrgJapaneseStaff,
   OrgLodging,
+  OrgNewHireWage,
   OrgOfficer,
   OrgShift,
   OrgWorkplace,
@@ -202,6 +203,15 @@ export function normalizeSalesItems(raw: unknown): OrgSalesItems {
   return out;
 }
 
+// 新人の時給（月給）の決まり。知らない形の行は捨て、足りない項目は空にする
+export function normalizeNewHireWages(v: unknown): OrgNewHireWage[] {
+  if (!Array.isArray(v)) return [];
+  const s = (x: unknown) => (typeof x === "string" ? x : "");
+  return v
+    .filter((r): r is Record<string, unknown> => !!r && typeof r === "object")
+    .map((r) => ({ status: s(r.status), amount: s(r.amount), note: s(r.note) }));
+}
+
 // 寮・宿泊物件の空行。id は添付ファイルとの紐付けに使うため呼び出し側で採番する
 // （normalize が毎回同じ結果を返せるよう、この関数内では乱数を使わない）
 export function emptyLodging(id: string): OrgLodging {
@@ -292,6 +302,8 @@ export function emptyOrganizationIntake(): OrganizationIntake {
     sales_items_custom: [],
     stamp_fee_payer: "",
     pay_system: "",
+    new_hire_wages: [],
+    new_hire_housing: "",
     freee_case_url: "",
     work_address: "",
     work_contact: "",
@@ -418,6 +430,8 @@ export function normalizeOrganizationIntake(raw: unknown): OrganizationIntake {
       : [],
     stamp_fee_payer: typeof src.stamp_fee_payer === "string" ? src.stamp_fee_payer : "",
     pay_system: typeof src.pay_system === "string" ? src.pay_system : "",
+    new_hire_wages: normalizeNewHireWages(src.new_hire_wages),
+    new_hire_housing: typeof src.new_hire_housing === "string" ? src.new_hire_housing : "",
     job_workplaces: workplacesWithWorkSite(normalizeWorkplaces(src.job_workplaces, true), src),
     job_workplace_changes: normalizeWorkplaces(src.job_workplace_changes, false),
     job_shifts: normalizeShifts(src.job_shifts),

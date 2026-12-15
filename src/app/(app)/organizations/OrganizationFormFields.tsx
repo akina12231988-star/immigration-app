@@ -11,6 +11,7 @@ import { createClient } from "@/lib/supabase/client";
 import { OrgTabPanel } from "@/components/organizations/OrgTabs";
 import { compressImage } from "@/lib/image-compress";
 import { formatAmountInput } from "@/lib/amount-format";
+import { NEW_HIRE_WAGE_COMMON, NEW_HIRE_WAGE_STATUSES, amountText } from "@/lib/hire-check";
 import { formatPostal } from "@/lib/org-address-label";
 import { listOrganizationFiles } from "@/lib/supabase/queries/organization-files";
 import {
@@ -80,6 +81,7 @@ import type {
   OrgFinancialYear,
   OrgJapaneseStaff,
   OrgLodging,
+  OrgNewHireWage,
   OrgOfficer,
   OrgSalesItem,
   Organization,
@@ -154,6 +156,7 @@ interface FieldLocks {
   lodging: (i: number, key: keyof OrgLodging) => boolean;
   officerField: (i: number, key: "kana" | "name" | "title") => boolean;
   officerRow: (i: number) => boolean;
+  newHireWage: (i: number) => boolean; // 新人の時給の決まりの行（金額が入っていれば表示のみ）
 }
 
 const NO_LOCKS: FieldLocks = {
@@ -165,6 +168,7 @@ const NO_LOCKS: FieldLocks = {
   lodging: () => false,
   officerField: () => false,
   officerRow: () => false,
+  newHireWage: () => false,
 };
 
 function filled(v: unknown): boolean {
@@ -441,6 +445,98 @@ function IntakeYen({
   );
 }
 
+// 新人（新規採用）の時給（月給）の決まり（在留資格ごと）と、社宅・寮の居住費用の決まり。
+// 決まっていれば、申請準備の「所属機関への採用条件の確認」で LINE に送る文章が
+// 「時給は〇円、社宅の家賃・光熱費などは〇〇でよろしいでしょうか？」になる
+function NewHireRulesField({
+  wages,
+  housing,
+  paySystem,
+  onChange,
+  locks,
+}: {
+  wages: OrgNewHireWage[];
+  housing: string;
+  paySystem: string;
+  onChange: (patch: Partial<OrganizationIntake>) => void;
+  locks: FieldLocks;
+}) {
+  const word = paySystem === "月給制" ? "月給" : paySystem === "時給制" ? "時給" : "時給（月給）";
+  const setRow = (i: number, patch: Partial<OrgNewHireWage>) =>
+    onChange({ new_hire_wages: wages.map((r, idx) => (idx === i ? { ...r, ...patch } : r)) });
+  const used = new Set(wages.map((r) => r.status));
+  const nextStatus = NEW_HIRE_WAGE_STATUSES.find((st) => !used.has(st)) ?? NEW_HIRE_WAGE_COMMON;
+  return (
+    <div className="flex flex-col gap-2 rounded-xl border border-border p-2.5">
+      <p className="text-xs font-bold text-muted">新人（新規採用）の{word}の決まり（在留資格ごと）</p>
+      <p className={HINT_CLASS}>
+        決まっている会社だけ入れてください。申請準備の「所属機関への採用条件の確認」で、LINEに送る文章が「{word}は〇円でよろしいでしょうか？」の確認になります。
+        在留資格の行が無いときは「共通」の行を使います。
+      </p>
+      {wages.map((r, i) =>
+        locks.newHireWage(i) ? (
+          <p key={i} className="text-sm">
+            <span className="font-bold">{r.status || NEW_HIRE_WAGE_COMMON}</span>: {amountText(r.amount)}
+            {r.note && <span className="text-xs text-muted">（{r.note}）</span>}
+          </p>
+        ) : (
+          <div key={i} className="flex flex-wrap items-center gap-2">
+            <select
+              value={r.status || NEW_HIRE_WAGE_COMMON}
+              onChange={(e) => setRow(i, { status: e.target.value })}
+              className={INPUT_CLASS.replace("w-full", "w-auto")}
+              aria-label="在留資格"
+            >
+              {NEW_HIRE_WAGE_STATUSES.map((st) => (
+                <option key={st} value={st}>
+                  {st === NEW_HIRE_WAGE_COMMON ? "共通（在留資格を問わない）" : st}
+                </option>
+              ))}
+            </select>
+            <input
+              value={r.amount}
+              onChange={(e) => setRow(i, { amount: e.target.value })}
+              placeholder={paySystem === "月給制" ? "例: 200,000" : "例: 1,100"}
+              aria-label={`${r.status || NEW_HIRE_WAGE_COMMON}の新人の${word}`}
+              className={INPUT_CLASS.replace("w-full", "w-32")}
+            />
+            <span className="text-xs text-muted">{r.amount.trim() ? amountText(r.amount) : "円"}</span>
+            <input
+              value={r.note}
+              onChange={(e) => setRow(i, { note: e.target.value })}
+              placeholder="メモ（文章には入りません）"
+              className={INPUT_CLASS.replace("w-full", "min-w-[10rem] flex-1")}
+            />
+            <button
+              type="button"
+              aria-label="この行を削除"
+              onClick={() => onChange({ new_hire_wages: wages.filter((_, idx) => idx !== i) })}
+              className="rounded-lg p-2 text-muted hover:text-seal"
+            >
+              <Trash2 size={14} />
+            </button>
+          </div>
+        ),
+      )}
+      <button
+        type="button"
+        onClick={() => onChange({ new_hire_wages: [...wages, { status: nextStatus, amount: "", note: "" }] })}
+        className="self-start rounded-lg border border-dashed border-brand px-3 py-1.5 text-xs font-bold text-brand"
+      >
+        ＋ 在留資格ごとの{word}を追加
+      </button>
+      <IntakeField
+        label="社宅・寮の居住費用の決まり（新人が社宅・寮に住むとき）"
+        value={housing}
+        onChange={(v) => onChange({ new_hire_housing: v })}
+        placeholder="例: 家賃 月20,000円・水道光熱費は実費（月5,000円程度）"
+        hint="決まっていれば、LINEに送る文章が「社宅の家賃・光熱費などは「〇〇」でよろしいでしょうか？」になります。"
+        locked={locks.intake("new_hire_housing")}
+      />
+    </div>
+  );
+}
+
 // 申込書の1入力欄（選択式）
 function IntakeSelect({
   label,
@@ -558,6 +654,7 @@ export function OrganizationFormBody({
       staff: (i, key) => filled(snapIntake.japanese_staff[i]?.[key]),
       lodging: (i, key) => filled(snapIntake.lodgings[i]?.[key]),
       officerField: (i, key) => filled(snapIntake.officers[i]?.[key]),
+      newHireWage: (i) => filled(snapIntake.new_hire_wages?.[i]?.amount),
       officerRow: (i) => {
         const row = snapIntake.officers[i];
         return !!row && (filled(row.kana) || filled(row.name) || filled(row.title));
@@ -993,6 +1090,14 @@ function IntakeSection({
             locked={locks.intake("pay_system")}
           />
         </div>
+        {/* 新人（新規採用）の時給と社宅・寮の費用の決まり。申請準備の「所属機関への採用条件の確認」の文章に入る */}
+        <NewHireRulesField
+          wages={intake.new_hire_wages ?? []}
+          housing={intake.new_hire_housing ?? ""}
+          paySystem={intake.pay_system ?? ""}
+          onChange={setIntake}
+          locks={locks}
+        />
         {/* 会社の所在地・連絡先と同じことが多いので、「同上」を押せば入力しなくてよい */}
         <SameAsAboveField
           label="作業する住所（会社の住所と別の場合）"

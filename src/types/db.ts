@@ -166,6 +166,13 @@ export interface OrgLodging {
   calc_note?: string; // 計算内容の説明を手で直した文（空なら自動で作った文を使う）
 }
 
+// 新しく採用する人（新人）の時給（月給）の決まり。在留資格ごとに1行
+export interface OrgNewHireWage {
+  status: string; // 在留資格（共通 / 特定技能1号 / 特定技能2号 / 特定活動）
+  amount: string; // 時給（月給）。数字だけなら「1,100円」と出す。「1,000円（試用期間3か月）」のような文でもよい
+  note: string; // メモ（画面に出すだけ。所属機関へ送る文章には入れない）
+}
+
 // 申請種別ごとの売上明細の1行（freee販売に登録する内容の雛形）
 export interface OrgSalesItem {
   name: string; // 明細項目（例: 申請取次費用）
@@ -264,6 +271,8 @@ export interface OrganizationIntake {
   sales_items: OrgSalesItems; // 申請種別ごとの売上明細（freee販売への登録内容）
   sales_items_custom: string[]; // 既定の明細ではなく、この機関だけの明細（sales_items）を使う申請種別
   pay_system?: string; // 給与の形態（'' / 月給制 / 時給制）。申請準備の採用条件の確認で、時給か月給かを聞くのに使う
+  new_hire_wages?: OrgNewHireWage[]; // 新人の時給（月給）の決まり（在留資格ごと）。申請準備の採用条件の確認の文章に入れる
+  new_hire_housing?: string; // 社宅・寮の居住費用の決まり（例: 家賃 月2万円・光熱費は実費）。同上
   stamp_fee_payer: string; // 収入印紙代（6,000円を超える場合）の負担の既定（'' / 本人負担 / 会社負担 / 会社立替）。申請準備で未選択のときに使う
   freee_case_url: string; // 案件のリンク（freee販売のこの機関の案件ページ。請求書作成の当月許可者リストの「案件」で開く）
   work_address: string; // 作業する住所（会社の住所と別の場合）
