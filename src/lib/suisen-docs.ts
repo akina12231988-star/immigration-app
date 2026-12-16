@@ -1,4 +1,4 @@
-// 推薦状の発行に必要な書類の一覧（カンボジア大使館の案内「特定技能外国人表の交付申請」から。2026-12-13）。
+// 推薦状の発行に必要な書類の一覧（ベトナム大使館の案内「特定技能外国人表の交付申請」から。2026-12-13）。
 // 申請準備の詳細の「推薦状」の行から別のページ（/workers/[id]/application-prep/suisen）を開き、
 // 書類ごとに添付したか・用意したかを確かめる。
 //
@@ -101,9 +101,9 @@ export const SUISEN_DOC_LISTS: Record<SuisenCase, SuisenDocDef[]> = {
   ],
 };
 
-// この一覧が使える国籍か（いまはカンボジアの大使館の案内だけ）
+// この一覧が使える国籍か（ベトナムだけ。カンボジアの推薦状は送り出し機関・大使館への郵送請求で取るので、この一覧は使わない）
 export function suisenDocsAvailable(nationality: string): boolean {
-  return nationality.includes("カンボジア");
+  return nationality.includes("ベトナム");
 }
 
 // いまの在留資格から、どちらの書類の一覧か（留学なら留学、それ以外は技能実習）

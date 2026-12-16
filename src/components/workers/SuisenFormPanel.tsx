@@ -159,6 +159,8 @@ export function SuisenFormPanel({
   };
 
   if (mode === "summary") {
+    // 推薦状の発行に必要な書類の一覧はベトナム国籍だけ（カンボジアは送り出し機関・大使館への郵送請求で取る）
+    if (!suisenDocsAvailable(nationality)) return null;
     return (
       <div className="ml-[18px] mt-2 text-[11px]">
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface px-2 py-1.5">

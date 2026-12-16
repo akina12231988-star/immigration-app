@@ -206,8 +206,8 @@ export function SuisenDocsChecklist({
       <div className="mx-auto max-w-2xl rounded-2xl border border-seal/40 bg-seal/10 p-4 text-sm leading-relaxed">
         <p className="font-bold text-seal">この国籍の書類の一覧はまだありません</p>
         <p className="mt-2">
-          いまの一覧はカンボジア大使館の案内（特定技能外国人表の交付申請）から作っています（国籍：{nationality || "未登録"}）。
-          ほかの国の推薦状の必要書類の案内があれば、その一覧も足せます。
+          この一覧はベトナム大使館の案内（特定技能外国人表の交付申請）から作っていて、ベトナム国籍の人だけ使います（国籍：{nationality || "未登録"}）。
+          カンボジアの推薦状は、送り出し機関または大使館への郵送請求で取得します。
         </p>
         <Link href={backHref} className="mt-3 inline-flex min-h-[44px] items-center rounded-xl bg-brand px-4 text-sm font-bold text-brand-foreground">
           申請準備の詳細へ戻る
