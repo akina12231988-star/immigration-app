@@ -29,12 +29,13 @@ describe("推薦状の書類の一覧", () => {
     expect(SUISEN_DOC_LISTS.留学.find((d) => d.no === "（4）")?.label).toContain("卒業証明書");
   });
 
-  it("在留資格が留学なら留学、それ以外は技能実習。カンボジアだけ使える", () => {
+  it("在留資格が留学なら留学、それ以外は技能実習。ベトナムだけ使える", () => {
     expect(suisenCaseOf("留学")).toBe("留学");
     expect(suisenCaseOf("技能実習（2号ロ）")).toBe("技能実習");
     expect(suisenCaseOf("")).toBe("技能実習");
-    expect(suisenDocsAvailable("カンボジア")).toBe(true);
-    expect(suisenDocsAvailable("ベトナム")).toBe(false);
+    expect(suisenDocsAvailable("ベトナム")).toBe(true);
+    expect(suisenDocsAvailable("カンボジア")).toBe(false);
+    expect(suisenDocsAvailable("")).toBe(false);
   });
 
   it("保存キーは prep_suisen_<id>、2枚目から _p2", () => {
