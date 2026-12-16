@@ -9,10 +9,15 @@ import {
   warekiParts,
 } from "@/lib/dependents";
 import type { WorkerDependent } from "@/types/db";
+import type { FuyoFormYear } from "@/lib/fuyo-form-years";
 
-// ---- 給与所得者の扶養控除等（異動）申告書（令和8年分・国税庁の入力用PDF）への入力 ----
-// テンプレート（public/forms/fuyo-r8.pdf）のフィールド名は機械的な連番のため、
-// ここで意味のある名前に対応付ける。座標をレンダリングして特定したマッピング。
+export { FUYO_FORM_YEARS, defaultFuyoFormYear, fuyoFormYear, resolveFuyoFormYear, type FuyoFormYear } from "@/lib/fuyo-form-years";
+
+// ---- 給与所得者の扶養控除等（異動）申告書（国税庁の入力用PDF）への入力 ----
+// テンプレート（public/forms/fuyo-r8.pdf・fuyo-r9.pdf）のフィールド名は機械的な連番のため、
+// ここで意味のある名前に対応付ける。座標をレンダリングして特定したマッピング（令和8年分の名前で書く）。
+
+// 何年分の様式で作るか（様式の年の一覧と欄の名前の読み替えは fuyo-form-years.ts）
 
 // 発行パターン。年末調整時はB欄の「生計を一にする事実」にその年の送金合計額を記載する
 export type FuyoFormKind = "入社時" | "年末調整時";
@@ -242,9 +247,11 @@ export async function fillFuyoForm(
   font: ArrayBuffer | Uint8Array,
   data: FuyoFormData,
   today: string,
-  options: { flatten?: boolean } = {},
+  options: { flatten?: boolean; formYear?: FuyoFormYear } = {},
 ): Promise<Uint8Array> {
-  const { flatten = true } = options;
+  const { flatten = true, formYear } = options;
+  // 様式の年で欄の名前が変わったものは、その年の名前に読み替える
+  const fieldName = (name: string) => formYear?.rename?.[name] ?? name;
   const doc = await PDFDocument.load(template);
   doc.registerFontkit(fontkit);
   // フォントは TrueType（glyf）版を全埋め込みにする（生成PDFは5MB程度になるが確実に表示される）。
@@ -260,7 +267,7 @@ export async function fillFuyoForm(
 
   for (const [name, value] of Object.entries(values.texts)) {
     if (!value) continue;
-    const field = form.getTextField(name);
+    const field = form.getTextField(fieldName(name));
     const max = field.acroField.getMaxLength();
     // 「生計を一にする事実」は欄が低く、自動縮小だと読めないほど小さくなるので大きさを決める
     field.setFontSize(FACT_FIELDS.includes(name) ? FACT_FONT_SIZE : 0); // それ以外は枠に合わせて自動縮小
@@ -268,10 +275,10 @@ export async function fillFuyoForm(
   }
   for (const [name, value] of Object.entries(values.dropdowns)) {
     if (!value) continue;
-    selectOption(form, name, value);
+    selectOption(form, fieldName(name), value);
   }
   for (const name of values.checks) {
-    form.getCheckBox(name).check();
+    form.getCheckBox(fieldName(name)).check();
   }
 
   form.updateFieldAppearances(jpFont);

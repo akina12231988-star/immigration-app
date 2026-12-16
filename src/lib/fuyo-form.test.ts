@@ -8,6 +8,7 @@ import {
   fuyoOverflow,
   type FuyoFormData,
 } from "./fuyo-form";
+import { FUYO_FORM_YEARS, defaultFuyoFormYear, fuyoFormYear, resolveFuyoFormYear } from "./fuyo-form-years";
 
 const TODAY = "2026-07-30";
 
@@ -353,4 +354,57 @@ describe("myNumberIssue（個人番号が空欄・12桁でないか）", () => {
     expect(myNumberIssue("1234 5678 901")).toBe("12桁ではない");
     expect(myNumberIssue("1234 5678 9012")).toBeNull();
   });
+});
+
+describe("何年分の様式で作るか", () => {
+  it("既定は今年の分。今年の様式が無ければ今年より前でいちばん新しい様式", () => {
+    expect(defaultFuyoFormYear("2026-12-16").label).toBe("令和8年分");
+    expect(defaultFuyoFormYear("2027-01-05").label).toBe("令和9年分");
+    expect(defaultFuyoFormYear("2030-01-05").label).toBe("令和9年分");
+    expect(defaultFuyoFormYear("2020-01-05").label).toBe("令和8年分");
+    expect(resolveFuyoFormYear(2027, "2026-12-16").file).toBe("fuyo-r9.pdf");
+    expect(resolveFuyoFormYear("2027", "2026-12-16").file).toBe("fuyo-r9.pdf");
+    expect(resolveFuyoFormYear(undefined, "2026-12-16").file).toBe("fuyo-r8.pdf");
+    expect(resolveFuyoFormYear(2099, "2026-12-16").file).toBe("fuyo-r8.pdf");
+  });
+
+  it("どの年の様式も、令和8年分の欄の名前（読み替え後）がすべてそろっている", async () => {
+    const r8 = await PDFDocument.load(await readFile(path.join(process.cwd(), "public", "forms", "fuyo-r8.pdf")));
+    const r8Names = r8.getForm().getFields().map((f) => f.getName());
+    for (const fy of FUYO_FORM_YEARS) {
+      const doc = await PDFDocument.load(await readFile(path.join(process.cwd(), "public", "forms", fy.file)));
+      const names = new Set(doc.getForm().getFields().map((f) => f.getName()));
+      const missing = r8Names.filter((n) => !names.has(fy.rename?.[n] ?? n));
+      expect(missing, fy.label).toEqual([]);
+    }
+  }, 30000);
+
+  it("令和9年分の様式に書き込める（16歳未満の生年月日は名前の変わった欄に入る）", async () => {
+    const formYear = fuyoFormYear(2027)!;
+    const template = await readFile(path.join(process.cwd(), "public", "forms", formYear.file));
+    const font = await readFile(path.join(process.cwd(), "public", "fonts", "NotoSansJP-Regular.ttf"));
+    const data: FuyoFormData = {
+      ...DATA,
+      dependents: [
+        ...DATA.dependents,
+        { ...DATA.dependents[2], name: "CHILD ONE", relation: "子", birth: "2018-03-04" },
+        { ...DATA.dependents[2], name: "CHILD TWO", relation: "子", birth: "2020-10-11" },
+      ],
+    };
+    const bytes = await fillFuyoForm(template, font, data, TODAY, { flatten: false, formYear });
+    const form = (await PDFDocument.load(bytes)).getForm();
+    expect(form.getTextField("Text7").getText()).toBe("BOY SAMNANG");
+    expect(form.getTextField("Text26").getText()).toBe("PORY PHANNA");
+    expect(form.getTextField("Text91").getText()).toBe("CHILD ONE");
+    expect(form.getTextField("テキスト2").getText()).toBe("30"); // 平成30年
+    expect(form.getTextField("テキスト3").getText()).toBe("3");
+    expect(form.getTextField("テキスト4").getText()).toBe("4");
+    expect(form.getTextField("Text101").getText()).toBe("CHILD TWO");
+    expect(form.getTextField("テキスト5").getText()).toBe("2"); // 令和2年
+    expect(form.getTextField("テキスト6").getText()).toBe("10");
+    expect(form.getTextField("テキスト7").getText()).toBe("11");
+    // flatten した確定版も作れる
+    const flat = await fillFuyoForm(template, font, data, TODAY, { formYear });
+    expect((await PDFDocument.load(flat)).getForm().getFields()).toHaveLength(0);
+  }, 30000);
 });

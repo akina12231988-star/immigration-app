@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { NextResponse, type NextRequest } from "next/server";
 import { getMyProfile } from "@/lib/supabase/queries/profiles";
-import { fillFuyoForm, type FuyoFormData } from "@/lib/fuyo-form";
+import { fillFuyoForm, resolveFuyoFormYear, type FuyoFormData } from "@/lib/fuyo-form";
 import { todayStr } from "@/lib/ssw/calc";
 
 // 扶養控除等（異動）申告書の生成はサーバー側で行う
@@ -27,13 +27,15 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    // 様式は対象年（年末調整の年）の分。その年の様式が無ければ今年の分
+    const formYear = resolveFuyoFormYear(body.data.year, todayStr());
     const [template, font] = await Promise.all([
-      readFile(path.join(process.cwd(), "public", "forms", "fuyo-r8.pdf")),
+      readFile(path.join(process.cwd(), "public", "forms", formYear.file)),
       readFile(path.join(process.cwd(), "public", "fonts", "NotoSansJP-Regular.ttf")),
     ]);
-    const bytes = await fillFuyoForm(template, font, body.data, todayStr());
+    const bytes = await fillFuyoForm(template, font, body.data, todayStr(), { formYear });
 
-    const fileName = `扶養控除等申告書_${body.data.worker.name}.pdf`;
+    const fileName = `扶養控除等申告書_${formYear.label}_${body.data.worker.name}.pdf`;
     return new NextResponse(new Blob([bytes as BlobPart]), {
       headers: {
         "content-type": "application/pdf",
