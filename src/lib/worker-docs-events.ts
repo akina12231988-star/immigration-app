@@ -38,7 +38,7 @@ export function notifyWorkerPhotoChanged(workerId: string, url: string): void {
   window.dispatchEvent(new CustomEvent(PHOTO_EVENT_NAME, { detail: { workerId, url } }));
 }
 
-// 同じ外国人の顔写真が登録されたら、新しい表示用URLを受け取る
+// 同じ外国人の顔写真が登録されたら、新しい表示用URLを受け取る（削除されたときは空文字）
 export function useWorkerPhotoChanged(
   workerId: string,
   apply: (url: string) => void,
@@ -51,7 +51,8 @@ export function useWorkerPhotoChanged(
   useEffect(() => {
     const onChanged = (e: Event) => {
       const detail = (e as CustomEvent<{ workerId?: string; url?: string }>).detail;
-      if (!detail?.url) return;
+      // url が空文字のときは「写真を外した（削除した）」という知らせ
+      if (!detail || typeof detail.url !== "string") return;
       if (!detail.workerId || detail.workerId === workerId) applyRef.current(detail.url);
     };
     window.addEventListener(PHOTO_EVENT_NAME, onChanged);

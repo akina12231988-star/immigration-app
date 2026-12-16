@@ -61,6 +61,17 @@ export async function registerWorkerPhoto(
   return { ok: true, url: data?.signedUrl ?? "" };
 }
 
+// 顔写真の登録を外す（間違えて登録したとき用）。workers.photo_path を空にする。
+// 保存先の画像ファイル自体は消さずに残す（差し替えのときと同じく、あとから戻せるように）
+export async function clearWorkerPhoto(workerId: string): Promise<{ ok: true } | Err> {
+  if (!(await requireStaff())) return { ok: false, message: "権限がありません" };
+  const admin = createAdminClient();
+  if (!admin) return { ok: false, message: "サーバー設定エラー" };
+  const { error } = await admin.from("workers").update({ photo_path: null }).eq("id", workerId);
+  if (error) return { ok: false, message: error.message };
+  return { ok: true };
+}
+
 export async function getWorkerPhotoUrl(path: string | null): Promise<string> {
   if (!path) return "";
   const admin = createAdminClient();
