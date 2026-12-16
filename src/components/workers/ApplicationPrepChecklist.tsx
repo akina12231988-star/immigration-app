@@ -149,7 +149,7 @@ import {
   getOnboardingDocPreviewUrl,
   registerOnboardingDocLink,
 } from "@/app/(app)/onboarding/actions";
-import { getWorkerPhotoUrl } from "@/app/(app)/workers/actions";
+import { clearWorkerPhoto, getWorkerPhotoUrl } from "@/app/(app)/workers/actions";
 import { uploadOnboardingDoc } from "@/lib/onboarding-files";
 import { uploadWorkerPhoto } from "@/lib/worker-photo";
 import { uploadWorkerDoc } from "@/lib/worker-docs";
@@ -547,7 +547,7 @@ export function ApplicationPrepChecklist({
 
   // 外国人詳細の見出しで登録された顔写真もここに反映する
   useWorkerPhotoChanged(workerId, (url) => {
-    setPhotoExists(true);
+    setPhotoExists(!!url);
     setPhotoUrl(url);
   });
 
@@ -1498,6 +1498,24 @@ export function ApplicationPrepChecklist({
     }
   }
 
+  // 顔写真を外す（間違えて添付したとき）。外国人詳細の見出しの写真も外れる
+  async function removePhoto() {
+    if (!window.confirm("顔写真の登録を削除します。外国人詳細の見出しの写真も外れます。よろしいですか？")) return;
+    setBusyKey("photo");
+    setError(null);
+    try {
+      const res = await clearWorkerPhoto(workerId);
+      if (!res.ok) throw new Error(res.message);
+      setPhotoExists(false);
+      setPhotoUrl("");
+      notifyWorkerPhotoChanged(workerId, "");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "顔写真の削除に失敗しました");
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
   // 申請する書類（最後に添付する、入管へ提出する完成した書類一式）。
   // TODO番号ごとのキーに、何枚でも（_p2, _p3 …）ためられる
   const applyDocBase = prepApplyDocKey(current?.todo_no ?? "");
@@ -2058,6 +2076,7 @@ export function ApplicationPrepChecklist({
                   }
                   onPreviewFile={(f) => void previewDoc(f.id)}
                   onPreviewPhoto={() => void previewPhoto()}
+                  onRemovePhoto={() => void removePhoto()}
                   onDownloadFile={(f) => void downloadDoc(f.id)}
                   requestee={docRequesteeOf(item)}
                   mailMode={mailMode}
@@ -3631,6 +3650,7 @@ function DocRow({
   onRemoveFile,
   onPreviewFile,
   onPreviewPhoto,
+  onRemovePhoto,
   onDownloadFile,
   priorNote = "",
   docYear = null,
@@ -3679,6 +3699,7 @@ function DocRow({
   onRemoveFile: (f: OnboardingDocumentRow) => void;
   onPreviewFile: (f: OnboardingDocumentRow) => void;
   onPreviewPhoto: () => void;
+  onRemovePhoto?: () => void; // 顔写真の登録を外す（顔写真の行だけ）
   onDownloadFile: (f: OnboardingDocumentRow) => void;
 }) {
   const { def, satisfied, fileSatisfied } = item;
@@ -3893,6 +3914,12 @@ function DocRow({
                 <IconButton label="画像を追加" onClick={onAddPage}>
                   <Upload size={13} />
                   追加
+                </IconButton>
+              )}
+              {canEdit && isPhoto && fileSatisfied && onRemovePhoto && (
+                <IconButton label="削除" tone="danger" onClick={onRemovePhoto}>
+                  <Trash2 size={13} />
+                  削除
                 </IconButton>
               )}
             </>
