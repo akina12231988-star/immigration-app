@@ -89,3 +89,14 @@ describe("推薦状の書類の一覧", () => {
     expect(suisenDocsHref("w1", "No 12")).toBe("/workers/w1/application-prep/suisen?todo=No%2012");
   });
 });
+
+describe("返信用封筒の宛名", () => {
+  it("（7）返信用封筒に、コピーできる宛名がある", () => {
+    for (const c of ["技能実習", "留学"] as const) {
+      const env = SUISEN_DOC_LISTS[c].find((d) => d.id === "envelope")!;
+      expect(env.copyText?.text).toBe(
+        "住所：〒861-8045 熊本県熊本市東区小山2-13-20 日産共同住宅201\n登録支援機関VUONG VAN THANH\ntel:050-8890-4000",
+      );
+    }
+  });
+});

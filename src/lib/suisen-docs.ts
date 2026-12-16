@@ -23,11 +23,19 @@ export interface SuisenDocDef {
   attachNo?: string; // 大使館の添付様式（添付1・添付2）
   optional?: string; // 場合によっては要らない書類（その条件）
   paper?: boolean; // ファイルではなく物で用意するもの（返信用封筒）
+  copyText?: { label: string; text: string }; // 書類の下に出して、コピーできる文（返信用封筒の宛名）
   // ほかの所に添付してあれば添付済みに数えるもの
   //   docPrefixes … 入社書類データの doc_key の始まり（cert_senmongai など）
   //   passport    … 出入国の記録のパスポート（worker_passport_files）
   auto?: { docPrefixes: string[]; passport?: boolean; label: string };
 }
+
+// 返信用封筒に書く宛名（登録支援機関の担当者あて）
+export const SUISEN_RETURN_ADDRESS = [
+  "住所：〒861-8045 熊本県熊本市東区小山2-13-20 日産共同住宅201",
+  "登録支援機関VUONG VAN THANH",
+  "tel:050-8890-4000",
+].join("\n");
 
 const APP: SuisenDocDef = {
   id: "app",
@@ -69,6 +77,7 @@ const ENVELOPE: SuisenDocDef = {
   no: "（7）",
   label: "返信用封筒（宛名・送付先・切手添付又は青/赤レターパック）",
   paper: true,
+  copyText: { label: "返信用封筒の宛名", text: SUISEN_RETURN_ADDRESS },
 };
 
 export const SUISEN_DOC_LISTS: Record<SuisenCase, SuisenDocDef[]> = {

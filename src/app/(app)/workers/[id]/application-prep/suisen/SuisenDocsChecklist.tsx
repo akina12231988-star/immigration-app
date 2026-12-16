@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, Circle, Loader2, Trash2, Upload } from "lucide-react";
+import { Check, CheckCircle2, Circle, Copy, Loader2, Trash2, Upload } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { listOnboardingDocs, upsertOnboardingDocStatuses } from "@/lib/supabase/queries/onboarding";
 import { listWorkerPassportFiles, type WorkerPassportFileRow } from "@/lib/supabase/queries/worker-travels";
@@ -287,6 +287,16 @@ export function SuisenDocsChecklist({
                     {def.optional && <span className="ml-1 rounded bg-muted/15 px-1 text-[11px] text-muted">{def.optional}</span>}
                   </p>
                   {def.detail && <p className="mt-1 text-xs leading-relaxed text-muted">{def.detail}</p>}
+                  {/* 返信用封筒の宛名など、そのまま書き写す・貼る文（コピーできる） */}
+                  {def.copyText && (
+                    <div className="mt-2 rounded-lg border border-border bg-background px-3 py-2">
+                      <div className="flex items-center gap-2">
+                        <p className="text-[11px] font-bold text-muted">{def.copyText.label}</p>
+                        <CopyTextButton text={def.copyText.text} label={`${def.copyText.label}をコピー`} />
+                      </div>
+                      <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed">{def.copyText.text}</p>
+                    </div>
+                  )}
                 </div>
                 <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-bold ${STATE_STYLE[state]}`}>{state}</span>
               </div>
@@ -404,5 +414,28 @@ export function SuisenDocsChecklist({
         申請準備の詳細へ戻る
       </Link>
     </div>
+  );
+}
+
+// 文をコピーするボタン（押すと「コピーしました」に変わる）
+function CopyTextButton({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(text);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        } catch {
+          // クリップボードが使えないときは何もしない（文は画面で選んでコピーできる）
+        }
+      }}
+      className="ml-auto inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-brand bg-surface px-2.5 text-[11px] font-bold text-brand"
+    >
+      {copied ? <Check size={13} /> : <Copy size={13} />}
+      {copied ? "コピーしました" : label}
+    </button>
   );
 }
