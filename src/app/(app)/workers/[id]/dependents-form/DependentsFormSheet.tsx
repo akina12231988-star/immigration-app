@@ -17,6 +17,7 @@ import {
   warekiYear,
 } from "@/lib/dependents";
 import { fuyoOverflow, myNumberIssue, type FuyoFormData } from "@/lib/fuyo-form";
+import { resolveFuyoFormYear } from "@/lib/fuyo-form-years";
 import { todayStr } from "@/lib/ssw/calc";
 import { fuyoFileName } from "@/lib/fuyo-roster";
 import { fuyoFormNames, fuyoYearEndJudgement, recommendedFuyoKind } from "@/lib/fuyo-judgement";
@@ -39,7 +40,7 @@ interface FormWorker {
   hasSpouse: string;
 }
 
-// 給与所得者の扶養控除等（異動）申告書（令和8年分・国税庁の入力用PDF）を、
+// 給与所得者の扶養控除等（異動）申告書（対象年の様式・国税庁の入力用PDF）を、
 // 外国人詳細の扶養家族データから自動入力してダウンロードする
 export function DependentsFormSheet({
   worker,
@@ -188,7 +189,7 @@ export function DependentsFormSheet({
 
       <div className="space-y-4 px-4 py-5 lg:px-8">
         <p className="text-[11px] leading-relaxed text-muted">
-          国税庁の入力用PDF（令和8年分 給与所得者の扶養控除等（異動）申告書）に、
+          国税庁の入力用PDF（{resolveFuyoFormYear(targetYear, todayStr()).label} 給与所得者の扶養控除等（異動）申告書）に、
           外国人詳細の扶養家族データを自動入力してダウンロードします。
           扶養家族の追加・修正は外国人詳細で行ってください。
           老人扶養親族・特定扶養親族・非居住者の区分は現時点の年齢から自動判定しています。

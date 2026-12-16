@@ -46,6 +46,7 @@ import { dbErrorMessage } from "@/lib/errors";
 import { koyoFileName, needsKoyoJokyoForm } from "@/lib/koyo-jokyo";
 import { downloadContractOrgForm } from "@/lib/contract-org-form";
 import { todayStr } from "@/lib/ssw/calc";
+import { FUYO_FORM_YEARS, defaultFuyoFormYear, fuyoFormYear } from "@/lib/fuyo-form-years";
 import { missingRequestDocKeys } from "@/lib/onboarding-request-text";
 import { OnboardingRequestTextPanel } from "@/components/workers/OnboardingRequestTextPanel";
 import type {
@@ -101,6 +102,8 @@ export function OnboardingDocuments({
   // 渡されていないときだけ自分で読む
   const [loadedMyNumber, setLoadedMyNumber] = useState<string | null>(null);
   const [attaching, setAttaching] = useState(false);
+  // 扶養控除等申告書を何年分の様式で作るか（既定は今年の分。年末に翌年分を作るときに選び直す）
+  const [fuyoYear, setFuyoYear] = useState<number>(() => defaultFuyoFormYear(todayStr()).year);
   // 外国人雇用状況届出書（様式第3号）の作成中
   const [koyoBusy, setKoyoBusy] = useState(false);
   const [contractBusy, setContractBusy] = useState(false);
@@ -253,7 +256,7 @@ export function OnboardingDocuments({
     const label = GENERATABLE[def.key];
     if (!label) return;
     setError(null);
-    await gen.create(def, label);
+    await gen.create(def, label, def.key === "fuyokojo" ? { year: fuyoYear } : {});
   };
 
   // プレビューの内容でよければ添付する。
@@ -651,12 +654,27 @@ export function OnboardingDocuments({
                         <Loader2 size={15} className="animate-spin text-muted" />
                       ) : (
                         <>
+                          {/* 扶養控除等申告書は、何年分の様式で作るかを選んでから作る */}
+                          {def.key === "fuyokojo" && (
+                            <select
+                              value={fuyoYear}
+                              onChange={(e) => setFuyoYear(Number(e.target.value))}
+                              aria-label="扶養控除等申告書を何年分で作るか"
+                              title="何年分の様式で作るか"
+                              className="min-h-[32px] rounded-lg border border-border bg-background px-1.5 text-[11px] font-bold"
+                            >
+                              {FUYO_FORM_YEARS.map((f) => (
+                                <option key={f.year} value={f.year}>
+                                  {f.label}
+                                </option>
+                              ))}
+                            </select>
+                          )}
                           {GENERATABLE[def.key] && (
                             <IconButton
                               label={
-                                needsMyNumber(def.key)
-                                  ? `${GENERATABLE[def.key]}を作成（個人番号は空欄）`
-                                  : `${GENERATABLE[def.key]}を作成して添付`
+                                (def.key === "fuyokojo" ? `${GENERATABLE[def.key]}（${fuyoFormYear(fuyoYear)?.label ?? ""}）` : GENERATABLE[def.key]) +
+                                (needsMyNumber(def.key) ? "を作成（個人番号は空欄）" : "を作成して添付")
                               }
                               onClick={() => void createAndPreview(def)}
                             >

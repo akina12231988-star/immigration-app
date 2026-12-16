@@ -26,11 +26,12 @@ async function fetchDocPdf(
   def: OnboardingDocDef,
   label: string,
   roster?: RosterDraft,
+  year?: number, // 扶養控除等申告書を何年分の様式で作るか（省略時は今年の分）
 ): Promise<File> {
   const res = await fetch("/api/onboarding-doc-pdf", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ workerId, kind: def.key, roster }),
+    body: JSON.stringify({ workerId, kind: def.key, roster, year }),
   });
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { error?: string } | null;
@@ -59,7 +60,7 @@ export function useGeneratedDocPreview(workerId: string, onError: (message: stri
   const [rebuilding, setRebuilding] = useState(false);
 
   // 「作成」: PDFを作ってプレビューを開く
-  const create = async (def: OnboardingDocDef, label: string) => {
+  const create = async (def: OnboardingDocDef, label: string, opts: { year?: number } = {}) => {
     setCreatingKey(def.key);
     try {
       let draft: RosterDraft | null = null;
@@ -68,7 +69,7 @@ export function useGeneratedDocPreview(workerId: string, onError: (message: stri
         if (!res.ok) throw new Error(res.message);
         draft = res.draft;
       }
-      const file = await fetchDocPdf(workerId, def, label, draft ?? undefined);
+      const file = await fetchDocPdf(workerId, def, label, draft ?? undefined, opts.year);
       setRosterDraftState(draft);
       setDirty(false);
       setDraftSavedAt(null);

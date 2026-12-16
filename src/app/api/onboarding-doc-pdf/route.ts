@@ -7,7 +7,7 @@ import { getWorkerWithHistories } from "@/lib/supabase/queries/workers";
 import { listWorkerRosters } from "@/lib/supabase/queries/rosters";
 import { normalizeDependents } from "@/lib/dependents";
 import { normalizeOrgEmploymentStarts } from "@/lib/org-employment";
-import { fillFuyoForm } from "@/lib/fuyo-form";
+import { fillFuyoForm, resolveFuyoFormYear } from "@/lib/fuyo-form";
 import { buildRosterPdf } from "@/lib/roster-pdf";
 import { buildRosterDraft, type RosterDraft } from "@/lib/roster-draft";
 import { rosterPermitsForOrg } from "@/lib/roster";
@@ -39,13 +39,14 @@ export async function POST(req: NextRequest) {
   }
 
   // roster: 労働者名簿のプレビューで直した内容（渡されたときはその内容でPDFを作る）
-  let body: { workerId?: string; kind?: string; roster?: RosterDraft };
+  // year: 扶養控除等申告書を何年分の様式で作るか（西暦。省略時は今年の分）
+  let body: { workerId?: string; kind?: string; roster?: RosterDraft; year?: number };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "不正なリクエストです" }, { status: 400 });
   }
-  const { workerId, kind, roster } = body;
+  const { workerId, kind, roster, year } = body;
   if (!workerId || (kind !== "fuyokojo" && kind !== "meibo")) {
     return NextResponse.json({ error: "不正なリクエストです" }, { status: 400 });
   }
@@ -62,8 +63,9 @@ export async function POST(req: NextRequest) {
     // 未入力でも作成はできるようにしている（画面のプレビューで空欄だと分かるようにする）
 
     if (kind === "fuyokojo") {
+      const formYear = resolveFuyoFormYear(year, todayStr());
       const [template, font] = await Promise.all([
-        readFile(path.join(process.cwd(), "public", "forms", "fuyo-r8.pdf")),
+        readFile(path.join(process.cwd(), "public", "forms", formYear.file)),
         FONT(),
       ]);
       const bytes = await fillFuyoForm(
@@ -85,8 +87,9 @@ export async function POST(req: NextRequest) {
           dependents: normalizeDependents(worker.dependents),
         },
         todayStr(),
+        { formYear },
       );
-      return pdfResponse(bytes, `扶養控除等申告書_入社時_${worker.name}.pdf`);
+      return pdfResponse(bytes, `扶養控除等申告書_${formYear.label}_入社時_${worker.name}.pdf`);
     }
 
     // 労働者名簿。保存済みの名簿があればその内容、無ければ登録データから組み立てる
