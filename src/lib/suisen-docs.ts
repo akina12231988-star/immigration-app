@@ -34,7 +34,8 @@ const APP: SuisenDocDef = {
   no: "（1）",
   label: "特定技能外国人表交付申請書",
   attachNo: "添付1",
-  detail: "下のひな形から「内容を確認して作る・添付」で作ると、ここに添付されます（ファイルを直接添付しても構いません）。",
+  detail:
+    "下のひな形から「内容を確認して作る・添付」で作ると、ここに添付されます（ファイルを直接添付しても構いません）。ひな形には（3）MOC に基づく特定技能外国人表も入っているので、ここに添付すると（3）も添付済みになります。",
 };
 const PASSPORT: SuisenDocDef = {
   id: "passport",
@@ -47,6 +48,9 @@ const MOC: SuisenDocDef = {
   no: "（3）",
   label: "MOC に基づく特定技能外国人表",
   attachNo: "添付2",
+  detail: "（1）のひな形に一緒に入っています。（1）で作って添付すると、ここも添付済みになります（別に用意したときは、ここに添付してください）。",
+  // （1）交付申請書のひな形が、申請書と MOC の表の両方のページを持っている
+  auto: { docPrefixes: ["prep_suisen_app"], label: "（1）特定技能外国人表交付申請書" },
 };
 const EXAM: SuisenDocDef = {
   id: "exam",
@@ -184,4 +188,4 @@ export function suisenDocsHref(workerId: string, todoNo = ""): string {
 
 // 推薦状の発行に出す書類（ひな形で作る交付申請書）の作成画面から、（1）に添付するときの行のしるし
 export const SUISEN_ATTACH_ROW = "suisen";
-export const SUISEN_ATTACH_LABEL = "推薦状の書類：特定技能外国人表交付申請書";
+export const SUISEN_ATTACH_LABEL = "推薦状の書類：特定技能外国人表交付申請書（MOC に基づく特定技能外国人表も入る）";
