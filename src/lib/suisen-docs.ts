@@ -23,18 +23,27 @@ export interface SuisenDocDef {
   attachNo?: string; // 大使館の添付様式（添付1・添付2）
   optional?: string; // 場合によっては要らない書類（その条件）
   paper?: boolean; // ファイルではなく物で用意するもの（返信用封筒）
+  copyText?: { label: string; text: string }; // 書類の下に出して、コピーできる文（返信用封筒の宛名）
   // ほかの所に添付してあれば添付済みに数えるもの
   //   docPrefixes … 入社書類データの doc_key の始まり（cert_senmongai など）
   //   passport    … 出入国の記録のパスポート（worker_passport_files）
   auto?: { docPrefixes: string[]; passport?: boolean; label: string };
 }
 
+// 返信用封筒に書く宛名（登録支援機関の担当者あて）
+export const SUISEN_RETURN_ADDRESS = [
+  "住所：〒861-8045 熊本県熊本市東区小山2-13-20 日産共同住宅201",
+  "登録支援機関VUONG VAN THANH",
+  "tel:050-8890-4000",
+].join("\n");
+
 const APP: SuisenDocDef = {
   id: "app",
   no: "（1）",
   label: "特定技能外国人表交付申請書",
   attachNo: "添付1",
-  detail: "下のひな形から「内容を確認して作る・添付」で作ると、ここに添付されます（ファイルを直接添付しても構いません）。",
+  detail:
+    "下のひな形から「内容を確認して作る・添付」で作ると、ここに添付されます（ファイルを直接添付しても構いません）。ひな形には（3）MOC に基づく特定技能外国人表も入っているので、ここに添付すると（3）も添付済みになります。",
 };
 const PASSPORT: SuisenDocDef = {
   id: "passport",
@@ -47,6 +56,9 @@ const MOC: SuisenDocDef = {
   no: "（3）",
   label: "MOC に基づく特定技能外国人表",
   attachNo: "添付2",
+  detail: "（1）のひな形に一緒に入っています。（1）で作って添付すると、ここも添付済みになります（別に用意したときは、ここに添付してください）。",
+  // （1）交付申請書のひな形が、申請書と MOC の表の両方のページを持っている
+  auto: { docPrefixes: ["prep_suisen_app"], label: "（1）特定技能外国人表交付申請書" },
 };
 const EXAM: SuisenDocDef = {
   id: "exam",
@@ -65,6 +77,7 @@ const ENVELOPE: SuisenDocDef = {
   no: "（7）",
   label: "返信用封筒（宛名・送付先・切手添付又は青/赤レターパック）",
   paper: true,
+  copyText: { label: "返信用封筒の宛名", text: SUISEN_RETURN_ADDRESS },
 };
 
 export const SUISEN_DOC_LISTS: Record<SuisenCase, SuisenDocDef[]> = {
@@ -184,4 +197,4 @@ export function suisenDocsHref(workerId: string, todoNo = ""): string {
 
 // 推薦状の発行に出す書類（ひな形で作る交付申請書）の作成画面から、（1）に添付するときの行のしるし
 export const SUISEN_ATTACH_ROW = "suisen";
-export const SUISEN_ATTACH_LABEL = "推薦状の書類：特定技能外国人表交付申請書";
+export const SUISEN_ATTACH_LABEL = "推薦状の書類：特定技能外国人表交付申請書（MOC に基づく特定技能外国人表も入る）";

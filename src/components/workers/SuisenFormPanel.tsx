@@ -188,6 +188,9 @@ export function SuisenFormPanel({
   return (
     <div className="mt-2 space-y-2 rounded-lg border border-brand/30 bg-brand/5 p-2 text-[11px]">
       <p className="font-bold text-brand">推薦状の発行に出す書類（ひな形に情報を書き込んで、パスポートと一緒に印刷）</p>
+      <p className="text-muted">
+        ひな形は（1）特定技能外国人表交付申請書と（3）MOC に基づく特定技能外国人表の両方のページを1つの PDF で登録します。作って添付すると、（1）と（3）の両方が添付済みになります。
+      </p>
       <RefFormRowBar
         formKey={SUISEN_REF_FORM_KEY}
         workerId={workerId}
@@ -205,7 +208,7 @@ export function SuisenFormPanel({
       {refForms.error && <p className="text-seal">{refForms.error}</p>}
       {!template && (
         <p className="text-muted">
-          「ひな形・記入位置」から、推薦状の発行に必要な書類の PDF を登録し、名前・生年月日・パスポート番号などを書く位置を置いてください（国籍の言語ごとに登録できます）。
+          「ひな形・記入位置」から、推薦状の発行に必要な書類（交付申請書と MOC に基づく特定技能外国人表）の PDF を登録し、名前・生年月日・パスポート番号などを書く位置を置いてください（国籍の言語ごとに登録できます）。
         </p>
       )}
 
