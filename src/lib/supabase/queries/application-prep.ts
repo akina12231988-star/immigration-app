@@ -304,6 +304,25 @@ export async function listPrepTantou(
   return out;
 }
 
+// 準備の内容（申請準備の詳細で選んだ申請種別）。キーは `${worker_id} ${todo_no}`（0121。未適用なら空）
+export async function listPrepAppContents(
+  supabase: SupabaseClient,
+): Promise<Record<string, string>> {
+  const { data, error } = await supabase
+    .from("application_prep_checklists")
+    .select("worker_id, todo_no, app_content, updated_at")
+    .order("updated_at", { ascending: false });
+  if (error) throw error;
+  const rows =
+    (data as { worker_id: string; todo_no: string | null; app_content: string | null }[] | null) ?? [];
+  const out: Record<string, string> = {};
+  for (const r of rows) {
+    const key = `${r.worker_id} ${r.todo_no ?? ""}`;
+    if (out[key] === undefined) out[key] = (r.app_content ?? "").trim();
+  }
+  return out;
+}
+
 export async function upsertPrepTantou(
   supabase: SupabaseClient,
   workerId: string,
