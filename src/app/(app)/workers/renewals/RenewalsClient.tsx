@@ -413,7 +413,6 @@ function NewPrepForm({
   const [workerId, setWorkerId] = useState("");
   const [newName, setNewName] = useState("");
   const [creating, setCreating] = useState(false);
-  const [todo, setTodo] = useState("");
   const [orgId, setOrgId] = useState("");
   const [status, setStatus] = useState<ResidenceRenewalStatus>("準備中");
   // 準備の内容。保存すると外国人の「只今の状況」に入る
@@ -560,27 +559,13 @@ function NewPrepForm({
       let row: { todo_no: string };
       let created: boolean;
       if (forceNew && openTodos.length > 0) {
-        try {
-          row = await insertTodo(createClient(), {
-            kind: "申請準備",
-            worker_id: workerId,
-            title,
-            todo_no: todo.trim() || undefined,
-          });
-          created = true;
-        } catch (err) {
-          const code = (err as { code?: string } | null)?.code;
-          if (code === "23505" && todo.trim()) {
-            throw new Error(
-              `TODO番号「${todo.trim()}」はすでに他のTODOで使われています。別の番号にするか、番号を空欄にして自動採番にしてください。`,
-            );
-          }
-          throw err;
-        }
+        // 番号は入力しないので、TODO一覧と同じ通し番号が自動で付く
+        row = await insertTodo(createClient(), { kind: "申請準備", worker_id: workerId, title });
+        created = true;
       } else {
         ({ row, created } = await ensurePrepTodo(
           createClient(),
-          { worker_id: workerId, title, todo_no: todo.trim() || undefined },
+          { worker_id: workerId, title },
           // 前の申請の終わったTODOは使い回さず、新しい番号をつける
           { skipDone: true },
         ));
@@ -620,7 +605,6 @@ function NewPrepForm({
       onSaved?.();
       setWorkerId("");
       setOrgId("");
-      setTodo("");
       setStatus("準備中");
       setPrepSituation("");
       setTantou("");
@@ -727,20 +711,10 @@ function NewPrepForm({
         </p>
       </div>
 
-      {/* 申請準備のTODO番号。空欄のまま追加すると、TODO一覧と同じ通し番号が自動で付く
-          （番号を指定したいとき・Notion から引き継いだ番号を使いたいときだけ入れる） */}
-      <label className="flex flex-col gap-1">
-        <span className="text-[11px] font-bold text-muted">申請準備TODO番号（空欄なら自動で採番）</span>
-        <input
-          value={todo}
-          onChange={(e) => setTodo(e.target.value)}
-          placeholder="自動（空欄のまま追加すると TODO-◯◯◯◯ が付きます）"
-          className={INPUT_CLASS}
-        />
-        <span className="text-[11px] text-muted">
-          空欄のまま「申請準備に追加する」を押すと、TODO一覧と同じ通し番号が自動で付きます。番号を決めて使いたいときだけ入れてください（他のTODOと同じ番号は使えません）。
-        </span>
-      </label>
+      {/* 申請準備のTODO番号は入力しない。追加するとTODO一覧と同じ通し番号が自動で付く */}
+      <p className="text-[11px] text-muted">
+        申請準備TODO番号は、「申請準備に追加する」を押すと自動で付きます（TODO一覧と同じ通し番号）。
+      </p>
 
       <label className="flex flex-col gap-1">
         <span className="text-[11px] font-bold text-muted">対応状況</span>
