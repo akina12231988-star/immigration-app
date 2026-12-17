@@ -23,6 +23,13 @@ export interface ReleaseNote {
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
     date: "2026-12-17",
+    title: "更新準備のカードで、現在の在留資格を大きく表示しました",
+    where: "更新準備 ＞ 各カードの氏名の下",
+    href: "/workers/renewal-prep",
+    items: ["現在の在留資格（特定技能1号・特定活動など）を、所属機関・国籍の行から分けて、大きめの太字で表示します。"],
+  },
+  {
+    date: "2026-12-17",
     title: "申請TODO番号は入力せず、自動でつくようにしました",
     where: "更新準備・申請準備のカード ＞ 申請TODO番号",
     href: "/workers/renewal-prep",

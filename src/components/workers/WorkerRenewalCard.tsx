@@ -85,8 +85,14 @@ export function WorkerRenewalCard({
           <p className="truncate text-xs text-muted">
             {(organizations?.find((o) => o.id === prepOrgId)?.name ?? orgName) ?? "所属機関未設定"}
             {worker.nationality && ` ・ ${worker.nationality}`}
-            {worker.residence_status && ` ・ ${worker.residence_status}`}
           </p>
+          {/* 現在の在留資格は見落とさないよう、大きめの文字で1行にする */}
+          {worker.residence_status && (
+            <p className="mt-0.5 text-sm font-bold">
+              <span className="mr-1 text-xs font-normal text-muted">在留資格</span>
+              {worker.residence_status}
+            </p>
+          )}
         </div>
         <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${STATUS_CLASS[status]}`}>
           {RENEWAL_STATUS_LABEL[status]}
