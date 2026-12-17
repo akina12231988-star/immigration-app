@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Wand2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { createClient } from "@/lib/supabase/client";
@@ -13,11 +12,7 @@ import {
   type PrepChecklistRow,
 } from "@/lib/supabase/queries/application-prep";
 import { PREP_TANTOU_OPTIONS } from "@/lib/application-prep";
-import {
-  ensurePrepTodo,
-  fetchNextTodoNo,
-  findOpenPrepTodoNo,
-} from "@/lib/supabase/queries/todos";
+import { ensurePrepTodo } from "@/lib/supabase/queries/todos";
 import { Ssw2Instructees } from "@/components/workers/Ssw2Instructees";
 import { SSW2_PREP_SITUATION } from "@/lib/ssw2-instructees";
 import {
@@ -162,38 +157,6 @@ export function WorkerRenewalFields({
     onDraftChange?.(next);
   };
 
-  const onTodoChange = (v: string) => {
-    setTodo(v);
-    setSaved(false);
-    // 番号を入れたら「準備中」にする（未対応のままだと申請一覧に出ないため）
-    if (v.trim() && status === "") change({ status: "準備中" });
-    // 担当者はTODO番号に紐づくため、番号を変えたらその番号の担当者に切り替える
-    setTantou(prepRows.find((r) => r.todo_no === v.trim())?.tantou ?? "");
-  };
-
-  // TODO番号を自動で決める。
-  // すでにこの人の申請準備のTODO（終わっていないもの）があればその番号、
-  // 無ければ通し番号の続き（TODO一覧・申請準備・随時報告の既存番号の次）を出す。
-  // 保存するとその番号でTODO一覧の「申請準備」にも登録される
-  const [autoBusy, setAutoBusy] = useState(false);
-  const autoAssignTodo = async () => {
-    setAutoBusy(true);
-    setError(null);
-    try {
-      const open = await findOpenPrepTodoNo(createClient(), worker.id);
-      onTodoChange(open ?? (await fetchNextTodoNo(createClient())));
-      setNotice(
-        open
-          ? `この人にはすでに申請準備のTODO（${open}）があるので、その番号を使います。`
-          : null,
-      );
-    } catch (err) {
-      setError(dbErrorMessage(err, "0102_todos.sql", "番号の発行に失敗しました"));
-    } finally {
-      setAutoBusy(false);
-    }
-  };
-
   // 保存後に申請一覧の「申請前＜入管提出！！＞」へ出るかどうか（出ないときは理由を案内する）
   const willAppear = isPrepListTarget(
     {
@@ -325,34 +288,15 @@ export function WorkerRenewalFields({
         </label>
       )}
       {fixedTodo === undefined ? (
-        <div className="flex flex-col gap-1">
-          <label className="flex flex-col gap-1">
-            <span className="text-[11px] font-bold text-muted">申請TODO番号</span>
-            <div className="flex gap-1.5">
-              <input
-                value={todo}
-                onChange={(e) => onTodoChange(e.target.value)}
-                placeholder="例: TODO-1234（空欄なら自動）"
-                className={INPUT}
-              />
-              {/* 番号を考えなくてよいように、通し番号の続きをその場で発行する */}
-              <button
-                type="button"
-                onClick={() => void autoAssignTodo()}
-                disabled={autoBusy}
-                className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl border border-border bg-surface px-3 text-xs font-bold text-brand disabled:opacity-50"
-              >
-                <Wand2 size={13} />
-                {autoBusy ? "発行中…" : "自動で番号"}
-              </button>
-            </div>
-          </label>
-          <span className="text-[11px] leading-relaxed text-muted">
-            空欄のまま「準備中」で保存すると、自動で番号をつけます。
-            保存するとその番号でTODO一覧の「申請準備」にも登録されるので、Notionで作らなくても大丈夫です。
-            Notionで作った番号（TODO-1234 など）を使うときは、そのまま入力してください。
-          </span>
-        </div>
+        // 申請TODO番号は入力しない。「準備中」で保存すると自動で番号がつき、TODO一覧の「申請準備」にも登録される
+        <p className="text-[11px] leading-relaxed text-muted">
+          申請TODO番号：
+          {todo.trim() ? (
+            <span className="font-bold text-brand">{todo.trim()}</span>
+          ) : (
+            <span>対応状況を「準備中」にして保存すると、自動で番号がつきます（TODO一覧の「申請準備」にも登録されます）。</span>
+          )}
+        </p>
       ) : (
         <p className="text-[11px] text-muted">
           申請一覧に出す申請TODO番号：

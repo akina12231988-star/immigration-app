@@ -23,6 +23,17 @@ export interface ReleaseNote {
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
     date: "2026-12-17",
+    title: "申請TODO番号は入力せず、自動でつくようにしました",
+    where: "更新準備・申請準備のカード ＞ 申請TODO番号",
+    href: "/workers/renewal-prep",
+    items: [
+      "申請TODO番号の入力欄と「自動で番号」ボタンをなくしました。対応状況を「準備中」にして保存すると、自動で番号がつき、TODO一覧の「申請準備」に登録されます。",
+      "新規で申請書類準備に追加するときも、番号は自動でつきます。",
+      "ついた番号はカードに表示されます。",
+    ],
+  },
+  {
+    date: "2026-12-17",
     title: "前回のTODOを完了にした人が、次の更新準備に出るようにしました",
     where: "更新準備 ＞ 上の赤い枠",
     href: "/workers/renewal-prep",
