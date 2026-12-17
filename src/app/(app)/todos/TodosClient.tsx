@@ -22,6 +22,7 @@ import { APPLICATION_CONTENT_CHOICES, appTypeOfPrepSituation } from "@/lib/worke
 import { listFilingAgents } from "@/lib/supabase/queries/agents";
 import {
   listPrepProgress,
+  listPrepAppContents,
   listPrepTantou,
   upsertPrepAppContent,
   upsertPrepTantou,
@@ -175,6 +176,8 @@ export function TodosClient({
   const [prepOrgIdByWorker, setPrepOrgIdByWorker] = useState<Record<string, string>>({});
   // 書類担当者（申請準備の担当者。キーは `${worker_id} ${todo_no}`）
   const [prepTantou, setPrepTantou] = useState<Record<string, string>>({});
+  // 準備の内容（申請準備の詳細で選んだ申請種別。キーは `${worker_id} ${todo_no}`）
+  const [prepAppContent, setPrepAppContent] = useState<Record<string, string>>({});
   // 書類担当者での絞り込み（'' = すべて。NO_TANTOU = まだ決まっていないものだけ）
   const [tantouFilter, setTantouFilter] = useState("");
   // 外国人の名前・TODO番号での検索（申請準備のTODOで使う）
@@ -405,6 +408,7 @@ export function TodosClient({
         }
         // 書類担当者（申請準備の担当者）。0083未適用でも他は使えるようにする
         listPrepTantou(supabase).then(setPrepTantou).catch(() => undefined);
+        listPrepAppContents(supabase).then(setPrepAppContent).catch(() => undefined);
         // 申請一覧の「申請前＜入管提出！！＞」の人（同じ判定 isPrepListTarget）を新着として出す
         void supabase
           .from("workers")
@@ -780,10 +784,15 @@ export function TodosClient({
         todo: t,
         orgName: t.worker_id ? (orgNameByWorker[t.worker_id] ?? "") : "",
         expiry: t.worker_id ? (expiryByWorker[t.worker_id] ?? "") : "",
+        nationality: t.worker_id ? (nationalityByWorker[t.worker_id] ?? "") : "",
+        // 準備の内容: 申請準備の詳細で選んだ申請種別 → 無ければTODOの内容（「申請準備」のままなら未選択）
+        content:
+          (t.worker_id ? prepAppContent[`${t.worker_id} ${t.todo_no}`] : "") ||
+          (t.title.trim() !== "申請準備" ? t.title.trim() : ""),
       }));
     // tantouOf は prepTantou を読むだけの関数（依存はそちらに含めている）
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kind, kindTodos, kindOptions, prepTantou, orgNameByWorker, expiryByWorker]);
+  }, [kind, kindTodos, kindOptions, prepTantou, prepAppContent, orgNameByWorker, expiryByWorker, nationalityByWorker]);
 
   // 預かり番号がまだ出ていない人（保管ボックスに在留カード・パスポートが入っていない人）。
   // どの会社の誰から原本を預かればよいかが分かるよう、下でまとめ方を選んで並べる
@@ -1146,7 +1155,7 @@ export function TodosClient({
             書類担当者が決まっていません（{noTantouAlerts.length}件）— 担当者を決めてください
           </p>
           <div className="mt-1.5 space-y-1">
-            {noTantouAlerts.map(({ todo: t, orgName, expiry }) => (
+            {noTantouAlerts.map(({ todo: t, orgName, expiry, nationality, content }) => (
               <div key={t.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-seal">
                 <span className="font-bold tabular-nums">{displayTodoNo(t.todo_no)}</span>
                 {t.worker_id ? (
@@ -1155,6 +1164,13 @@ export function TodosClient({
                   </Link>
                 ) : (
                   <span className="font-bold">{t.worker_name ?? "（外国人ひも付けなし）"}</span>
+                )}
+                {nationality && <span className="text-muted">{nationality}</span>}
+                {/* 準備の内容（申請準備の詳細で選んだ申請種別。無ければTODOの内容） */}
+                {content ? (
+                  <span className="rounded bg-surface px-1.5 py-0.5 font-bold text-foreground">{content}</span>
+                ) : (
+                  <span className="text-muted">準備の内容 未選択</span>
                 )}
                 {orgName && <span className="text-muted">{orgName}</span>}
                 {expiry && <span>在留期限 {expiry}</span>}

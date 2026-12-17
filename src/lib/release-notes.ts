@@ -23,6 +23,13 @@ export interface ReleaseNote {
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
     date: "2026-12-17",
+    title: "「書類担当者が決まっていません」に国籍と準備の内容を表示しました",
+    where: "TODO ＞ 申請準備 ＞ 書類担当者が決まっていません",
+    href: "/todos",
+    items: ["氏名の後ろに、国籍と準備の内容（申請準備の詳細で選んだ申請種別。特定技能更新の準備中など）を出します。準備の内容をまだ選んでいないときは「準備の内容 未選択」と出ます。"],
+  },
+  {
+    date: "2026-12-17",
     title: "「入管へ申請！！」のTODOの人が更新準備に出てしまう不具合を直しました",
     where: "更新準備",
     href: "/workers/renewal-prep",
