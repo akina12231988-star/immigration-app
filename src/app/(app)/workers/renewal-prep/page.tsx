@@ -5,7 +5,9 @@ import { getMyProfile } from "@/lib/supabase/queries/profiles";
 import { listWorkersWithOrg } from "@/lib/supabase/queries/workers";
 import { listOrganizations } from "@/lib/supabase/queries/organizations";
 import { listApplications } from "@/lib/supabase/queries/applications";
-import { underReviewWorkerIds } from "@/lib/renewal-filter";
+import { stuckApplications } from "@/lib/renewal-filter";
+import { renewalPrepGaps } from "@/lib/renewal-gaps";
+import { todayStr } from "@/lib/application-alerts";
 import { RenewalPrepClient } from "./RenewalPrepClient";
 
 export const dynamic = "force-dynamic";
@@ -21,6 +23,11 @@ export default async function RenewalPrepPage() {
     listOrganizations(supabase).catch(() => []),
   ]);
   if (!me) redirect("/login");
+  // 申請の途中（審査中・在留カード受け取り待ち）の申請。取下げた申請と、
+  // 許可年月日が記録済みで状態を進め忘れているだけの申請は除く
+  const stuck = stuckApplications(applications, workers);
+  // 在留期限まで3か月以内なのに、更新準備にも申請準備にも出ていない人（理由つき）
+  const gaps = renewalPrepGaps(workers, stuck, todayStr());
 
   return (
     <>
@@ -28,7 +35,8 @@ export default async function RenewalPrepPage() {
       <RenewalPrepClient
         workers={workers}
         organizations={organizations.map((o) => ({ id: o.id, name: o.name }))}
-        underReviewWorkerIds={underReviewWorkerIds(applications)}
+        underReviewWorkerIds={[...new Set(stuck.map((a) => a.workerId as string))]}
+        gaps={gaps}
         canEdit={me.role !== "viewer"}
       />
     </>

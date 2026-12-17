@@ -48,15 +48,30 @@ export function inReviewWorkerIds(
   ];
 }
 
-// 申請の流れの途中（審査中・在留カード受け取り待ち）の申請を持つ外国人IDの一覧
-export function underReviewWorkerIds(applications: Application[]): string[] {
+// 申請の流れの途中（審査中・在留カード受け取り待ち）の申請を持つ外国人IDの一覧。
+// workers を渡すと、取下げた申請と、申請日以降の許可年月日が外国人詳細に記録されている申請
+// （許可がおりて新しい在留カードの内容を入れ終わっている＝申請の状態を進め忘れているだけ）は除く
+export function underReviewWorkerIds(
+  applications: Application[],
+  workers?: { id: string; residence_permit_date?: string | null }[],
+): string[] {
   return [
-    ...new Set(
-      applications
-        .filter((a) => a.workerId && UNDER_REVIEW_STATUSES.includes(a.status))
-        .map((a) => a.workerId as string),
-    ),
+    ...new Set(stuckApplications(applications, workers).map((a) => a.workerId as string)),
   ];
+}
+
+// underReviewWorkerIds が「申請の途中」とみなしている申請そのもの（理由の表示に使う）
+export function stuckApplications(
+  applications: Application[],
+  workers?: { id: string; residence_permit_date?: string | null }[],
+): Application[] {
+  const permit = workers ? new Map(workers.map((w) => [w.id, w.residence_permit_date ?? null])) : null;
+  return applications.filter(
+    (a) =>
+      a.workerId &&
+      UNDER_REVIEW_STATUSES.includes(a.status) &&
+      (!permit || (!a.withdrawnOn && !reviewSettledByPermit(a, permit.get(a.workerId)))),
+  );
 }
 
 // つなぎのビザ（特定技能への移行・更新を待つあいだの特定活動。移行準備・以降準備など）か。
