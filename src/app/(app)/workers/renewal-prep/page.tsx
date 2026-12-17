@@ -8,6 +8,7 @@ import { listApplications } from "@/lib/supabase/queries/applications";
 import { stuckApplications } from "@/lib/renewal-filter";
 import {
   normalizeGapOk,
+  isPrepTodoFinished,
   plannedLeavingWorkerIds,
   supportEndedWorkerIds,
   RENEWAL_GAP_OK_KEY,
@@ -18,7 +19,7 @@ import {
 } from "@/lib/renewal-gaps";
 import { getAppSetting } from "@/lib/supabase/queries/app-settings";
 import { listTodos, listTodoStatusOptions } from "@/lib/supabase/queries/todos";
-import { stageOfStatus } from "@/lib/todo";
+import { isImmigrationAppliedStatus, stageOfStatus } from "@/lib/todo";
 import { todayStr } from "@/lib/application-alerts";
 import { RenewalPrepClient } from "./RenewalPrepClient";
 
@@ -52,10 +53,19 @@ export default async function RenewalPrepPage() {
   if (!me) redirect("/login");
   // 前回の申請準備のTODOが完了（または削除）しているのに、外国人詳細にその番号・状態が残っている人は、
   // 残っている記録を無いものとして扱う（次の更新の準備に出す。カードで保存すると新しい番号に置き換わる）
-  const finished = workersWithFinishedTodo(
-    allWorkers,
-    todos,
-    (status) => stageOfStatus(status, statusOptions) === "完了",
+  // その外国人の入管申請の記録の申請日（「入管へ申請！！」のTODOが提出済みかを見るのに使う）
+  const appDatesByWorker = new Map<string, string[]>();
+  for (const a of applications) {
+    if (!a.workerId || !a.applicationDate) continue;
+    appDatesByWorker.set(a.workerId, [...(appDatesByWorker.get(a.workerId) ?? []), a.applicationDate]);
+  }
+  const finished = workersWithFinishedTodo(allWorkers, todos, (t, workerId) =>
+    isPrepTodoFinished(
+      t,
+      stageOfStatus(t.status, statusOptions) === "完了",
+      isImmigrationAppliedStatus(t.status),
+      appDatesByWorker.get(workerId) ?? [],
+    ),
   );
   // 支援委託を終了して支援対象外になった人は、弊社で更新の準備をしないので、更新準備にもアラートにも出さない
   const supportEnded = supportEndedWorkerIds(allWorkers, supportEnds);

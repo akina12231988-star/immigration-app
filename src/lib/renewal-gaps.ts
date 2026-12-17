@@ -115,30 +115,50 @@ interface PrepTodoLike {
   kind?: string;
   status: string;
   deleted_at?: string | null;
+  created_at?: string;
 }
 
-// 外国人詳細に入っている申請TODO番号が、完了（または削除）した申請準備のTODOを指している人のID
+// 外国人詳細に入っている申請TODO番号が、終わった（または削除した）申請準備のTODOを指している人のID。
+// isDone(TODO, 外国人ID) でそのTODOが終わっているかを決める（「入管へ申請！！」は、
+// 入管へ提出して申請の記録ができるまでは終わっていない扱いにするため、外国人IDも渡す）
 export function workersWithFinishedTodo(
   workers: Pick<WorkerWithOrg, "id" | "residence_renewal_todo">[],
   todos: PrepTodoLike[],
-  isDone: (status: string) => boolean,
+  isDone: (todo: PrepTodoLike, workerId: string) => boolean,
 ): Set<string> {
-  const finished = new Set<string>();
-  const open = new Set<string>();
+  const byKey = new Map<string, PrepTodoLike[]>();
   for (const t of todos) {
     if (t.kind && t.kind !== "申請準備") continue;
     const key = normalizeTodoKey(t.todo_no ?? "");
     if (!key) continue;
-    if (t.deleted_at || isDone(t.status)) finished.add(key);
-    else open.add(key);
+    byKey.set(key, [...(byKey.get(key) ?? []), t]);
   }
   const out = new Set<string>();
   for (const w of workers) {
     const key = normalizeTodoKey(w.residence_renewal_todo ?? "");
+    const list = key ? byKey.get(key) : undefined;
+    if (!list || list.length === 0) continue;
     // 同じ番号でまだ終わっていないTODOがあるなら、準備の途中とみなす
-    if (key && finished.has(key) && !open.has(key)) out.add(w.id);
+    if (list.every((t) => !!t.deleted_at || isDone(t, w.id))) out.add(w.id);
   }
   return out;
+}
+
+// 申請準備のTODOが終わっているか（更新準備で、前回のTODO番号を無いものとして扱ってよいか）。
+//  ・ステータスが「完了」の区分でなければ、終わっていない
+//  ・「入管へ申請！！」は完了の区分だが、入管へ提出するまでは申請前＜入管提出！！＞に出る段階。
+//    TODOを作った日以降の申請日の入管申請の記録があるときだけ、終わったとみなす
+//  ・それ以外の完了の区分は、終わっている
+export function isPrepTodoFinished(
+  todo: { status: string; created_at?: string },
+  stageIsDone: boolean,
+  isImmigrationApplied: boolean,
+  applicationDates: string[], // その外国人の入管申請の記録の申請日
+): boolean {
+  if (!stageIsDone) return false;
+  if (!isImmigrationApplied) return true;
+  const created = (todo.created_at ?? "").slice(0, 10);
+  return applicationDates.some((d) => !!d && d >= created);
 }
 
 // 終わったTODOの記録を除いた外国人（更新準備の判定・カードの初期値に使う。保存はしない）。
