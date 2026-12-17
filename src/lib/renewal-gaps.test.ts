@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   isRenewalPrepTarget,
+  isPrepTodoFinished,
   normalizeGapOk,
   plannedLeavingWorkerIds,
   supportEndedWorkerIds,
@@ -90,7 +91,7 @@ describe("stuckApplications（workers を渡したとき）", () => {
 });
 
 describe("完了したTODOの番号が残っている人", () => {
-  const isDone = (s: string) => s === "完了";
+  const isDone = (t: { status: string }) => t.status === "完了";
   test("完了・削除したTODOの番号が残っている人を見つける", () => {
     const ws = [
       { id: "w1", residence_renewal_todo: "TODO-1305" },
@@ -185,5 +186,28 @@ describe("支援委託終了の人", () => {
       [{ worker_id: "w1" }, { worker_id: "w2" }, { worker_id: null }],
     );
     expect([...set]).toEqual(["w1"]);
+  });
+});
+
+describe("isPrepTodoFinished（入管へ申請！！の扱い）", () => {
+  test("完了の区分でなければ終わっていない", () => {
+    expect(isPrepTodoFinished({ status: "書類作成中" }, false, false, [])).toBe(false);
+  });
+  test("入管へ申請！！でも、まだ申請の記録が無ければ終わっていない（RUZさんのケース）", () => {
+    expect(
+      isPrepTodoFinished({ status: "入管へ申請！！", created_at: "2026-10-01T00:00:00Z" }, true, true, []),
+    ).toBe(false);
+    // TODOより前の古い申請しか無いときも終わっていない
+    expect(
+      isPrepTodoFinished({ status: "入管へ申請！！", created_at: "2026-10-01T00:00:00Z" }, true, true, ["2025-10-01"]),
+    ).toBe(false);
+  });
+  test("入管へ申請！！で、TODOを作った日以降の申請があれば終わっている", () => {
+    expect(
+      isPrepTodoFinished({ status: "入管へ申請！！", created_at: "2026-01-05T00:00:00Z" }, true, true, ["2026-01-20"]),
+    ).toBe(true);
+  });
+  test("ほかの完了の区分は終わっている", () => {
+    expect(isPrepTodoFinished({ status: "完了" }, true, false, [])).toBe(true);
   });
 });

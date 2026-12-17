@@ -23,6 +23,16 @@ export interface ReleaseNote {
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
     date: "2026-12-17",
+    title: "「入管へ申請！！」のTODOの人が更新準備に出てしまう不具合を直しました",
+    where: "更新準備",
+    href: "/workers/renewal-prep",
+    items: [
+      "TODOのステータスが「入管へ申請！！」で、まだ入管へ提出していない（申請一覧の「申請前＜入管提出！！＞」にいる）人が、更新準備にも出ていました。",
+      "「入管へ申請！！」のTODOは、そのTODOを作った日以降の申請日で入管申請の記録が登録されるまで、まだ終わっていない扱いにしました。",
+    ],
+  },
+  {
+    date: "2026-12-17",
     title: "更新準備の赤い枠のアラートで「対応済み」を押せるようにしました",
     where: "更新準備 ＞ 上の赤い枠 ＞ 各人の「対応済み」",
     href: "/workers/renewal-prep",
