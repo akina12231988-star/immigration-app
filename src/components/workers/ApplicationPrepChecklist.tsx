@@ -64,6 +64,7 @@ import { createClient } from "@/lib/supabase/client";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { fetchWorkerSituationInfo, updateWorker } from "@/lib/supabase/queries/workers";
 import { listOnboardingDocs } from "@/lib/supabase/queries/onboarding";
+import { onWorkerDocsChanged } from "@/lib/worker-docs-changed";
 import {
   isNonTransferable,
   isPriorAppDoc,
@@ -446,6 +447,12 @@ export function ApplicationPrepChecklist({
 
   const loadDocs = () =>
     listOnboardingDocs(createClient(), workerId).then(setDocs).catch(() => undefined);
+
+  // 合格証の「添付・差し替え」や良好に修了した技能実習2号の欄で添付・削除したら、書類の登録状況も読み直す
+  useEffect(
+    () => onWorkerDocsChanged(workerId, () => void listOnboardingDocs(createClient(), workerId).then(setDocs).catch(() => undefined)),
+    [workerId],
+  );
 
   const loadMovedDocs = () => {
     listWorkerDocs(workerId)

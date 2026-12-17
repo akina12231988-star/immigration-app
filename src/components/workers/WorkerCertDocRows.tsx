@@ -12,6 +12,7 @@ import {
 } from "@/app/(app)/onboarding/actions";
 import { uploadOnboardingDoc } from "@/lib/onboarding-files";
 import type { OnboardingDocumentRow } from "@/types/db";
+import { notifyWorkerDocsChanged, onWorkerDocsChanged } from "@/lib/worker-docs-changed";
 
 type CertDef = { key: string; label: string };
 
@@ -38,6 +39,8 @@ export function WorkerCertDocRows({
 
   useEffect(() => {
     void load();
+    // 同じ画面のほかの欄（同じ保存先）で添付・削除したら読み直す
+    return onWorkerDocsChanged(workerId, () => void load());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workerId]);
 
@@ -49,7 +52,7 @@ export function WorkerCertDocRows({
     setError(null);
     try {
       await uploadOnboardingDoc(workerId, { key: def.key, label: def.label, num: 0 }, file);
-      await load();
+      notifyWorkerDocsChanged(workerId);
     } catch (err) {
       setError(err instanceof Error ? err.message : "アップロードに失敗しました");
     } finally {
@@ -66,7 +69,7 @@ export function WorkerCertDocRows({
     try {
       const res = await clearOnboardingDocFile(workerId, def.key);
       if (!res.ok) throw new Error(res.message);
-      await load();
+      notifyWorkerDocsChanged(workerId);
     } catch (err) {
       setError(err instanceof Error ? err.message : "削除に失敗しました");
     } finally {
