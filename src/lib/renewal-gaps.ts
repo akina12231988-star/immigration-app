@@ -213,3 +213,13 @@ export function plannedLeavingWorkerIds(
   }
   return out;
 }
+
+// 支援委託終了の随時報告書の記録があり、支援区分が「支援対象外」になっている人のID
+// （支援委託を終えた人。弊社で更新の準備をしないので、更新準備の対象外にする）
+export function supportEndedWorkerIds(
+  workers: Pick<WorkerWithOrg, "id" | "support">[],
+  supportEnds: { worker_id: string | null }[],
+): Set<string> {
+  const ended = new Set(supportEnds.map((r) => r.worker_id).filter((id): id is string => !!id));
+  return new Set(workers.filter((w) => w.support === "支援対象外" && ended.has(w.id)).map((w) => w.id));
+}

@@ -3,6 +3,7 @@ import {
   isRenewalPrepTarget,
   normalizeGapOk,
   plannedLeavingWorkerIds,
+  supportEndedWorkerIds,
   renewalPrepGaps,
   splitDismissedGaps,
   withoutFinishedPrep,
@@ -170,5 +171,19 @@ describe("退職予定の人", () => {
       today,
     );
     expect([...set]).toEqual(["w2"]);
+  });
+});
+
+describe("支援委託終了の人", () => {
+  test("支援委託終了の記録があり、支援対象外の人だけを返す", () => {
+    const set = supportEndedWorkerIds(
+      [
+        { id: "w1", support: "支援対象外" },
+        { id: "w2", support: "支援対象" },
+        { id: "w3", support: "支援対象外" },
+      ] as never,
+      [{ worker_id: "w1" }, { worker_id: "w2" }, { worker_id: null }],
+    );
+    expect([...set]).toEqual(["w1"]);
   });
 });
