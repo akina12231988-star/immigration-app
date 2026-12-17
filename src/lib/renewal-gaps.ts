@@ -49,6 +49,8 @@ export function renewalPrepGaps(
   stuck: Pick<Application, "id" | "workerId" | "status" | "applicationContent" | "applicationDate">[],
   today: string,
   months: number = RENEWAL_GAP_MONTHS,
+  // 退職の記録があり、退職予定（退職日がまだ先、または未定）の人。更新準備のTODOを作らないことがあるので出さない
+  leavingPlanned: Set<string> = new Set(),
 ): RenewalGap[] {
   const limit = addMonths(today, months);
   const stuckBy = new Map<string, (typeof stuck)[number]>();
@@ -64,6 +66,7 @@ export function renewalPrepGaps(
 
     // すでに入管へ申請して審査中（在留カード受け取り待ちを含む）の人は、準備は済んでいるので出さない
     if (stuckBy.has(w.id)) continue;
+    if (leavingPlanned.has(w.id)) continue;
     const st = w.residence_renewal_status;
     if (st === "審査中") continue;
 
@@ -196,4 +199,17 @@ export function splitDismissedGaps(
     else active.push(g);
   }
   return { active, dismissed };
+}
+
+// 退職の記録のうち、退職予定（退職日がまだ来ていない、または未定）の人のID
+export function plannedLeavingWorkerIds(
+  rows: { worker_id: string | null; leaving_on: string | null }[],
+  today: string,
+): Set<string> {
+  const out = new Set<string>();
+  for (const r of rows) {
+    if (!r.worker_id) continue;
+    if (!r.leaving_on || r.leaving_on >= today) out.add(r.worker_id);
+  }
+  return out;
 }

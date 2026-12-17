@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   isRenewalPrepTarget,
   normalizeGapOk,
+  plannedLeavingWorkerIds,
   renewalPrepGaps,
   splitDismissedGaps,
   withoutFinishedPrep,
@@ -150,5 +151,24 @@ describe("対応済みにした人", () => {
   test("値が無い・壊れているときは空", () => {
     expect(normalizeGapOk(null)).toEqual({});
     expect(normalizeGapOk([1, 2])).toEqual({});
+  });
+});
+
+describe("退職予定の人", () => {
+  test("退職の記録で退職日が先・未定の人は出さない", () => {
+    const w = worker({ residence_renewal_status: "他登録支援機関にて対応中" });
+    const planned = plannedLeavingWorkerIds([{ worker_id: "w1", leaving_on: null }], today);
+    expect(renewalPrepGaps([w], [], today, undefined, planned)).toEqual([]);
+  });
+  test("退職日が過ぎた記録は退職予定に数えない", () => {
+    const set = plannedLeavingWorkerIds(
+      [
+        { worker_id: "w1", leaving_on: "2026-12-01" },
+        { worker_id: "w2", leaving_on: "2027-01-31" },
+        { worker_id: null, leaving_on: null },
+      ],
+      today,
+    );
+    expect([...set]).toEqual(["w2"]);
   });
 });

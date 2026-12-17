@@ -8,6 +8,7 @@ import { listApplications } from "@/lib/supabase/queries/applications";
 import { stuckApplications } from "@/lib/renewal-filter";
 import {
   normalizeGapOk,
+  plannedLeavingWorkerIds,
   RENEWAL_GAP_OK_KEY,
   renewalPrepGaps,
   splitDismissedGaps,
@@ -26,7 +27,7 @@ export const dynamic = "force-dynamic";
 export default async function RenewalPrepPage() {
   // ログイン確認とデータ取得を並列に行い、ページ表示までの待ち時間を短縮する
   const supabase = await createClient();
-  const [me, allWorkers, applications, organizations, todos, statusOptions, gapOk] = await Promise.all([
+  const [me, allWorkers, applications, organizations, todos, statusOptions, gapOk, leavings] = await Promise.all([
     getMyProfile(),
     listWorkersWithOrg(supabase).catch(() => []),
     listApplications(supabase).catch(() => []),
@@ -35,6 +36,11 @@ export default async function RenewalPrepPage() {
     listTodoStatusOptions(supabase).catch(() => []),
     // アラートで「対応済み」にした人（読めなくても画面は出す）
     getAppSetting(supabase, RENEWAL_GAP_OK_KEY).catch(() => null),
+    // 退職の記録（退職予定の人はアラートに出さない）。読めなくても画面は出す
+    supabase
+      .from("resignations")
+      .select("worker_id, leaving_on")
+      .then(({ data }) => (data as { worker_id: string | null; leaving_on: string | null }[] | null) ?? []),
   ]);
   if (!me) redirect("/login");
   // 前回の申請準備のTODOが完了（または削除）しているのに、外国人詳細にその番号・状態が残っている人は、
@@ -51,7 +57,7 @@ export default async function RenewalPrepPage() {
   // 在留期限まで3か月以内なのに、更新準備にも申請準備にも出ていない人（理由つき）
   // 「対応済み」にした人（在留期限が同じ間）はアラートから外して、下にまとめる
   const { active: gaps, dismissed: dismissedGaps } = splitDismissedGaps(
-    renewalPrepGaps(workers, stuck, todayStr()),
+    renewalPrepGaps(workers, stuck, todayStr(), undefined, plannedLeavingWorkerIds(leavings, todayStr())),
     normalizeGapOk(gapOk),
   );
 
