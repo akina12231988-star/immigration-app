@@ -30,12 +30,14 @@ export function RenewalPrepClient({
   organizations,
   underReviewWorkerIds = [],
   gaps = [],
+  dismissedGaps = [],
   canEdit,
 }: {
   workers: WorkerWithOrg[];
   organizations: OrgOption[];
   underReviewWorkerIds?: string[];
   gaps?: RenewalGap[];
+  dismissedGaps?: (RenewalGap & { okOn: string })[];
   canEdit: boolean;
 }) {
   const today = todayStr();
@@ -102,7 +104,7 @@ export function RenewalPrepClient({
       </p>
 
       {/* 在留期限まで3か月以内なのに、どの一覧にも出ていない人（理由と直し方つき） */}
-      <RenewalGapsPanel gaps={gaps} today={today} canEdit={canEdit} />
+      <RenewalGapsPanel gaps={gaps} dismissed={dismissedGaps} today={today} canEdit={canEdit} />
 
       {/* 氏名で検索: 入力すると候補が出て、選ぶとその人だけ表示される */}
       <NameSearchBox
