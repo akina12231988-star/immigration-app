@@ -6,7 +6,9 @@ import { listWorkersWithOrg } from "@/lib/supabase/queries/workers";
 import { listOrganizations } from "@/lib/supabase/queries/organizations";
 import { listApplications } from "@/lib/supabase/queries/applications";
 import { stuckApplications } from "@/lib/renewal-filter";
-import { renewalPrepGaps } from "@/lib/renewal-gaps";
+import { renewalPrepGaps, withoutFinishedPrep, workersWithFinishedTodo } from "@/lib/renewal-gaps";
+import { listTodos, listTodoStatusOptions } from "@/lib/supabase/queries/todos";
+import { stageOfStatus } from "@/lib/todo";
 import { todayStr } from "@/lib/application-alerts";
 import { RenewalPrepClient } from "./RenewalPrepClient";
 
@@ -16,13 +18,23 @@ export const dynamic = "force-dynamic";
 export default async function RenewalPrepPage() {
   // ログイン確認とデータ取得を並列に行い、ページ表示までの待ち時間を短縮する
   const supabase = await createClient();
-  const [me, workers, applications, organizations] = await Promise.all([
+  const [me, allWorkers, applications, organizations, todos, statusOptions] = await Promise.all([
     getMyProfile(),
     listWorkersWithOrg(supabase).catch(() => []),
     listApplications(supabase).catch(() => []),
     listOrganizations(supabase).catch(() => []),
+    listTodos(supabase).catch(() => []),
+    listTodoStatusOptions(supabase).catch(() => []),
   ]);
   if (!me) redirect("/login");
+  // 前回の申請準備のTODOが完了（または削除）しているのに、外国人詳細にその番号・状態が残っている人は、
+  // 残っている記録を無いものとして扱う（次の更新の準備に出す。カードで保存すると新しい番号に置き換わる）
+  const finished = workersWithFinishedTodo(
+    allWorkers,
+    todos,
+    (status) => stageOfStatus(status, statusOptions) === "完了",
+  );
+  const workers = allWorkers.map((w) => (finished.has(w.id) ? withoutFinishedPrep(w) : w));
   // 申請の途中（審査中・在留カード受け取り待ち）の申請。取下げた申請と、
   // 許可年月日が記録済みで状態を進め忘れているだけの申請は除く
   const stuck = stuckApplications(applications, workers);

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { renewalPrepGaps } from "@/lib/renewal-gaps";
+import { isRenewalPrepTarget, renewalPrepGaps, withoutFinishedPrep, workersWithFinishedTodo } from "@/lib/renewal-gaps";
 import { stuckApplications, underReviewWorkerIds } from "@/lib/renewal-filter";
 import type { Application } from "@/types/application";
 
@@ -75,5 +75,48 @@ describe("stuckApplications（workers を渡したとき）", () => {
   });
   test("workers を渡さなければ、これまでどおり", () => {
     expect(underReviewWorkerIds([app({ withdrawnOn: "2026-02-01" })])).toEqual(["w1"]);
+  });
+});
+
+describe("完了したTODOの番号が残っている人", () => {
+  const isDone = (s: string) => s === "完了";
+  test("完了・削除したTODOの番号が残っている人を見つける", () => {
+    const ws = [
+      { id: "w1", residence_renewal_todo: "TODO-1305" },
+      { id: "w2", residence_renewal_todo: "2001" },
+      { id: "w3", residence_renewal_todo: "TODO-2002" },
+      { id: "w4", residence_renewal_todo: "" },
+    ];
+    const todos = [
+      { todo_no: "1305", kind: "申請準備", status: "完了" },
+      { todo_no: "TODO-2001", kind: "申請準備", status: "書類作成中" },
+      { todo_no: "TODO-2002", kind: "申請準備", status: "未着手", deleted_at: "2026-11-01" },
+    ];
+    expect([...workersWithFinishedTodo(ws, todos, isDone)].sort()).toEqual(["w1", "w3"]);
+  });
+
+  test("申請準備以外のTODOは見ない", () => {
+    const set = workersWithFinishedTodo(
+      [{ id: "w1", residence_renewal_todo: "TODO-1" }],
+      [{ todo_no: "TODO-1", kind: "退職", status: "完了" }],
+      isDone,
+    );
+    expect(set.size).toBe(0);
+  });
+
+  test("残っている記録を除くと、更新準備に出る（THUYさんのケース）", () => {
+    const w = worker({ residence_renewal_status: "準備中", residence_renewal_todo: "TODO-1305", application_prep_kind: "新規" });
+    const cleaned = withoutFinishedPrep(w as never) as never;
+    expect(isRenewalPrepTarget(cleaned, new Set(), "2027-04-17")).toBe(true);
+    expect(isRenewalPrepTarget(w, new Set(), "2027-04-17")).toBe(false);
+  });
+
+  test("転職先・帰国・審査中はそのまま残す", () => {
+    const w = withoutFinishedPrep(worker({ residence_renewal_status: "帰国", residence_renewal_todo: "TODO-1" }) as never) as {
+      residence_renewal_status: string;
+      residence_renewal_todo: string;
+    };
+    expect(w.residence_renewal_status).toBe("帰国");
+    expect(w.residence_renewal_todo).toBe("");
   });
 });

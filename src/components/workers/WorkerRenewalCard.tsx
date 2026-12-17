@@ -152,6 +152,7 @@ export function WorkerRenewalCard({
             organizations={organizations}
             canEdit={canEdit}
             today={today}
+            renewalOnly={todoGuide}
             onDraftChange={(d) => {
               setStatus(d.status);
               setPrepOrgId(d.prepOrgId);

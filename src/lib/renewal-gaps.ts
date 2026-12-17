@@ -2,6 +2,7 @@ import type { Application } from "@/types/application";
 import type { WorkerWithOrg } from "@/lib/supabase/queries/workers";
 import { addMonths } from "@/lib/worker-alerts";
 import { isPrepListTarget } from "@/lib/renewal-placeholders";
+import { normalizeTodoKey } from "@/lib/todo";
 
 // 在留期限まで何か月以内の人を「出ていなければおかしい」として確認するか
 export const RENEWAL_GAP_MONTHS = 3;
@@ -110,3 +111,56 @@ export const RENEWAL_RESET_PATCH = {
   residence_renewal_todo: "",
   application_prep_kind: "" as const,
 };
+
+// ---- 完了したTODOの番号が外国人詳細に残っている人 ----
+// TODOを「完了」にしても、外国人詳細の申請TODO番号・対応状況・申請準備の種類は残る。
+// そのままだと「もう準備に入っている人」とみなされて、次の更新の準備（更新準備）に出てこない。
+
+interface PrepTodoLike {
+  todo_no: string;
+  kind?: string;
+  status: string;
+  deleted_at?: string | null;
+}
+
+// 外国人詳細に入っている申請TODO番号が、完了（または削除）した申請準備のTODOを指している人のID
+export function workersWithFinishedTodo(
+  workers: Pick<WorkerWithOrg, "id" | "residence_renewal_todo">[],
+  todos: PrepTodoLike[],
+  isDone: (status: string) => boolean,
+): Set<string> {
+  const finished = new Set<string>();
+  const open = new Set<string>();
+  for (const t of todos) {
+    if (t.kind && t.kind !== "申請準備") continue;
+    const key = normalizeTodoKey(t.todo_no ?? "");
+    if (!key) continue;
+    if (t.deleted_at || isDone(t.status)) finished.add(key);
+    else open.add(key);
+  }
+  const out = new Set<string>();
+  for (const w of workers) {
+    const key = normalizeTodoKey(w.residence_renewal_todo ?? "");
+    // 同じ番号でまだ終わっていないTODOがあるなら、準備の途中とみなす
+    if (key && finished.has(key) && !open.has(key)) out.add(w.id);
+  }
+  return out;
+}
+
+// 終わったTODOの記録を除いた外国人（更新準備の判定・カードの初期値に使う。保存はしない）。
+// 弊社で準備しない「転職先」「他登録支援機関」「帰国」と「審査中」はそのまま残す
+export function withoutFinishedPrep<
+  T extends Pick<WorkerWithOrg, "residence_renewal_status" | "residence_renewal_todo" | "application_prep_kind">,
+>(w: T): T {
+  const keep =
+    w.residence_renewal_status === "転職先にて対応中" ||
+    w.residence_renewal_status === "他登録支援機関にて対応中" ||
+    w.residence_renewal_status === "帰国" ||
+    w.residence_renewal_status === "審査中";
+  return {
+    ...w,
+    residence_renewal_todo: "",
+    application_prep_kind: "",
+    residence_renewal_status: keep ? w.residence_renewal_status : "",
+  };
+}
