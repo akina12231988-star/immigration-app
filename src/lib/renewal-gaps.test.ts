@@ -1,5 +1,14 @@
 import { describe, expect, test } from "vitest";
-import { isRenewalPrepTarget, renewalPrepGaps, withoutFinishedPrep, workersWithFinishedTodo } from "@/lib/renewal-gaps";
+import {
+  isRenewalPrepTarget,
+  normalizeGapOk,
+  plannedLeavingWorkerIds,
+  supportEndedWorkerIds,
+  renewalPrepGaps,
+  splitDismissedGaps,
+  withoutFinishedPrep,
+  workersWithFinishedTodo,
+} from "@/lib/renewal-gaps";
 import { stuckApplications, underReviewWorkerIds } from "@/lib/renewal-filter";
 import type { Application } from "@/types/application";
 
@@ -45,11 +54,13 @@ describe("renewalPrepGaps", () => {
     expect(gaps[0].resettable).toBe(true);
   });
 
-  test("申請の状態が許可済のままの人は、申請を開くよう案内する", () => {
-    const app = { id: "a1", workerId: "w1", status: "許可済", applicationContent: "在留期間更新", applicationDate: "2026-01-05" } as unknown as Application;
-    const gaps = renewalPrepGaps([worker()], [app], today);
-    expect(gaps[0].applicationId).toBe("a1");
-    expect(gaps[0].resettable).toBe(false);
+  test("入管へ申請して審査中・在留カード受け取り待ちの人は出さない", () => {
+    const app = { id: "a1", workerId: "w1", status: "LINE報告済", applicationContent: "在留期間更新", applicationDate: "2026-11-02" } as unknown as Application;
+    expect(renewalPrepGaps([worker({ application_prep_kind: "新規" })], [app], today)).toEqual([]);
+  });
+
+  test("対応状況が「審査中」の人も出さない", () => {
+    expect(renewalPrepGaps([worker({ residence_renewal_status: "審査中" })], [], today)).toEqual([]);
   });
 
   test("転職先にて対応中の人は退職の随時報告書を案内する", () => {
@@ -118,5 +129,61 @@ describe("完了したTODOの番号が残っている人", () => {
     };
     expect(w.residence_renewal_status).toBe("帰国");
     expect(w.residence_renewal_todo).toBe("");
+  });
+});
+
+describe("対応済みにした人", () => {
+  const gap = (workerId: string, expiry: string) =>
+    ({ workerId, name: workerId, expiry, reasons: [], resettable: false });
+  test("対応済みにしたときと在留期限が同じ間だけ、アラートから外す", () => {
+    const map = normalizeGapOk({
+      w1: { expiry: "2026-08-26", on: "2026-12-17" },
+      w2: { expiry: "2026-01-01", on: "2026-12-17" }, // 在留期限が変わった
+      w3: "壊れた値",
+    });
+    const { active, dismissed } = splitDismissedGaps(
+      [gap("w1", "2026-08-26"), gap("w2", "2027-02-01"), gap("w3", "2027-01-01")],
+      map,
+    );
+    expect(dismissed.map((g) => g.workerId)).toEqual(["w1"]);
+    expect(dismissed[0].okOn).toBe("2026-12-17");
+    expect(active.map((g) => g.workerId)).toEqual(["w2", "w3"]);
+  });
+  test("値が無い・壊れているときは空", () => {
+    expect(normalizeGapOk(null)).toEqual({});
+    expect(normalizeGapOk([1, 2])).toEqual({});
+  });
+});
+
+describe("退職予定の人", () => {
+  test("退職の記録で退職日が先・未定の人は出さない", () => {
+    const w = worker({ residence_renewal_status: "他登録支援機関にて対応中" });
+    const planned = plannedLeavingWorkerIds([{ worker_id: "w1", leaving_on: null }], today);
+    expect(renewalPrepGaps([w], [], today, undefined, planned)).toEqual([]);
+  });
+  test("退職日が過ぎた記録は退職予定に数えない", () => {
+    const set = plannedLeavingWorkerIds(
+      [
+        { worker_id: "w1", leaving_on: "2026-12-01" },
+        { worker_id: "w2", leaving_on: "2027-01-31" },
+        { worker_id: null, leaving_on: null },
+      ],
+      today,
+    );
+    expect([...set]).toEqual(["w2"]);
+  });
+});
+
+describe("支援委託終了の人", () => {
+  test("支援委託終了の記録があり、支援対象外の人だけを返す", () => {
+    const set = supportEndedWorkerIds(
+      [
+        { id: "w1", support: "支援対象外" },
+        { id: "w2", support: "支援対象" },
+        { id: "w3", support: "支援対象外" },
+      ] as never,
+      [{ worker_id: "w1" }, { worker_id: "w2" }, { worker_id: null }],
+    );
+    expect([...set]).toEqual(["w1"]);
   });
 });

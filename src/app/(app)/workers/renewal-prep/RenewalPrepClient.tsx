@@ -30,12 +30,14 @@ export function RenewalPrepClient({
   organizations,
   underReviewWorkerIds = [],
   gaps = [],
+  dismissedGaps = [],
   canEdit,
 }: {
   workers: WorkerWithOrg[];
   organizations: OrgOption[];
   underReviewWorkerIds?: string[];
   gaps?: RenewalGap[];
+  dismissedGaps?: (RenewalGap & { okOn: string })[];
   canEdit: boolean;
 }) {
   const today = todayStr();
@@ -98,11 +100,11 @@ export function RenewalPrepClient({
         在留期限の{RESIDENCE_RENEWAL_MONTHS}
         か月前になった人のうち、申請TODO番号がまだついていない人を、在留期限が近い順に表示しています。
         各カードで対応状況を「準備中」にして保存すると、申請TODO番号が自動でついてTODO一覧の「申請準備」に登録され、この一覧からは消えて申請準備の方に表示されます。
-        退職した人・すでに入管申請が受付済みで結果待ちの人・転職先や他機関などで弊社が準備しない人は表示されません。
+        退職した人・すでに入管申請が受付済みで結果待ちの人・転職先や他機関などで弊社が準備しない人・支援委託を終了して支援対象外になった人は表示されません。
       </p>
 
       {/* 在留期限まで3か月以内なのに、どの一覧にも出ていない人（理由と直し方つき） */}
-      <RenewalGapsPanel gaps={gaps} today={today} canEdit={canEdit} />
+      <RenewalGapsPanel gaps={gaps} dismissed={dismissedGaps} today={today} canEdit={canEdit} />
 
       {/* 氏名で検索: 入力すると候補が出て、選ぶとその人だけ表示される */}
       <NameSearchBox

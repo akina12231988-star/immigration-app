@@ -39,17 +39,18 @@ export interface RenewalGap {
   reasons: string[];
   // 前回の準備の記録（対応状況・TODO番号・新規）を消せば更新準備に出せるか
   resettable: boolean;
-  // 申請の状態を進め忘れている申請（開いて直してもらう）
-  applicationId: string | null;
 }
 
 // 在留期限まで3か月以内（または超過）で、退職・キャンセルになっていないのに
-// 「更新準備」にも「申請準備（準備中）」にも出ていない人と、その理由
+// 「更新準備」にも「申請準備（準備中）」にも出ていない人と、その理由。
+// すでに入管へ申請して審査中・在留カード受け取り待ちの人（申請の記録、または対応状況「審査中」）は出さない
 export function renewalPrepGaps(
   workers: GapWorker[],
   stuck: Pick<Application, "id" | "workerId" | "status" | "applicationContent" | "applicationDate">[],
   today: string,
   months: number = RENEWAL_GAP_MONTHS,
+  // 退職の記録があり、退職予定（退職日がまだ先、または未定）の人。更新準備のTODOを作らないことがあるので出さない
+  leavingPlanned: Set<string> = new Set(),
 ): RenewalGap[] {
   const limit = addMonths(today, months);
   const stuckBy = new Map<string, (typeof stuck)[number]>();
@@ -63,20 +64,14 @@ export function renewalPrepGaps(
     if (isRenewalPrepTarget(w, underReview, limit)) continue;
     if (isPrepListTarget(w, today)) continue;
 
-    const reasons: string[] = [];
-    const app = stuckBy.get(w.id);
-    if (app) {
-      const what = [app.applicationContent, app.applicationDate ? `申請日 ${app.applicationDate}` : ""]
-        .filter(Boolean)
-        .join("・");
-      reasons.push(
-        `入管申請の記録${what ? `（${what}）` : ""}が「${app.status}」のままです。結果が出ていれば、申請の状態を「在留カード受領」まで進めてください。`,
-      );
-    }
+    // すでに入管へ申請して審査中（在留カード受け取り待ちを含む）の人は、準備は済んでいるので出さない
+    if (stuckBy.has(w.id)) continue;
+    if (leavingPlanned.has(w.id)) continue;
     const st = w.residence_renewal_status;
-    if (st === "審査中") {
-      reasons.push("在留更新の対応状況が「審査中」のままです（前回の申請のときの状態が残っている可能性があります）。");
-    } else if (st === "転職先にて対応中" || st === "他登録支援機関にて対応中" || st === "帰国") {
+    if (st === "審査中") continue;
+
+    const reasons: string[] = [];
+    if (st === "転職先にて対応中" || st === "他登録支援機関にて対応中" || st === "帰国") {
       reasons.push(
         `在留更新の対応状況が「${st}」になっています。弊社で準備しないなら、退職の随時報告書を作って在籍状況を「退職」にしてください。`,
       );
@@ -98,8 +93,7 @@ export function renewalPrepGaps(
       expiry: w.residence_expiry_date,
       reasons,
       resettable:
-        !app && st !== "転職先にて対応中" && st !== "他登録支援機関にて対応中" && st !== "帰国",
-      applicationId: app?.id ?? null,
+        st !== "転職先にて対応中" && st !== "他登録支援機関にて対応中" && st !== "帰国",
     });
   }
   return out.sort((a, b) => a.expiry.localeCompare(b.expiry));
@@ -163,4 +157,69 @@ export function withoutFinishedPrep<
     application_prep_kind: "",
     residence_renewal_status: keep ? w.residence_renewal_status : "",
   };
+}
+
+// ---- 「対応済み」にした人（アラートから外す）----
+// app_settings（key = renewal_gap_ok）に { [外国人ID]: { expiry, on } } で保存する（全員で共有。マイグレーション不要）。
+// 対応済みにしたときの在留期限を覚えておき、在留期限が変わったら（新しい在留カード）またアラートに出す
+export const RENEWAL_GAP_OK_KEY = "renewal_gap_ok";
+
+export interface RenewalGapOk {
+  expiry: string; // 対応済みにしたときの在留期限
+  on: string; // 対応済みにした日
+}
+export type RenewalGapOkMap = Record<string, RenewalGapOk>;
+
+export function normalizeGapOk(v: unknown): RenewalGapOkMap {
+  const out: RenewalGapOkMap = {};
+  if (!v || typeof v !== "object" || Array.isArray(v)) return out;
+  for (const [id, raw] of Object.entries(v as Record<string, unknown>)) {
+    if (!raw || typeof raw !== "object") continue;
+    const r = raw as Record<string, unknown>;
+    if (typeof r.expiry !== "string" || !r.expiry) continue;
+    out[id] = { expiry: r.expiry, on: typeof r.on === "string" ? r.on : "" };
+  }
+  return out;
+}
+
+// 対応済みにした人か（対応済みにしたときと在留期限が同じときだけ）
+export function isGapDismissed(map: RenewalGapOkMap, gap: Pick<RenewalGap, "workerId" | "expiry">): boolean {
+  return map[gap.workerId]?.expiry === gap.expiry;
+}
+
+// アラートに出す人と、対応済みにした人に分ける
+export function splitDismissedGaps(
+  gaps: RenewalGap[],
+  map: RenewalGapOkMap,
+): { active: RenewalGap[]; dismissed: (RenewalGap & { okOn: string })[] } {
+  const active: RenewalGap[] = [];
+  const dismissed: (RenewalGap & { okOn: string })[] = [];
+  for (const g of gaps) {
+    if (isGapDismissed(map, g)) dismissed.push({ ...g, okOn: map[g.workerId].on });
+    else active.push(g);
+  }
+  return { active, dismissed };
+}
+
+// 退職の記録のうち、退職予定（退職日がまだ来ていない、または未定）の人のID
+export function plannedLeavingWorkerIds(
+  rows: { worker_id: string | null; leaving_on: string | null }[],
+  today: string,
+): Set<string> {
+  const out = new Set<string>();
+  for (const r of rows) {
+    if (!r.worker_id) continue;
+    if (!r.leaving_on || r.leaving_on >= today) out.add(r.worker_id);
+  }
+  return out;
+}
+
+// 支援委託終了の随時報告書の記録があり、支援区分が「支援対象外」になっている人のID
+// （支援委託を終えた人。弊社で更新の準備をしないので、更新準備の対象外にする）
+export function supportEndedWorkerIds(
+  workers: Pick<WorkerWithOrg, "id" | "support">[],
+  supportEnds: { worker_id: string | null }[],
+): Set<string> {
+  const ended = new Set(supportEnds.map((r) => r.worker_id).filter((id): id is string => !!id));
+  return new Set(workers.filter((w) => w.support === "支援対象外" && ended.has(w.id)).map((w) => w.id));
 }

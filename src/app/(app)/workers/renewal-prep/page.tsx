@@ -6,7 +6,17 @@ import { listWorkersWithOrg } from "@/lib/supabase/queries/workers";
 import { listOrganizations } from "@/lib/supabase/queries/organizations";
 import { listApplications } from "@/lib/supabase/queries/applications";
 import { stuckApplications } from "@/lib/renewal-filter";
-import { renewalPrepGaps, withoutFinishedPrep, workersWithFinishedTodo } from "@/lib/renewal-gaps";
+import {
+  normalizeGapOk,
+  plannedLeavingWorkerIds,
+  supportEndedWorkerIds,
+  RENEWAL_GAP_OK_KEY,
+  renewalPrepGaps,
+  splitDismissedGaps,
+  withoutFinishedPrep,
+  workersWithFinishedTodo,
+} from "@/lib/renewal-gaps";
+import { getAppSetting } from "@/lib/supabase/queries/app-settings";
 import { listTodos, listTodoStatusOptions } from "@/lib/supabase/queries/todos";
 import { stageOfStatus } from "@/lib/todo";
 import { todayStr } from "@/lib/application-alerts";
@@ -18,13 +28,26 @@ export const dynamic = "force-dynamic";
 export default async function RenewalPrepPage() {
   // ログイン確認とデータ取得を並列に行い、ページ表示までの待ち時間を短縮する
   const supabase = await createClient();
-  const [me, allWorkers, applications, organizations, todos, statusOptions] = await Promise.all([
+  const [me, allWorkers, applications, organizations, todos, statusOptions, gapOk, leavings, supportEnds] =
+    await Promise.all([
     getMyProfile(),
     listWorkersWithOrg(supabase).catch(() => []),
     listApplications(supabase).catch(() => []),
     listOrganizations(supabase).catch(() => []),
     listTodos(supabase).catch(() => []),
     listTodoStatusOptions(supabase).catch(() => []),
+    // アラートで「対応済み」にした人（読めなくても画面は出す）
+    getAppSetting(supabase, RENEWAL_GAP_OK_KEY).catch(() => null),
+    // 退職の記録（退職予定の人はアラートに出さない）。読めなくても画面は出す
+    supabase
+      .from("resignations")
+      .select("worker_id, leaving_on")
+      .then(({ data }) => (data as { worker_id: string | null; leaving_on: string | null }[] | null) ?? []),
+    // 支援委託終了の随時報告書の記録（支援対象外になった人は更新準備の対象外にする）
+    supabase
+      .from("support_end_records")
+      .select("worker_id")
+      .then(({ data }) => (data as { worker_id: string | null }[] | null) ?? []),
   ]);
   if (!me) redirect("/login");
   // 前回の申請準備のTODOが完了（または削除）しているのに、外国人詳細にその番号・状態が残っている人は、
@@ -34,12 +57,20 @@ export default async function RenewalPrepPage() {
     todos,
     (status) => stageOfStatus(status, statusOptions) === "完了",
   );
-  const workers = allWorkers.map((w) => (finished.has(w.id) ? withoutFinishedPrep(w) : w));
+  // 支援委託を終了して支援対象外になった人は、弊社で更新の準備をしないので、更新準備にもアラートにも出さない
+  const supportEnded = supportEndedWorkerIds(allWorkers, supportEnds);
+  const workers = allWorkers
+    .filter((w) => !supportEnded.has(w.id))
+    .map((w) => (finished.has(w.id) ? withoutFinishedPrep(w) : w));
   // 申請の途中（審査中・在留カード受け取り待ち）の申請。取下げた申請と、
   // 許可年月日が記録済みで状態を進め忘れているだけの申請は除く
   const stuck = stuckApplications(applications, workers);
   // 在留期限まで3か月以内なのに、更新準備にも申請準備にも出ていない人（理由つき）
-  const gaps = renewalPrepGaps(workers, stuck, todayStr());
+  // 「対応済み」にした人（在留期限が同じ間）はアラートから外して、下にまとめる
+  const { active: gaps, dismissed: dismissedGaps } = splitDismissedGaps(
+    renewalPrepGaps(workers, stuck, todayStr(), undefined, plannedLeavingWorkerIds(leavings, todayStr())),
+    normalizeGapOk(gapOk),
+  );
 
   return (
     <>
@@ -49,6 +80,7 @@ export default async function RenewalPrepPage() {
         organizations={organizations.map((o) => ({ id: o.id, name: o.name }))}
         underReviewWorkerIds={[...new Set(stuck.map((a) => a.workerId as string))]}
         gaps={gaps}
+        dismissedGaps={dismissedGaps}
         canEdit={me.role !== "viewer"}
       />
     </>
