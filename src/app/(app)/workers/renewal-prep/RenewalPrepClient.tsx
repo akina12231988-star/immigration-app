@@ -10,6 +10,8 @@ import { matchesWorkerName } from "@/lib/worker-search";
 import { NameSearchBox } from "@/components/ui/NameSearchBox";
 import { SUPPORT_SCOPES, type SupportScope } from "@/types/db";
 import { WorkerRenewalCard } from "@/components/workers/WorkerRenewalCard";
+import { isRenewalPrepTarget, type RenewalGap } from "@/lib/renewal-gaps";
+import { RenewalGapsPanel } from "./RenewalGapsPanel";
 
 // 所属機関の選択肢（絞り込みとカード内の選択で共用）
 interface OrgOption {
@@ -27,11 +29,13 @@ export function RenewalPrepClient({
   workers,
   organizations,
   underReviewWorkerIds = [],
+  gaps = [],
   canEdit,
 }: {
   workers: WorkerWithOrg[];
   organizations: OrgOption[];
   underReviewWorkerIds?: string[];
+  gaps?: RenewalGap[];
   canEdit: boolean;
 }) {
   const today = todayStr();
@@ -60,17 +64,7 @@ export function RenewalPrepClient({
   const targets = useMemo(() => {
     const limit = until || defaultUntil;
     return workers
-      .filter(
-        (w) =>
-          w.status !== "退職" &&
-          w.status !== "キャンセル" &&
-          w.application_prep_kind !== "新規" &&
-          w.residence_expiry_date &&
-          w.residence_expiry_date <= limit &&
-          !underReview.has(w.id) &&
-          !w.residence_renewal_todo.trim() &&
-          (w.residence_renewal_status === "" || w.residence_renewal_status === "準備中"),
-      )
+      .filter((w) => isRenewalPrepTarget(w, underReview, limit))
       .sort((a, b) =>
         (a.residence_expiry_date ?? "").localeCompare(b.residence_expiry_date ?? ""),
       );
@@ -106,6 +100,9 @@ export function RenewalPrepClient({
         各カードで対応状況を「準備中」にして保存すると、申請TODO番号が自動でついてTODO一覧の「申請準備」に登録され、この一覧からは消えて申請準備の方に表示されます。
         退職した人・すでに入管申請が受付済みで結果待ちの人・転職先や他機関などで弊社が準備しない人は表示されません。
       </p>
+
+      {/* 在留期限まで3か月以内なのに、どの一覧にも出ていない人（理由と直し方つき） */}
+      <RenewalGapsPanel gaps={gaps} today={today} canEdit={canEdit} />
 
       {/* 氏名で検索: 入力すると候補が出て、選ぶとその人だけ表示される */}
       <NameSearchBox

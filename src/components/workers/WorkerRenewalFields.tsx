@@ -80,6 +80,7 @@ export function WorkerRenewalFields({
   showTantou = true,
   showLinks = true,
   showPrepKind = false,
+  renewalOnly = false,
   showSsw2Instructees = true,
   onDraftChange,
   onSaved,
@@ -96,6 +97,8 @@ export function WorkerRenewalFields({
   showLinks?: boolean;
   // 「新規で申請書類準備」として扱うかを選べるようにする（外国人詳細用）
   showPrepKind?: boolean;
+  // 更新の準備として保存する（前回の「新規」の記録が残っていても消す。更新準備の画面で使う）
+  renewalOnly?: boolean;
   // 特定技能2号の指導対象者をこの中に出すか。
   // 申請準備の詳細では申請種別のすぐ下に出すので、二重にならないよう false を渡す
   showSsw2Instructees?: boolean;
@@ -252,7 +255,11 @@ export function WorkerRenewalFields({
           : {}),
         // 所属機関を選べる画面のときだけ保存する
         ...(organizations ? { application_prep_organization_id: prepOrgId || null } : {}),
-        ...(showPrepKind ? { application_prep_kind: isNewPrep ? "新規" : "" } : {}),
+        ...(showPrepKind
+          ? { application_prep_kind: isNewPrep ? "新規" : "" }
+          : renewalOnly
+            ? { application_prep_kind: "" }
+            : {}),
         // 準備の内容を選んでいれば、外国人の「只今の状況」にも入れる
         ...(situation ? { current_situation: situation } : {}),
       });

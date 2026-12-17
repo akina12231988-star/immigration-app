@@ -11,7 +11,7 @@ export type AlertWorker = Pick<
   | "ssw_insurance_expiry_date"
 >;
 
-function addMonths(dateStr: string, months: number): string {
+export function addMonths(dateStr: string, months: number): string {
   const d = new Date(`${dateStr}T00:00:00Z`);
   d.setUTCMonth(d.getUTCMonth() + months);
   return d.toISOString().slice(0, 10);
