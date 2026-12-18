@@ -107,11 +107,13 @@ function SswMonthsCell({
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
+  const [cellError, setCellError] = useState<string | null>(null); // 欄のすぐ下にも出す（画面の上のお知らせは見えないことがあるため）
   const manual = sswManualMonths(w, startOn) != null;
   const auto = startOn ? sswInsuranceMonths(startOn, w.residence_expiry_date, sswMaxMonthsOf(w)) : null;
 
   const save = async (next: number | null) => {
     setBusy(true);
+    setCellError(null);
     onError(null);
     try {
       await updateSswInsurance(createClient(), w.id, {
@@ -121,7 +123,9 @@ function SswMonthsCell({
       setEditing(false);
       onSaved();
     } catch (err) {
-      onError(dbErrorMessage(err, MONTHS_MIGRATION, "保険期間の保存に失敗しました"));
+      const msg = dbErrorMessage(err, MONTHS_MIGRATION, "保険期間の保存に失敗しました");
+      setCellError(msg);
+      onError(msg);
     } finally {
       setBusy(false);
     }
@@ -154,7 +158,7 @@ function SswMonthsCell({
             onClick={() => {
               const n = Number(value);
               if (!Number.isInteger(n) || n < 1 || n > 60) {
-                onError("保険期間は1〜60ヶ月の数字で入れてください");
+                setCellError("1〜60の数字で入れてください");
                 return;
               }
               void save(n === auto ? null : n);
@@ -166,12 +170,20 @@ function SswMonthsCell({
           <button
             type="button"
             disabled={busy}
-            onClick={() => setEditing(false)}
+            onClick={() => {
+              setEditing(false);
+              setCellError(null);
+            }}
             className="rounded-lg border border-border px-2 py-1 text-[11px] font-bold text-muted"
           >
             やめる
           </button>
         </span>
+        {cellError && (
+          <span role="alert" className="max-w-[12rem] whitespace-normal text-[10px] font-bold leading-snug text-seal">
+            {cellError}
+          </span>
+        )}
       </span>
     );
   }
