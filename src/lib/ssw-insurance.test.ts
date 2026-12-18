@@ -29,6 +29,8 @@ import {
   isSswTodoInProgress,
   sswColumnOf,
   sswPermitInfo,
+  sswApplyMaxMonths,
+  isSswMonthsCapped,
   type SswPermitApplication,
   sswDeclineNote,
   sswInsuranceMonths,
@@ -838,6 +840,18 @@ describe("sswPermitInfo（特定技能1号の許可が下りているか）", ()
   it("取下げた申請は見ない。申請の記録が無い人は在留許可日と在留資格で判断", () => {
     expect(sswPermitInfo(w, [app({ withdrawn_on: "2026-01-01" })])).toMatchObject({ ok: true, kind: "許可（申請の記録なし）" });
     expect(sswPermitInfo({ residence_status: "特定技能1号", residence_permit_date: null }, []).ok).toBe(false);
+  });  it("許可年月日は「許可」を押した日（approval_date）ではなく、在留許可日を使う", () => {
+    // 更新許可を押したが、新しいカードの許可年月日はまだ入っていない → 未入力（null）
+    const r = sswPermitInfo({ residence_status: "特定技能1号", residence_permit_date: "2025-11-27" }, [
+      app({ content: "在留期間の更新許可", approved: true, approval_date: "2026-12-17", application_date: "2026-10-01" }),
+    ]);
+    expect(r).toMatchObject({ ok: true, kind: "更新許可", permitDate: null });
+    // 外国人情報に新しいカードの許可年月日（申請より後）が入っていればそれを使う
+    expect(
+      sswPermitInfo({ residence_status: "特定技能1号", residence_permit_date: "2026-12-10" }, [
+        app({ content: "在留期間の更新許可", approved: true, approval_date: "2026-12-17", application_date: "2026-10-01" }),
+      ]).permitDate,
+    ).toBe("2026-12-10");
   });
 });
 
@@ -952,5 +966,21 @@ describe("sswEffectiveStartOn（保険始期希望日をまとめて変更した
     expect(
       sswEffectiveStartOn({ ssw_insurance_paid_on: "2026-12-01", ssw_insurance_start_on: "2025-09-26", ssw_insurance_expiry_date: "2026-09-25" }),
     ).toBe("2026-12-02");
+  });
+});
+
+describe("在留期間が2年以上の人は在留期限まで申し込む", () => {
+  it("上限の月数は在留期間で変わる", () => {
+    expect(sswApplyMaxMonths("1年")).toBe(12);
+    expect(sswApplyMaxMonths("6月")).toBe(12);
+    expect(sswApplyMaxMonths("")).toBe(12);
+    expect(sswApplyMaxMonths("2年")).toBe(37);
+    expect(sswApplyMaxMonths("３年")).toBe(37);
+  });
+  it("2年の人は在留期限までの月数になる（12ヶ月で止まらない）", () => {
+    expect(sswInsuranceMonths("2026-12-20", "2028-12-09")).toBe(12);
+    expect(sswInsuranceMonths("2026-12-20", "2028-12-09", sswApplyMaxMonths("2年"))).toBe(24);
+    expect(isSswMonthsCapped("2026-12-20", "2028-12-09", sswApplyMaxMonths("2年"))).toBe(false);
+    expect(isSswMonthsCapped("2026-12-20", "2028-12-09")).toBe(true);
   });
 });
