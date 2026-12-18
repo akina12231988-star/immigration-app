@@ -51,6 +51,9 @@ export default async function ResignationFormsPage({
         ),
         // 様式をダウンロードしたら「署名依頼中」へ進めるための今の進み具合（0086）
         status: adhocReportStatus(resignation),
+        // 1の4（本人が提出）の案内日・弊社で投函した日（0248 未適用なら undefined）
+        form14GuidedOn: resignation.form14_guided_on ?? null,
+        form14PostedOn: resignation.form14_posted_on ?? null,
       }}
       worker={{
         id: w.id,
