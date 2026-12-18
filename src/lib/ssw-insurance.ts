@@ -85,6 +85,7 @@ export interface SswInsuranceWorker {
   residence_status: string;
   residence_expiry_date: string | null; // 在留期限（加入月数の計算に使う）
   residence_permit_date: string | null; // 在留許可日
+  residence_period?: string; // 在留カードの在留期間（例: 1年・6月）
   leaving_on: string | null;
   current_organization_id: string | null;
   organizations?: { name: string } | null; // 一覧では機関マスタから引くので任意
@@ -793,6 +794,26 @@ export function sswStartOnFromPaidOn(paidOn: string | null | undefined): string 
   return d.toISOString().slice(0, 10);
 }
 
+// 加入の申込に使う保険始期希望日。
+// 「保険始期」（ssw_insurance_start_on）を手で入れていればそれ、無ければ振込日から出す（翌日。土日なら翌週の月曜日）。
+// ただし、前の加入のときの保険始期が残っている場合（いまの保険の有効期限より前）は使わず、振込日から出す
+export function sswEffectiveStartOn(
+  w: Pick<SswInsuranceWorker, "ssw_insurance_paid_on" | "ssw_insurance_start_on" | "ssw_insurance_expiry_date">,
+): string {
+  return sswManualStartOn(w) || sswStartOnFromPaidOn(w.ssw_insurance_paid_on);
+}
+
+// 手で入れた保険始期希望日（使えるものだけ。無ければ空）
+export function sswManualStartOn(
+  w: Pick<SswInsuranceWorker, "ssw_insurance_start_on" | "ssw_insurance_expiry_date">,
+): string {
+  const st = (w.ssw_insurance_start_on ?? "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(st)) return "";
+  const exp = (w.ssw_insurance_expiry_date ?? "").trim();
+  if (exp && st <= exp) return ""; // 前の加入の保険始期
+  return st;
+}
+
 // 申込用のファイルに固定で入れる値
 export const SSW_UPLOAD_TYPE = "A"; // 加入タイプ（全員A）
 export const SSW_UPLOAD_FULL_COVER = "なし"; // 100％補償期間（なし）
@@ -822,14 +843,14 @@ export interface SswUploadRow {
 // 1人分の申込用の行を作る（足りない項目は problems に入れる）
 export function sswUploadRow(row: Pick<SswInsuranceRow, "worker" | "orgName">): SswUploadRow {
   const w = row.worker;
-  const startOn = sswStartOnFromPaidOn(w.ssw_insurance_paid_on);
+  const startOn = sswEffectiveStartOn(w);
   const months = startOn ? sswInsuranceMonths(startOn, w.residence_expiry_date) : null;
   const problems: string[] = [];
   if (!w.name.trim()) problems.push("氏名");
   if (!w.nationality.trim()) problems.push("国籍");
   if (w.gender !== "男" && w.gender !== "女") problems.push("性別");
   if (!w.birth) problems.push("生年月日");
-  if (!startOn) problems.push("振込日");
+  if (!startOn) problems.push("振込日（または保険始期希望日）");
   else if (!w.residence_expiry_date) problems.push("在留期限");
   else if (months == null) problems.push("保険期間（在留期限が保険始期より前）");
   if (!row.orgName.trim()) problems.push("所属機関");

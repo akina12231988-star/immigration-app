@@ -46,7 +46,8 @@ import {
   type SswInsuranceWorker,
   formatYenInput,
   formatYenLabel,
-  parseYenDigits
+  parseYenDigits,
+  sswEffectiveStartOn,
 } from "./ssw-insurance";
 import type { TodoStatusOption } from "./todo";
 
@@ -639,7 +640,7 @@ describe("sswUploadRow・sswUploadCells（申込用のファイル）", () => {
   });
 
   it("足りない項目を知らせる", () => {
-    expect(row({ ssw_insurance_paid_on: null }).problems).toContain("振込日");
+    expect(row({ ssw_insurance_paid_on: null }).problems).toContain("振込日（または保険始期希望日）");
     expect(row({ birth: null }).problems).toContain("生年月日");
     expect(row({ gender: "" }).problems).toContain("性別");
   });
@@ -933,5 +934,23 @@ describe("保険料（加入タイプA・100％補償期間なし）", () => {
     expect(sswPremium(14)).toBeNull(); // 料金表に無い
     expect(sswPremium(null)).toBeNull();
     expect(sswPremiumTotal([8, 9, 10, 11, null])).toEqual({ total: 28660, counted: 4, unknown: 1 });
+  });
+});
+
+describe("sswEffectiveStartOn（保険始期希望日をまとめて変更したとき）", () => {
+  it("手で入れた保険始期希望日があればそれを使う", () => {
+    expect(
+      sswEffectiveStartOn({ ssw_insurance_paid_on: "2026-12-01", ssw_insurance_start_on: "2026-12-10", ssw_insurance_expiry_date: "2026-09-25" }),
+    ).toBe("2026-12-10");
+  });
+  it("無ければ振込日から出す", () => {
+    expect(
+      sswEffectiveStartOn({ ssw_insurance_paid_on: "2026-12-01", ssw_insurance_start_on: null, ssw_insurance_expiry_date: null }),
+    ).toBe("2026-12-02");
+  });
+  it("前の加入の保険始期（いまの保険の有効期限より前）は使わない", () => {
+    expect(
+      sswEffectiveStartOn({ ssw_insurance_paid_on: "2026-12-01", ssw_insurance_start_on: "2025-09-26", ssw_insurance_expiry_date: "2026-09-25" }),
+    ).toBe("2026-12-02");
   });
 });
