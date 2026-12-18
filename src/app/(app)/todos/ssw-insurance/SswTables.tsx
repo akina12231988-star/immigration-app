@@ -25,6 +25,8 @@ import {
   sswEffectiveStartOn,
   sswManualStartOn,
   sswWorkerMonths,
+  sswManualMonths,
+  sswInsuranceMonths,
   sswResidenceStatusLabel,
   sswMaxMonthsOf,
   isSswMonthsCapped,
@@ -81,6 +83,143 @@ function downloadXlsx(bytes: Uint8Array, fileName: string) {
 
 const TH = "border border-[#9fd3e0] bg-[#d7eef4] px-2 py-2 text-[11px] font-bold text-foreground";
 const TD = "border border-border px-2 py-1.5 align-middle";
+const MONTHS_MIGRATION = "0249_ssw_insurance_months.sql";
+
+// 保険期間（何ヶ月）の欄。ふだんは在留期限までを自動で計算し、押すと手で直せる。
+// 手で直した月数は、そのときの保険始期のあいだだけ使う（始期が変わると自動の計算に戻る）
+function SswMonthsCell({
+  worker: w,
+  startOn,
+  months,
+  canEdit,
+  onSaved,
+  onError,
+}: {
+  worker: SswInsuranceWorker;
+  startOn: string;
+  months: number | null;
+  canEdit: boolean;
+  onSaved: () => void;
+  onError: (msg: string | null) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const manual = sswManualMonths(w, startOn) != null;
+  const auto = startOn ? sswInsuranceMonths(startOn, w.residence_expiry_date, sswMaxMonthsOf(w)) : null;
+
+  const save = async (next: number | null) => {
+    setBusy(true);
+    onError(null);
+    try {
+      await updateSswInsurance(createClient(), w.id, {
+        ssw_insurance_months: next,
+        ssw_insurance_months_start: next ? startOn : null,
+      });
+      setEditing(false);
+      onSaved();
+    } catch (err) {
+      onError(dbErrorMessage(err, MONTHS_MIGRATION, "保険期間の保存に失敗しました"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (editing) {
+    return (
+      <span className="flex flex-col items-center gap-1">
+        <span className="flex items-center gap-1">
+          <input
+            type="number"
+            min={1}
+            max={60}
+            value={value}
+            autoFocus
+            disabled={busy}
+            onChange={(e) => setValue(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setEditing(false);
+            }}
+            className="w-16 rounded-lg border border-border bg-background px-2 py-1 text-right text-sm font-bold"
+            aria-label={`${w.name}さんの保険期間（月数）`}
+          />
+          <span className="text-xs">ヶ月</span>
+        </span>
+        <span className="flex gap-1">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              const n = Number(value);
+              if (!Number.isInteger(n) || n < 1 || n > 60) {
+                onError("保険期間は1〜60ヶ月の数字で入れてください");
+                return;
+              }
+              void save(n === auto ? null : n);
+            }}
+            className="rounded-lg bg-brand px-2 py-1 text-[11px] font-bold text-brand-foreground disabled:opacity-50"
+          >
+            保存
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setEditing(false)}
+            className="rounded-lg border border-border px-2 py-1 text-[11px] font-bold text-muted"
+          >
+            やめる
+          </button>
+        </span>
+      </span>
+    );
+  }
+
+  return (
+    <span className="flex flex-col items-center">
+      {canEdit && startOn ? (
+        <button
+          type="button"
+          onClick={() => {
+            setValue(months ? String(months) : "");
+            setEditing(true);
+          }}
+          className="font-bold text-brand underline decoration-dotted underline-offset-2"
+          title="押すと月数を直せます"
+        >
+          {months ? `${months}ヶ月` : "入れる"}
+        </button>
+      ) : months ? (
+        `${months}ヶ月`
+      ) : (
+        <span className="font-normal text-muted">{startOn && !w.residence_expiry_date ? "在留期限なし" : "―"}</span>
+      )}
+      {manual ? (
+        <span className="block text-[10px] font-normal">
+          <span className="font-bold text-status-notice-fg">手入力</span>
+          {canEdit && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void save(null)}
+              className="ml-1 text-muted underline"
+              title={auto ? `自動の計算（${auto}ヶ月）に戻す` : "自動の計算に戻す"}
+            >
+              計算に戻す{auto ? `（${auto}ヶ月）` : ""}
+            </button>
+          )}
+        </span>
+      ) : (
+        months &&
+        isSswMonthsCapped(startOn, w.residence_expiry_date, sswMaxMonthsOf(w)) && (
+          <span className="block text-[10px] font-normal text-muted">上限（在留期限まで届かない）</span>
+        )
+      )}
+      {!manual && startOn && !w.residence_expiry_date && canEdit && (
+        <span className="block text-[10px] font-normal text-muted">在留期限なし</span>
+      )}
+    </span>
+  );
+}
 const CELL_INPUT =
   "min-h-[32px] w-full min-w-0 rounded-lg border border-border bg-background px-2 text-xs focus:border-brand focus:outline-none disabled:opacity-60";
 const SMALL_BTN =
@@ -632,10 +771,14 @@ export function SswJoinTable({
                       )}
                     </td>
                     <td className={`${TD} text-center font-bold text-brand`}>
-                      {months ? `${months}ヶ月` : <span className="font-normal text-muted">{startOn && !w.residence_expiry_date ? "在留期限なし" : "―"}</span>}
-                      {months && isSswMonthsCapped(startOn, w.residence_expiry_date, sswMaxMonthsOf(w)) && (
-                        <span className="block text-[10px] font-normal text-muted">上限（在留期限まで届かない）</span>
-                      )}
+                      <SswMonthsCell
+                        worker={w}
+                        startOn={startOn}
+                        months={months}
+                        canEdit={canEdit}
+                        onSaved={onSaved}
+                        onError={onError}
+                      />
                     </td>
                     <td className={`${TD} text-right tabular-nums`}>
                       {months ? (

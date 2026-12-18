@@ -57,6 +57,9 @@ const APPLY_COLUMNS = [
   "ssw_insurance_start_on",
 ].join(", ");
 
+// 手で直した保険期間（0249）
+const MONTHS_COLUMNS = "ssw_insurance_months, ssw_insurance_months_start";
+
 // 外国人詳細の「特定技能総合保険」の枠で使う項目（0139・0147）
 export const SSW_INSURANCE_DETAIL_COLUMNS = [
   "ssw_insurance_no",
@@ -74,6 +77,11 @@ export async function listSswInsuranceWorkers(
   // 所属機関名は画面側で機関マスタから引くので、ここでは埋め込まない
   // （workers から organizations への関連が増えると埋め込みがあいまいになるため）。
   // 申込の項目（0171）・返戻金の振込日（0225）は未適用の環境でも読めるよう、失敗したら無しで読み直す
+  const withMonths = await supabase
+    .from("workers")
+    .select(`${COLUMNS}, ${APPLY_COLUMNS}, ${REFUND_PAID_COLUMNS}, ${MONTHS_COLUMNS}`)
+    .order("name", { ascending: true });
+  if (!withMonths.error) return (withMonths.data as unknown as SswInsuranceWorker[]) ?? [];
   const withAll = await supabase
     .from("workers")
     .select(`${COLUMNS}, ${APPLY_COLUMNS}, ${REFUND_PAID_COLUMNS}`)
@@ -112,6 +120,9 @@ export interface SswInsurancePatch {
   ssw_insurance_request_no?: string;
   ssw_insurance_requested_on?: string | null;
   ssw_insurance_start_on?: string | null;
+  // 手で直した保険期間（0249）
+  ssw_insurance_months?: number | null;
+  ssw_insurance_months_start?: string | null;
 }
 
 export async function updateSswInsurance(

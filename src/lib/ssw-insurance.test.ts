@@ -31,6 +31,8 @@ import {
   sswPermitInfo,
   sswApplyMaxMonths,
   sswBilledPremium,
+  sswManualMonths,
+  sswWorkerMonths,
   sswResidenceStatusLabel,
   isSswMonthsCapped,
   type SswPermitApplication,
@@ -1014,5 +1016,24 @@ describe("sswBilledPremium（請求書作成の保険No.の下の保険料）", 
   });
   it("振込日が無ければ出さない", () => {
     expect(sswBilledPremium(base)).toBeNull();
+  });
+});
+
+describe("保険期間を手で直す（0249）", () => {
+  const w = { residence_permit_date: "2026-12-04", residence_expiry_date: "2027-12-04", residence_period: "1年" };
+  it("直したときと同じ保険始期なら手入力の月数を使う", () => {
+    const m = { ...w, ssw_insurance_months: 6, ssw_insurance_months_start: "2026-12-21" };
+    expect(sswManualMonths(m, "2026-12-21")).toBe(6);
+    expect(sswWorkerMonths(m, "2026-12-21")).toBe(6);
+  });
+  it("保険始期が変わったら自動の計算に戻る", () => {
+    const m = { ...w, ssw_insurance_months: 6, ssw_insurance_months_start: "2026-12-21" };
+    expect(sswManualMonths(m, "2027-01-05")).toBeNull();
+    expect(sswWorkerMonths(m, "2027-01-05")).toBe(11);
+  });
+  it("請求書作成の保険料にも手入力の月数を使う", () => {
+    expect(
+      sswBilledPremium({ ...w, ssw_insurance_paid_on: "2026-12-18", ssw_insurance_months: 6, ssw_insurance_months_start: "2026-12-21" }),
+    ).toEqual({ startOn: "2026-12-21", months: 6, yen: 4830 });
   });
 });
