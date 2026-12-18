@@ -979,6 +979,10 @@ export interface ResignationRow {
   leaving_timing?: string; // '' / 日付で決まっている / 許可が降りてから退職
   leaving_plan_note?: string; // 退職予定のメモ
   leaving_date_changes?: unknown; // LeavingDateChange[]（lib/resignation-plan で正規化して使う）
+  // 本人が提出する「契約機関に関する届出（契約の終了）」（参考様式1の4）の進み具合（0248）。
+  // 本人に案内した日（＝完了）と、本人の代わりに弊社で投函した日
+  form14_guided_on?: string | null;
+  form14_posted_on?: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;

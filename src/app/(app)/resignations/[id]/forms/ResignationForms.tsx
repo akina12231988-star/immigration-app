@@ -43,6 +43,9 @@ import {
 } from "@/lib/resignation-forms";
 import type { ResignationKind } from "@/types/db";
 import { saveOrShareFile } from "@/lib/file-save";
+import { SelfFilingStatusBox, type SelfFilingPatch } from "@/components/SelfFilingStatusBox";
+import { SELF_FILING_MIGRATION } from "@/lib/self-filing";
+import { dbErrorMessage } from "@/lib/errors";
 import { koyoFileName } from "@/lib/koyo-jokyo";
 import { OrgOwnerIdDocs } from "@/components/organizations/OrgOwnerIdDocs";
 
@@ -65,6 +68,8 @@ interface FormsResignation {
   koyoUncovered: boolean; // 雇用保険の適用事業所でない（外国人雇用状況届出書もハローワークへ出す）
   note: string; // この退職記録の備考（resignations.note。署名のお願いの段取りなどを残す）
   status: ResignationStatus; // 今の進み具合（0086）
+  form14GuidedOn: string | null; // 1の4を本人に案内した日（0248）
+  form14PostedOn: string | null; // 1の4を本人の代わりに弊社で投函した日（0248）
 }
 
 interface FormsWorker {
@@ -311,6 +316,23 @@ ${note ? `<div class="note"><p class="label">備考</p><p>${esc(note)}</p></div>
 
   // 様式を作った＝会社・本人へ署名をお願いする段階。退職一覧のタブを進める。
   // 一度進めたら（署名依頼中・投函完了）そのままにする
+  // 1の4（本人が提出）の進み具合。本人に案内した時点で完了、弊社で投函したら投函日も残す（0248）
+  const [form14, setForm14] = useState({
+    guidedOn: resignation.form14GuidedOn,
+    postedOn: resignation.form14PostedOn,
+  });
+  const saveForm14 = async (p: SelfFilingPatch) => {
+    const patch: { form14_guided_on?: string | null; form14_posted_on?: string | null } = {};
+    if (p.guidedOn !== undefined) patch.form14_guided_on = p.guidedOn;
+    if (p.postedOn !== undefined) patch.form14_posted_on = p.postedOn;
+    try {
+      const row = await updateResignation(createClient(), resignation.id, patch);
+      setForm14({ guidedOn: row.form14_guided_on ?? null, postedOn: row.form14_posted_on ?? null });
+    } catch (err) {
+      throw new Error(dbErrorMessage(err, SELF_FILING_MIGRATION, "保存に失敗しました"));
+    }
+  };
+
   const [signatureMarked, setSignatureMarked] = useState(resignation.status !== "準備中");
   const markSignatureRequested = async () => {
     if (signatureMarked) return;
@@ -808,6 +830,11 @@ ${note ? `<div class="note"><p class="label">備考</p><p>${esc(note)}</p></div>
           label={`${FORM_14}（Excel）契約機関に関する届出（契約の終了） ※本人が提出`}
           busy={busy === "form14"}
           onClick={() => download("form14")}
+        />
+        <SelfFilingStatusBox
+          dates={{ guidedOn: form14.guidedOn, postedOn: form14.postedOn }}
+          canEdit={canEdit}
+          onSave={saveForm14}
         />
         {resignation.koyoUncovered && (
           <FormButton
