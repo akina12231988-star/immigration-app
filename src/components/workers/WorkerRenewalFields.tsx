@@ -36,6 +36,7 @@ export const RENEWAL_STATUS_LABEL: Record<ResidenceRenewalStatus, string> = {
   審査中: "審査中",
   転職先にて対応中: "転職先にて対応中",
   他登録支援機関にて対応中: "他登録支援機関にて対応中",
+  "本人（行政書士）にて対応": "本人（行政書士）にて対応",
   帰国: "帰国",
 };
 

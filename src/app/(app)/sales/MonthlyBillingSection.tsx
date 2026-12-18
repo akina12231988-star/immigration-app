@@ -3428,7 +3428,7 @@ export function MonthlyBillingSection({
                                 >
                                   審査中
                                 </span>
-                              ) : ["転職先にて対応中", "他登録支援機関にて対応中", "帰国"].includes(
+                              ) : ["転職先にて対応中", "他登録支援機関にて対応中", "本人（行政書士）にて対応", "帰国"].includes(
                                   row.worker.residence_renewal_status ?? "",
                                 ) ? (
                                 <span className="mt-0.5 block w-fit rounded-full bg-background px-1.5 py-0.5 text-[10px] font-bold text-muted">

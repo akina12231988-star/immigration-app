@@ -264,7 +264,7 @@ export function RenewalsClient({
 
       <p className="flex items-start gap-1.5 text-xs leading-relaxed text-muted">
         <CalendarClock size={14} className="mt-0.5 shrink-0" />
-        在留期限の4か月前になった対象者です。申請準備TODO番号を入力（空欄なら自動で採番）して「準備中」にします。「準備中」の人は申請準備のTODOに自動で入り、TODOのステータスが「入管へ申請！！」になると申請一覧に「申請前＜入管提出！！＞」として表示され、そこから申請登録できます。弊社で準備しない場合は「転職先にて対応中」「他登録支援機関にて対応中」「帰国」を選べます。
+        在留期限の4か月前になった対象者です。申請準備TODO番号を入力（空欄なら自動で採番）して「準備中」にします。「準備中」の人は申請準備のTODOに自動で入り、TODOのステータスが「入管へ申請！！」になると申請一覧に「申請前＜入管提出！！＞」として表示され、そこから申請登録できます。弊社で準備しない場合は「転職先にて対応中」「他登録支援機関にて対応中」「本人（行政書士）にて対応」「帰国」を選べます。
       </p>
 
       {pendingCount > 0 && (
@@ -287,7 +287,7 @@ export function RenewalsClient({
       />
 
       <div className="flex flex-wrap gap-2">
-        {(["", "準備中", "審査中", "転職先にて対応中", "他登録支援機関にて対応中", "帰国", "all"] as HandlingFilter[]).map((f) => (
+        {(["", "準備中", "審査中", "転職先にて対応中", "他登録支援機関にて対応中", "本人（行政書士）にて対応", "帰国", "all"] as HandlingFilter[]).map((f) => (
           <button
             key={f || "pending"}
             type="button"

@@ -91,6 +91,8 @@ export const RESIDENCE_RENEWAL_STATUSES = [
   "審査中",
   "転職先にて対応中",
   "他登録支援機関にて対応中",
+  // 本人が行政書士などに頼んで自分で申請した（弊社は在留カードの情報を把握していない）
+  "本人（行政書士）にて対応",
   "帰国",
 ] as const;
 export type ResidenceRenewalStatus = (typeof RESIDENCE_RENEWAL_STATUSES)[number];

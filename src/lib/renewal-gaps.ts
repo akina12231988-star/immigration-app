@@ -71,7 +71,7 @@ export function renewalPrepGaps(
     if (st === "審査中") continue;
 
     const reasons: string[] = [];
-    if (st === "転職先にて対応中" || st === "他登録支援機関にて対応中" || st === "帰国") {
+    if (st === "転職先にて対応中" || st === "他登録支援機関にて対応中" || st === "本人（行政書士）にて対応" || st === "帰国") {
       reasons.push(
         `在留更新の対応状況が「${st}」になっています。弊社で準備しないなら、退職の随時報告書を作って在籍状況を「退職」にしてください。`,
       );
@@ -93,7 +93,10 @@ export function renewalPrepGaps(
       expiry: w.residence_expiry_date,
       reasons,
       resettable:
-        st !== "転職先にて対応中" && st !== "他登録支援機関にて対応中" && st !== "帰国",
+        st !== "転職先にて対応中" &&
+        st !== "他登録支援機関にて対応中" &&
+        st !== "本人（行政書士）にて対応" &&
+        st !== "帰国",
     });
   }
   return out.sort((a, b) => a.expiry.localeCompare(b.expiry));
@@ -169,6 +172,7 @@ export function withoutFinishedPrep<
   const keep =
     w.residence_renewal_status === "転職先にて対応中" ||
     w.residence_renewal_status === "他登録支援機関にて対応中" ||
+    w.residence_renewal_status === "本人（行政書士）にて対応" ||
     w.residence_renewal_status === "帰国" ||
     w.residence_renewal_status === "審査中";
   return {
