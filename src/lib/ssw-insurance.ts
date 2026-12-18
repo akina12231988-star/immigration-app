@@ -6,6 +6,7 @@
 // 意思確認をして「加入しない」と決めたらその記録（ssw_insurance_declined）を残す。
 
 import { daysUntil } from "@/lib/worker-alerts";
+import { effectiveResidencePeriod } from "@/lib/residence-card";
 import { stageOfStatus, type TodoStage, type TodoStatusOption } from "@/lib/todo";
 
 // TODOの構成名（0139 で todos.kind に追加）
@@ -554,7 +555,7 @@ export function addMonthsDate(dateStr: string, months: number): string {
 }
 
 // 保険料（加入タイプA・100％補償期間なし）。加入月数 → 円（利用者からもらった料金表。2026-12-01）。
-// 申込は12ヶ月まで（SSW_APPLY_MAX_MONTHS）
+// 申込は12ヶ月まで（SSW_APPLY_MAX_MONTHS）。在留期間2年以上の人の13ヶ月以上は料金表に無い（画面は「料金表に未登録」）
 export const SSW_PREMIUM_A: Record<number, number> = {
   1: 1480,
   2: 2040,
@@ -590,23 +591,65 @@ export function sswPremiumTotal(monthsList: (number | null)[]): { total: number;
 
 // 申し込む保険期間の上限（12ヶ月。12ヶ月を超える申込はしない。2026-12-01 利用者の指示）
 export const SSW_APPLY_MAX_MONTHS = 12;
+// 在留期間が2年以上の人は、在留期限まで申し込む（2026-12-18 利用者の指示）。
+// 3年の在留期間で始期が少し前でも届くよう、上限は37ヶ月にしておく
+export const SSW_LONG_PERIOD_MIN_MONTHS = 24;
+export const SSW_LONG_APPLY_MAX_MONTHS = 37;
 
-// 保険始期希望日（着金日以降）から在留期限までをカバーするのに必要な加入月数。
-// 「始期＋n ヶ月」が在留期限以上になる最小の n を返す。ただし12ヶ月を超えるときは12ヶ月（申込の上限）。
-// 在留期限が未登録のとき、または始期が在留期限を過ぎているときは null
-export function sswInsuranceMonths(startOn: string, residenceExpiry: string | null): number | null {
-  if (!startOn || !residenceExpiry) return null;
-  if (startOn >= residenceExpiry) return null;
-  for (let m = 1; m <= SSW_APPLY_MAX_MONTHS; m += 1) {
-    if (addMonthsDate(startOn, m) >= residenceExpiry) return m;
-  }
-  return SSW_APPLY_MAX_MONTHS;
+// 在留期間の文字（1年・2年・6月・1年6月 など）→ 月数。読めなければ null
+function periodMonths(period: string | null | undefined): number | null {
+  const t = (period ?? "").normalize("NFKC").replace(/\s/g, "").replace(/ヶ月|か月|カ月|箇月/g, "月");
+  const y = /(\d+)年/.exec(t);
+  const m = /(\d+)月/.exec(t);
+  if (!y && !m) return null;
+  return (y ? Number(y[1]) : 0) * 12 + (m ? Number(m[1]) : 0);
 }
 
-// 在留期限まで12ヶ月では届かない（上限の12ヶ月で申し込む）か
-export function isSswMonthsCapped(startOn: string, residenceExpiry: string | null): boolean {
+// その人の申込の上限月数。在留期間が2年以上なら在留期限まで、それ以外は12ヶ月
+export function sswApplyMaxMonths(residencePeriod: string | null | undefined): number {
+  const n = periodMonths(residencePeriod);
+  return n != null && n >= SSW_LONG_PERIOD_MIN_MONTHS ? SSW_LONG_APPLY_MAX_MONTHS : SSW_APPLY_MAX_MONTHS;
+}
+
+// 外国人ごとの申込の上限月数（在留期間は手入力の訂正、なければ許可年月日と満了日から）
+export function sswMaxMonthsOf(
+  w: Pick<SswInsuranceWorker, "residence_period" | "residence_permit_date" | "residence_expiry_date">,
+): number {
+  return sswApplyMaxMonths(effectiveResidencePeriod(w));
+}
+
+// 外国人ごとの加入月数（上限は在留期間で変わる）
+export function sswWorkerMonths(
+  w: Pick<SswInsuranceWorker, "residence_period" | "residence_permit_date" | "residence_expiry_date">,
+  startOn: string,
+): number | null {
+  return sswInsuranceMonths(startOn, w.residence_expiry_date, sswMaxMonthsOf(w));
+}
+
+// 保険始期希望日（着金日以降）から在留期限までをカバーするのに必要な加入月数。
+// 「始期＋n ヶ月」が在留期限以上になる最小の n を返す。ただし上限（ふつう12ヶ月・在留期間2年以上は37ヶ月）を超えるときは上限。
+// 在留期限が未登録のとき、または始期が在留期限を過ぎているときは null
+export function sswInsuranceMonths(
+  startOn: string,
+  residenceExpiry: string | null,
+  maxMonths: number = SSW_APPLY_MAX_MONTHS,
+): number | null {
+  if (!startOn || !residenceExpiry) return null;
+  if (startOn >= residenceExpiry) return null;
+  for (let m = 1; m <= maxMonths; m += 1) {
+    if (addMonthsDate(startOn, m) >= residenceExpiry) return m;
+  }
+  return maxMonths;
+}
+
+// 在留期限まで上限の月数では届かない（上限で申し込む）か
+export function isSswMonthsCapped(
+  startOn: string,
+  residenceExpiry: string | null,
+  maxMonths: number = SSW_APPLY_MAX_MONTHS,
+): boolean {
   if (!startOn || !residenceExpiry || startOn >= residenceExpiry) return false;
-  return addMonthsDate(startOn, SSW_APPLY_MAX_MONTHS) < residenceExpiry;
+  return addMonthsDate(startOn, maxMonths) < residenceExpiry;
 }
 
 // 申込フォームの日付の書き方（西暦 YYYY/MM/DD）
@@ -844,7 +887,7 @@ export interface SswUploadRow {
 export function sswUploadRow(row: Pick<SswInsuranceRow, "worker" | "orgName">): SswUploadRow {
   const w = row.worker;
   const startOn = sswEffectiveStartOn(w);
-  const months = startOn ? sswInsuranceMonths(startOn, w.residence_expiry_date) : null;
+  const months = startOn ? sswWorkerMonths(w, startOn) : null;
   const problems: string[] = [];
   if (!w.name.trim()) problems.push("氏名");
   if (!w.nationality.trim()) problems.push("国籍");
@@ -1036,7 +1079,14 @@ export function sswPermitInfo(
     .sort((x, y) => y.date.localeCompare(x.date));
   const is1go = (s: string | null | undefined) => norm(s).startsWith("特定技能1号");
   if (granted.length > 0) {
-    const { a, date } = granted[0];
+    const { a } = granted[0];
+    // 許可年月日は、申請に入れた在留許可日（新しい在留カードの許可年月日）だけを使う。
+    // approval_date は「許可」を押した日なので許可年月日ではない（2026-12-18 修正）。
+    // 申請に未入力でも、外国人情報の許可年月日がその申請より後なら（カードを外国人情報に登録済み）それを使う
+    const appliedOn = a.application_date ?? "";
+    const date =
+      a.granted_permit_date ||
+      (w.residence_permit_date && appliedOn && w.residence_permit_date >= appliedOn ? w.residence_permit_date : "");
     const content = norm(a.content);
     const kind: SswPermitKind | null = content.includes("更新") ? "更新許可" : content.includes("変更") ? "変更許可" : null;
     const visa = norm(a.visa_at_grant);

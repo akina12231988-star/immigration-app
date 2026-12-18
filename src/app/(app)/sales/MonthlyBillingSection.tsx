@@ -37,7 +37,7 @@ import {
   sswLeaverCancelState,
   sswInsuranceMonths,
   sswPremium,
-  SSW_APPLY_MAX_MONTHS,
+  sswApplyMaxMonths,
   type SswLeaverCancelState,
 } from "@/lib/ssw-insurance";
 import {
@@ -3931,7 +3931,9 @@ function PermitPremiumNote({ permitOn, expiryOn }: { permitOn: string | null; ex
   // 期間が読めないときだけ、許可日から在留期限までで数える
   const period = effectiveResidencePeriod({ residence_permit_date: permitOn, residence_expiry_date: expiryOn });
   const fromPeriod = residencePeriodMonths(period);
-  const months = fromPeriod ? Math.min(fromPeriod, SSW_APPLY_MAX_MONTHS) : permitOn ? sswInsuranceMonths(permitOn, expiryOn) : null;
+  // 在留期間が2年以上の人は在留期限まで（それ以外は12ヶ月まで）
+  const maxMonths = sswApplyMaxMonths(period);
+  const months = fromPeriod ? Math.min(fromPeriod, maxMonths) : permitOn ? sswInsuranceMonths(permitOn, expiryOn, maxMonths) : null;
   const yen = sswPremium(months);
   if (!months || yen == null) return null;
   return (

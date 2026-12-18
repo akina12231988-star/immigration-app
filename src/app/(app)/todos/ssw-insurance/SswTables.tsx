@@ -24,7 +24,8 @@ import {
   sswRowTodo,
   sswEffectiveStartOn,
   sswManualStartOn,
-  sswInsuranceMonths,
+  sswWorkerMonths,
+  sswMaxMonthsOf,
   isSswMonthsCapped,
   sswUploadCells,
   sswPremium,
@@ -84,7 +85,7 @@ const CELL_INPUT =
 const SMALL_BTN =
   "rounded-lg border border-border bg-background px-2 py-1 text-[11px] font-bold text-brand hover:border-brand disabled:opacity-50";
 
-export type SswTabKey = "join" | "cancel" | "refund" | "active" | "declined";
+export type SswTabKey = "join" | "cancel" | "refund" | "willCheck" | "active" | "declined";
 
 // 氏名の欄（加入手続き・解約手続きの表で共通）。
 // 氏名のリンク・コピーの下に、本人への連絡用に Messenger のリンクを出す（外国人情報に登録があるときだけ）
@@ -119,7 +120,11 @@ function SswNameCell({
       {permit?.ok && (
         <span className="mt-0.5 block text-[10px] font-bold text-status-approved-fg">
           1号{permit.kind}
-          {permit.permitDate ? `（${permit.permitDate.replace(/-/g, "/")}）` : ""}
+          {permit.permitDate
+            ? `（${permit.permitDate.replace(/-/g, "/")}）`
+            : permit.kind === "更新許可" || permit.kind === "変更許可"
+              ? "（許可年月日 未入力）"
+              : ""}
           {permit.orgName && <span className="ml-1 font-medium text-foreground">{permit.orgName}</span>}
         </span>
       )}
@@ -148,6 +153,7 @@ export function SswTabBar({
     { key: "join", label: "加入手続き" },
     { key: "cancel", label: "解約手続き" },
     { key: "refund", label: "解約済み・返戻金" },
+    { key: "willCheck", label: "外国人負担（意思確認）" },
     { key: "active", label: "加入中" },
     { key: "declined", label: "加入しない" },
   ];
@@ -363,7 +369,7 @@ export function SswJoinTable({
       .filter((r) => picked.has(r.worker.id))
       .map((r) => {
         const st = sswEffectiveStartOn(r.worker);
-        return st ? sswInsuranceMonths(st, r.worker.residence_expiry_date) : null;
+        return st ? sswWorkerMonths(r.worker, st) : null;
       }),
   );
 
@@ -521,7 +527,7 @@ export function SswJoinTable({
         </div>
       )}
       <p className="text-[11px] leading-relaxed text-muted">
-        振込日を入れると、保険始期希望日（振込日の翌日。土日なら翌週の月曜日）と保険期間（在留期限まで。12ヶ月を超えるときは12ヶ月）が自動で入ります。
+        振込日を入れると、保険始期希望日（振込日の翌日。土日なら翌週の月曜日）と保険期間（在留期限まで。12ヶ月を超えるときは12ヶ月。在留期間が2年以上の人は在留期限まで）が自動で入ります。
         保険始期希望日を「まとめて変更」で入れた人は、その日を使います（「手入力」と出ます）。加入タイプは全員A、100％補償期間は「なし」で出力します。
       </p>
       <div className="overflow-x-auto rounded-xl border border-[#9fd3e0] bg-surface">
@@ -558,7 +564,7 @@ export function SswJoinTable({
               const w = row.worker;
               const startOn = sswEffectiveStartOn(w);
               const manualStart = !!sswManualStartOn(w);
-              const months = startOn ? sswInsuranceMonths(startOn, w.residence_expiry_date) : null;
+              const months = startOn ? sswWorkerMonths(w, startOn) : null;
               const open = openId === w.id;
               return (
                 <Fragment key={w.id}>
@@ -611,7 +617,7 @@ export function SswJoinTable({
                     </td>
                     <td className={`${TD} text-center font-bold text-brand`}>
                       {months ? `${months}ヶ月` : <span className="font-normal text-muted">{startOn && !w.residence_expiry_date ? "在留期限なし" : "―"}</span>}
-                      {months && isSswMonthsCapped(startOn, w.residence_expiry_date) && (
+                      {months && isSswMonthsCapped(startOn, w.residence_expiry_date, sswMaxMonthsOf(w)) && (
                         <span className="block text-[10px] font-normal text-muted">上限（在留期限まで届かない）</span>
                       )}
                     </td>

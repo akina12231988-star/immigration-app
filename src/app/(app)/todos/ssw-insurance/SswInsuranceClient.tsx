@@ -48,7 +48,7 @@ import {
   sswApplyFields,
   sswAutoDeclineReason,
   sswDeclineNote,
-  sswInsuranceMonths,
+  sswWorkerMonths,
   sswTodosByWorker,
   tomorrowOf,
   sswTaskOf,
@@ -104,6 +104,10 @@ const ROW_BTN =
 // 特定技能総合保険の管理画面（TODO ＞ 特定技能総合保険）。
 // 未加入・期限切れ・退職（解約）を仕分けして、加入手続き・解約手続きのTODOを作り、
 // 加入したら被保険者証明書を貼り付けて番号と有効期限を記録する。
+// 外国人負担で加入の希望をまだ確かめていない人は加入手続きに出さず、「外国人負担（意思確認）」のタブに出す。
+// ただし加入手続きのTODOを作ってある人（加入すると決めて手続きを始めた人）は加入手続きに出す
+const isWillCheckOnly = (r: SswInsuranceRow) => r.state === "willCheck" && !(r.todos.join && !r.todos.join.done);
+
 export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
   const [workers, setWorkers] = useState<SswInsuranceWorker[]>([]);
   const [orgs, setOrgs] = useState<Organization[]>([]);
@@ -439,7 +443,11 @@ export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
     [actionRows],
   );
 
-  const joinRows = useMemo(() => actionRows.filter((r) => sswTaskOf(r) === "join"), [actionRows]);
+  const joinRows = useMemo(
+    () => actionRows.filter((r) => sswTaskOf(r) === "join" && !isWillCheckOnly(r)),
+    [actionRows],
+  );
+  const willCheckRows = useMemo(() => actionRows.filter(isWillCheckOnly), [actionRows]);
   const cancelRows = useMemo(() => actionRows.filter((r) => sswTaskOf(r) === "cancel"), [actionRows]);
   // 解約済み・返戻金（解約手続きのTODOが完了した人と、返戻金・振込日を入れた人）。
   // 退職して在留資格が変わった人も出すので、特定技能1号での絞り込みはしない
@@ -461,10 +469,11 @@ export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
       join: joinRows.length,
       cancel: cancelRows.length,
       refund: refundRows.length,
+      willCheck: willCheckRows.length,
       active: shown.filter((r) => r.state === "active").length,
       declined: shown.filter((r) => r.state === "declined").length,
     }),
-    [joinRows, cancelRows, refundRows, shown],
+    [joinRows, cancelRows, refundRows, willCheckRows, shown],
   );
   const toggleOpen = (workerId: string) => setOpenId(openId === workerId ? null : workerId);
 
@@ -647,11 +656,12 @@ export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
 
           {tab === "refund" && <SswRefundTable rows={refundRows} canEdit={canEdit} onSave={saveRefundField} />}
 
-          {/* 対応が要らない人（加入中・加入しない）は今までどおりカードで出す */}
+          {/* 対応が要らない人（加入中・加入しない）と、外国人負担で意思確認がまだの人はカードで出す */}
           {SSW_SECTIONS.filter(
-            (section) => (tab === "active" || tab === "declined") && section.key === tab,
+            (section) =>
+              (tab === "active" || tab === "declined" || tab === "willCheck") && section.key === tab,
           ).map((section) => {
-            const list = shown.filter((r) => r.state === section.key);
+            const list = section.key === "willCheck" ? willCheckRows : shown.filter((r) => r.state === section.key);
             return (
               <Card key={section.key} className="p-4">
                 <p className="text-sm font-bold">
@@ -1024,7 +1034,7 @@ function SswWorkerPanel({
   }, [w.id]);
 
   const fields = sswApplyFields(w, row.orgName, startOn);
-  const months = sswInsuranceMonths(startOn, w.residence_expiry_date);
+  const months = sswWorkerMonths(w, startOn);
 
   const preview = async (id: string) => {
     const res = await getSswCertPreviewUrl(id);
