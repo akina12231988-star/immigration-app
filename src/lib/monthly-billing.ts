@@ -72,6 +72,11 @@ export type BillingWorker = Pick<
   before_ssw2_unknown?: boolean;
   // 特定技能総合保険の有効期限（保険No.の下に出し、期限切れはアラート）。古い読み込みでは undefined
   ssw_insurance_expiry_date?: string | null;
+  // 特定技能総合保険の振込日・保険始期希望日と在留期間（0171・0092。保険No.の下に保険料を出すのに使う。古い読み込みでは undefined）
+  ssw_insurance_paid_on?: string | null;
+  ssw_insurance_start_on?: string | null;
+  residence_period?: string;
+  residence_period_manual?: boolean;
   // 随時報告書の「支援委託終了の記録」の終了年月日（いちばん新しい記録）。
   // この日までは支援していたので、支援区分が「支援対象外」に変わっていてもこの日までの支援代を請求する
   support_ended_on?: string | null;

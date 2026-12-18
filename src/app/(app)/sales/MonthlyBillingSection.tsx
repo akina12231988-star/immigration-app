@@ -38,6 +38,7 @@ import {
   sswInsuranceMonths,
   sswPremium,
   sswApplyMaxMonths,
+  sswBilledPremium,
   type SswLeaverCancelState,
 } from "@/lib/ssw-insurance";
 import {
@@ -2215,8 +2216,15 @@ export function MonthlyBillingSection({
                             onSave={(v, entryId) =>
                               saveEntryNo(row.worker.id, "insurance", entryId, v, row, org.organizationId)
                             }
-                            // 許可の期間に応じた特定技能総合保険の保険料（加入タイプA・100％補償期間なし。12ヶ月まで）
-                            footer={<PermitPremiumNote permitOn={row.worker.residence_permit_date} expiryOn={row.worker.residence_expiry_date} />}
+                            // 特定技能総合保険の保険料。振込日（または保険始期希望日）があれば特定技能総合保険の画面と同じ計算の金額、
+                            // まだ無ければ許可の期間からの見込み（加入タイプA・100％補償期間なし）
+                            footer={
+                              sswBilledPremium(row.worker) ? (
+                                <SswBilledPremiumNote worker={row.worker} />
+                              ) : (
+                                <PermitPremiumNote permitOn={row.worker.residence_permit_date} expiryOn={row.worker.residence_expiry_date} />
+                              )
+                            }
                           />
                           <td className="py-1.5">
                             <PermittedInsuranceCell
@@ -3563,11 +3571,15 @@ export function MonthlyBillingSection({
                               )
                             }
                             // 保険No.の下に、いま加入している特定技能総合保険の有効期限（期限切れはアラート）
+                            // その下に、特定技能総合保険の画面で計算した保険料（いくらだったか）
                             footer={
-                              <InsuranceExpiryNote
-                                expiry={row.worker.ssw_insurance_expiry_date}
-                                today={today}
-                              />
+                              <>
+                                <InsuranceExpiryNote
+                                  expiry={row.worker.ssw_insurance_expiry_date}
+                                  today={today}
+                                />
+                                <SswBilledPremiumNote worker={row.worker} />
+                              </>
                             }
                           />
                           {/* 保険解約No.（特定技能総合保険の解約金の売上No.）。入力は特定技能総合保険の画面で行う */}
@@ -3922,6 +3934,22 @@ function residencePeriodMonths(period: string): number | null {
   if (!m || (!m[1] && !m[2])) return null;
   const n = Number(m[1] ?? 0) * 12 + Number(m[2] ?? 0);
   return n > 0 ? n : null;
+}
+
+// 保険No.の下に出す、特定技能総合保険の保険料（いくらだったか）。
+// 特定技能総合保険の画面の①の表と同じく、振込日（または保険始期希望日）から在留期限までの月数で数える
+function SswBilledPremiumNote({ worker }: { worker: BillingWorker }) {
+  const p = sswBilledPremium(worker);
+  if (!p) return null;
+  return (
+    <span
+      className="mt-0.5 block whitespace-nowrap text-[11px] font-bold text-brand"
+      title="特定技能総合保険の画面と同じ計算（保険始期から在留期限まで）の保険料。加入タイプA・100％補償期間なし"
+    >
+      保険料 {p.yen != null ? `${p.yen.toLocaleString("ja-JP")}円` : "料金表に未登録"}（{p.months}ヶ月）
+      <span className="block font-normal text-muted">始期 {p.startOn.replace(/-/g, "/")}</span>
+    </span>
+  );
 }
 
 // 許可の期間に応じた特定技能総合保険の保険料。申込は12ヶ月まで

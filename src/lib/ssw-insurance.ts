@@ -895,6 +895,35 @@ export function sswEffectiveStartOn(
   return sswManualStartOn(w) || sswStartOnFromPaidOn(w.ssw_insurance_paid_on);
 }
 
+// 請求書作成で「いくらだったか」を出すための保険始期。
+// 加入が済むと有効期限が新しくなり sswManualStartOn が使えなくなるので、
+// 手で入れた保険始期希望日が振込日より後ならそれ、そうでなければ振込日から出す
+export function sswBilledStartOn(
+  w: { ssw_insurance_paid_on?: string | null; ssw_insurance_start_on?: string | null },
+): string {
+  const fromPaid = sswStartOnFromPaidOn(w.ssw_insurance_paid_on);
+  const st = (w.ssw_insurance_start_on ?? "").trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(st) && (!w.ssw_insurance_paid_on || st > w.ssw_insurance_paid_on)) return st;
+  return fromPaid;
+}
+
+// 請求書作成の保険No.の下に出す保険料（加入タイプA・100％補償期間なし）。
+// 振込日（または保険始期希望日）が無い人は null
+export function sswBilledPremium(w: {
+  ssw_insurance_paid_on?: string | null;
+  ssw_insurance_start_on?: string | null;
+  residence_period?: string;
+  residence_period_manual?: boolean;
+  residence_permit_date: string | null;
+  residence_expiry_date: string | null;
+}): { startOn: string; months: number; yen: number | null } | null {
+  const startOn = sswBilledStartOn(w);
+  if (!startOn) return null;
+  const months = sswInsuranceMonths(startOn, w.residence_expiry_date, sswApplyMaxMonths(effectiveResidencePeriod(w)));
+  if (!months) return null;
+  return { startOn, months, yen: sswPremium(months) };
+}
+
 // 手で入れた保険始期希望日（使えるものだけ。無ければ空）
 export function sswManualStartOn(
   w: Pick<SswInsuranceWorker, "ssw_insurance_start_on" | "ssw_insurance_expiry_date">,
