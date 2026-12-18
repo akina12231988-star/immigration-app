@@ -946,7 +946,11 @@ describe("保険料（加入タイプA・100％補償期間なし）", () => {
     expect(sswPremium(11)).toBe(8180);
     expect(sswPremium(1)).toBe(1480);
     expect(sswPremium(12)).toBe(8820);
-    expect(sswPremium(14)).toBeNull(); // 料金表に無い
+    expect(sswPremium(14)).toBe(9960);
+    expect(sswPremium(24)).toBe(15400);
+    expect(sswPremium(37)).toBe(22510);
+    expect(sswPremium(60)).toBe(35200);
+    expect(sswPremium(61)).toBeNull(); // 料金表に無い
     expect(sswPremium(null)).toBeNull();
     expect(sswPremiumTotal([8, 9, 10, 11, null])).toEqual({ total: 28660, counted: 4, unknown: 1 });
   });
