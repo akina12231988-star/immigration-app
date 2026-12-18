@@ -1056,6 +1056,13 @@ export interface SswPermitInfo {
 
 const norm = (s: string | null | undefined) => (s ?? "").normalize("NFKC").replace(/[\s　]/g, "");
 
+// 在留資格の表示（加入の対象は特定技能1号の人。1号でない人は赤で目立たせる）
+export function sswResidenceStatusLabel(status: string | null | undefined): { text: string; is1go: boolean } {
+  const t = (status ?? "").trim();
+  if (!t) return { text: "在留資格 未登録", is1go: false };
+  return { text: t, is1go: norm(t).startsWith("特定技能1号") };
+}
+
 // その外国人の申請の記録（取下げを除く）から、特定技能1号の許可が下りているかを決める。
 //  ・許可が下りた申請のうちいちばん新しいものが、特定技能1号（変更・更新）なら ok
 //    （許可時の在留資格が未入力の古い記録は、申請内容が変更・更新で在留資格が特定技能1号なら ok）

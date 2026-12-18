@@ -25,6 +25,7 @@ import {
   sswEffectiveStartOn,
   sswManualStartOn,
   sswWorkerMonths,
+  sswResidenceStatusLabel,
   sswMaxMonthsOf,
   isSswMonthsCapped,
   sswUploadCells,
@@ -88,12 +89,13 @@ const SMALL_BTN =
 export type SswTabKey = "join" | "cancel" | "refund" | "willCheck" | "active" | "declined";
 
 // 氏名の欄（加入手続き・解約手続きの表で共通）。
-// 氏名のリンク・コピーの下に、本人への連絡用に Messenger のリンクを出す（外国人情報に登録があるときだけ）
+// 氏名のリンク・コピーの下に、本人への連絡用に Messenger のリンクを出す（外国人情報に登録があるときだけ）。
+// その下に在留資格（特定技能1号かが分かるように）
 function SswNameCell({
   worker: w,
   permit,
 }: {
-  worker: Pick<SswInsuranceWorker, "id" | "name" | "messenger_link">;
+  worker: Pick<SswInsuranceWorker, "id" | "name" | "messenger_link" | "residence_status">;
   permit?: SswPermitInfo;
 }) {
   return (
@@ -116,6 +118,20 @@ function SswNameCell({
           Messenger
         </a>
       )}
+      {/* 在留資格（加入の対象は特定技能1号。1号でない人は赤で出す） */}
+      {(() => {
+        const rs = sswResidenceStatusLabel(w.residence_status);
+        return (
+          <span
+            className={`mt-0.5 inline-block rounded px-1.5 py-0.5 text-[10px] font-bold ${
+              rs.is1go ? "bg-status-applied-bg text-status-applied-fg" : "bg-seal/10 text-seal"
+            }`}
+            title={rs.is1go ? "在留資格（外国人情報）" : "特定技能1号ではありません。在留資格を確かめてください"}
+          >
+            {rs.is1go ? rs.text : `${rs.text}（1号ではありません）`}
+          </span>
+        );
+      })()}
       {/* 特定技能1号の許可（変更許可・更新許可）・許可日・どの所属機関での許可か */}
       {permit?.ok && (
         <span className="mt-0.5 block text-[10px] font-bold text-status-approved-fg">

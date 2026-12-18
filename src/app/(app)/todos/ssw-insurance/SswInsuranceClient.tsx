@@ -49,6 +49,7 @@ import {
   sswAutoDeclineReason,
   sswDeclineNote,
   sswWorkerMonths,
+  sswResidenceStatusLabel,
   sswTodosByWorker,
   tomorrowOf,
   sswTaskOf,
@@ -770,6 +771,15 @@ function SswWorkerRow({
           <p className="mt-0.5 text-[11px] text-muted">
             {w.kana && <span className="mr-2">{w.kana}</span>}
             {w.nationality && <span className="mr-2">{w.nationality}</span>}
+            {(() => {
+              // 在留資格（加入の対象は特定技能1号。1号でない人は赤で出す）
+              const rs = sswResidenceStatusLabel(w.residence_status);
+              return (
+                <span className={`mr-2 font-bold ${rs.is1go ? "text-status-applied-fg" : "text-seal"}`}>
+                  {rs.is1go ? rs.text : `${rs.text}（1号ではありません）`}
+                </span>
+              );
+            })()}
             {row.orgName || "所属機関 未設定"}
             {row.burden && <span className="ml-2">（{row.burden}）</span>}
           </p>

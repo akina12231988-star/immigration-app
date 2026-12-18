@@ -30,6 +30,7 @@ import {
   sswColumnOf,
   sswPermitInfo,
   sswApplyMaxMonths,
+  sswResidenceStatusLabel,
   isSswMonthsCapped,
   type SswPermitApplication,
   sswDeclineNote,
@@ -982,5 +983,15 @@ describe("在留期間が2年以上の人は在留期限まで申し込む", () 
     expect(sswInsuranceMonths("2026-12-20", "2028-12-09", sswApplyMaxMonths("2年"))).toBe(24);
     expect(isSswMonthsCapped("2026-12-20", "2028-12-09", sswApplyMaxMonths("2年"))).toBe(false);
     expect(isSswMonthsCapped("2026-12-20", "2028-12-09")).toBe(true);
+  });
+});
+
+describe("sswResidenceStatusLabel（在留資格の表示）", () => {
+  it("特定技能1号かどうか", () => {
+    expect(sswResidenceStatusLabel("特定技能1号")).toEqual({ text: "特定技能1号", is1go: true });
+    expect(sswResidenceStatusLabel("特定技能１号")).toMatchObject({ is1go: true });
+    expect(sswResidenceStatusLabel("特定技能2号")).toMatchObject({ is1go: false });
+    expect(sswResidenceStatusLabel("特定活動（特定技能1号以降準備）")).toMatchObject({ is1go: false });
+    expect(sswResidenceStatusLabel("")).toEqual({ text: "在留資格 未登録", is1go: false });
   });
 });
