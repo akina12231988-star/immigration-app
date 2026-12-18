@@ -26,6 +26,7 @@ const COLUMNS = [
   "residence_status",
   "residence_expiry_date",
   "residence_permit_date",
+  "residence_period",
   "leaving_on",
   "current_organization_id",
   "messenger_link",

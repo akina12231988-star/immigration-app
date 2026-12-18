@@ -22,7 +22,8 @@ import {
   sswCancelFormRow,
   sswColumnOf,
   sswRowTodo,
-  sswStartOnFromPaidOn,
+  sswEffectiveStartOn,
+  sswManualStartOn,
   sswInsuranceMonths,
   isSswMonthsCapped,
   sswUploadCells,
@@ -42,7 +43,8 @@ export interface SswRefundEntry {
   workerId: string;
   amount: number | null;
 }
-import { updateSswInsurance } from "@/lib/supabase/queries/ssw-insurance";
+import { updateSswInsurance, type SswInsurancePatch } from "@/lib/supabase/queries/ssw-insurance";
+import { effectiveResidencePeriod } from "@/lib/residence-card";
 import { updateTodo } from "@/lib/supabase/queries/todos";
 
 // 特定技能総合保険のTODOの完了の経過（0139）
@@ -360,7 +362,7 @@ export function SswJoinTable({
     rows
       .filter((r) => picked.has(r.worker.id))
       .map((r) => {
-        const st = sswStartOnFromPaidOn(r.worker.ssw_insurance_paid_on);
+        const st = sswEffectiveStartOn(r.worker);
         return st ? sswInsuranceMonths(st, r.worker.residence_expiry_date) : null;
       }),
   );
@@ -381,6 +383,26 @@ export function SswJoinTable({
       onSaved();
     } catch (err) {
       onError(dbErrorMessage(err, MIGRATION, "振込日の保存に失敗しました"));
+    }
+  };
+
+  // チェックした人にまとめて入れる（保険始期希望日・振込日）
+  const [bulkStart, setBulkStart] = useState("");
+  const [bulkPaid, setBulkPaid] = useState("");
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const saveBulk = async (patch: SswInsurancePatch, label: string) => {
+    const ids = rows.filter((r) => picked.has(r.worker.id)).map((r) => r.worker.id);
+    if (ids.length === 0) return;
+    setBulkBusy(true);
+    onError(null);
+    try {
+      const supabase = createClient();
+      for (const id of ids) await updateSswInsurance(supabase, id, patch);
+      onSaved();
+    } catch (err) {
+      onError(dbErrorMessage(err, MIGRATION, `${label}の保存に失敗しました`));
+    } finally {
+      setBulkBusy(false);
     }
   };
 
@@ -443,8 +465,64 @@ export function SswJoinTable({
           )}
         </p>
       )}
+      {/* チェックした人にまとめて入れる */}
+      {canEdit && picked.size > 0 && (
+        <div className="flex flex-wrap items-end gap-x-4 gap-y-2 rounded-lg border border-brand/30 bg-brand/5 px-3 py-2">
+          <p className="w-full text-xs font-bold text-brand">チェックした人（{picked.size}人）にまとめて入れる</p>
+          <label className="flex flex-col gap-0.5">
+            <span className="text-[11px] font-bold text-muted">保険始期希望日</span>
+            <span className="flex gap-1.5">
+              <input
+                type="date"
+                value={bulkStart}
+                onChange={(e) => setBulkStart(e.target.value)}
+                className={CELL_INPUT}
+                aria-label="チェックした人の保険始期希望日"
+              />
+              <button
+                type="button"
+                disabled={!bulkStart || bulkBusy}
+                onClick={() => void saveBulk({ ssw_insurance_start_on: bulkStart }, "保険始期希望日")}
+                className="min-h-[36px] shrink-0 rounded-lg bg-brand px-3 text-xs font-bold text-brand-foreground disabled:opacity-50"
+              >
+                まとめて変更
+              </button>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => void saveBulk({ ssw_insurance_start_on: null }, "保険始期希望日")}
+                className="min-h-[36px] shrink-0 rounded-lg border border-border bg-surface px-3 text-xs font-bold text-muted disabled:opacity-50"
+              >
+                振込日からの計算に戻す
+              </button>
+            </span>
+          </label>
+          <label className="flex flex-col gap-0.5">
+            <span className="text-[11px] font-bold text-muted">振込日</span>
+            <span className="flex gap-1.5">
+              <input
+                type="date"
+                value={bulkPaid}
+                onChange={(e) => setBulkPaid(e.target.value)}
+                className={CELL_INPUT}
+                aria-label="チェックした人の振込日"
+              />
+              <button
+                type="button"
+                disabled={!bulkPaid || bulkBusy}
+                onClick={() => void saveBulk({ ssw_insurance_paid_on: bulkPaid }, "振込日")}
+                className="min-h-[36px] shrink-0 rounded-lg bg-brand px-3 text-xs font-bold text-brand-foreground disabled:opacity-50"
+              >
+                まとめて変更
+              </button>
+            </span>
+          </label>
+          {bulkBusy && <Loader2 size={16} className="mb-2 animate-spin text-brand" />}
+        </div>
+      )}
       <p className="text-[11px] leading-relaxed text-muted">
-        振込日を入れると、保険始期希望日（振込日の翌日。土日なら翌週の月曜日）と保険期間（在留期限まで。12ヶ月を超えるときは12ヶ月）が自動で入ります。加入タイプは全員A、100％補償期間は「なし」で出力します。
+        振込日を入れると、保険始期希望日（振込日の翌日。土日なら翌週の月曜日）と保険期間（在留期限まで。12ヶ月を超えるときは12ヶ月）が自動で入ります。
+        保険始期希望日を「まとめて変更」で入れた人は、その日を使います（「手入力」と出ます）。加入タイプは全員A、100％補償期間は「なし」で出力します。
       </p>
       <div className="overflow-x-auto rounded-xl border border-[#9fd3e0] bg-surface">
         <table className="w-full min-w-[68rem] border-collapse text-xs">
@@ -463,6 +541,7 @@ export function SswJoinTable({
               <th className={TH}>国籍</th>
               <th className={TH}>性別</th>
               <th className={TH}>生年月日</th>
+              <th className={TH}>在留期限・在留期間</th>
               <th className={TH}>振込日</th>
               <th className={TH}>保険始期希望日</th>
               <th className={TH}>保険期間</th>
@@ -477,7 +556,8 @@ export function SswJoinTable({
           <tbody>
             {rows.map((row) => {
               const w = row.worker;
-              const startOn = sswStartOnFromPaidOn(w.ssw_insurance_paid_on);
+              const startOn = sswEffectiveStartOn(w);
+              const manualStart = !!sswManualStartOn(w);
               const months = startOn ? sswInsuranceMonths(startOn, w.residence_expiry_date) : null;
               const open = openId === w.id;
               return (
@@ -498,6 +578,16 @@ export function SswJoinTable({
                     <td className={`${TD} text-center`}>{w.nationality || <span className="text-seal">未登録</span>}</td>
                     <td className={`${TD} text-center`}>{w.gender || <span className="text-seal">未登録</span>}</td>
                     <td className={`${TD} text-center`}>{w.birth ? slashDate(w.birth) : <span className="text-seal">未登録</span>}</td>
+                    <td className={`${TD} text-center`}>
+                      {w.residence_expiry_date ? (
+                        <span className="font-bold tabular-nums">{slashDate(w.residence_expiry_date)}</span>
+                      ) : (
+                        <span className="text-seal">未登録</span>
+                      )}
+                      <span className="mt-0.5 block text-[11px] text-muted">
+                        在留期間 {effectiveResidencePeriod(w) || "未登録"}
+                      </span>
+                    </td>
                     <td className={TD}>
                       <input
                         type="date"
@@ -513,10 +603,11 @@ export function SswJoinTable({
                     </td>
                     <td className={`${TD} text-center`}>
                       {startOn ? slashDate(startOn) : <span className="text-muted">振込日から</span>}
-                      {/* 在留期限（保険期間はここまで。申込サイトで確かめる用） */}
-                      <span className="mt-0.5 block text-[10px] text-muted">
-                        在留期限 {w.residence_expiry_date ? slashDate(w.residence_expiry_date) : <span className="text-seal">未登録</span>}
-                      </span>
+                      {startOn && (
+                        <span className={`mt-0.5 block text-[10px] ${manualStart ? "font-bold text-status-notice-fg" : "text-muted"}`}>
+                          {manualStart ? "手入力" : "振込日から"}
+                        </span>
+                      )}
                     </td>
                     <td className={`${TD} text-center font-bold text-brand`}>
                       {months ? `${months}ヶ月` : <span className="font-normal text-muted">{startOn && !w.residence_expiry_date ? "在留期限なし" : "―"}</span>}
@@ -644,7 +735,7 @@ function SswResultRow({
   const [requestNo, setRequestNo] = useState(w.ssw_insurance_request_no ?? "");
   const [requestedOn, setRequestedOn] = useState(w.ssw_insurance_requested_on ?? "");
   // 保険始期は、まだ入っていなければ振込日から出した保険始期希望日を入れておく
-  const [startOn, setStartOn] = useState(w.ssw_insurance_start_on || sswStartOnFromPaidOn(w.ssw_insurance_paid_on));
+  const [startOn, setStartOn] = useState(sswEffectiveStartOn(w));
   // 加入依頼のあとに保険終期・被保険者証がもう記録されている人（以前に登録したのにTODOが残った人）は、
   // その内容を入れておく（もう一度「登録」を押せばTODOが完了して②から外れる）
   const registeredAfterRequest =
