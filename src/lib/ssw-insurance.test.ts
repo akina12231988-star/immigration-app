@@ -30,6 +30,7 @@ import {
   sswColumnOf,
   sswPermitInfo,
   sswApplyMaxMonths,
+  sswBilledPremium,
   sswResidenceStatusLabel,
   isSswMonthsCapped,
   type SswPermitApplication,
@@ -997,5 +998,21 @@ describe("sswResidenceStatusLabel（在留資格の表示）", () => {
     expect(sswResidenceStatusLabel("特定技能2号")).toMatchObject({ is1go: false });
     expect(sswResidenceStatusLabel("特定活動（特定技能1号以降準備）")).toMatchObject({ is1go: false });
     expect(sswResidenceStatusLabel("")).toEqual({ text: "在留資格 未登録", is1go: false });
+  });
+});
+
+describe("sswBilledPremium（請求書作成の保険No.の下の保険料）", () => {
+  const base = { residence_permit_date: "2026-12-04", residence_expiry_date: "2027-12-04", residence_period: "1年" };
+  it("振込日から保険始期・月数・保険料を出す", () => {
+    expect(sswBilledPremium({ ...base, ssw_insurance_paid_on: "2026-12-18" })).toEqual({ startOn: "2026-12-21", months: 12, yen: 8820 });
+  });
+  it("振込日より後の保険始期希望日を入れていればそれを使う", () => {
+    expect(sswBilledPremium({ ...base, ssw_insurance_paid_on: "2026-12-18", ssw_insurance_start_on: "2027-03-01" })).toMatchObject({ startOn: "2027-03-01", months: 10, yen: 7500 });
+  });
+  it("在留期間2年の人は在留期限まで", () => {
+    expect(sswBilledPremium({ residence_permit_date: "2026-12-09", residence_expiry_date: "2028-12-09", residence_period: "2年", ssw_insurance_paid_on: "2026-12-18" })).toMatchObject({ months: 24, yen: 15400 });
+  });
+  it("振込日が無ければ出さない", () => {
+    expect(sswBilledPremium(base)).toBeNull();
   });
 });
