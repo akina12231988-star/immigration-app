@@ -75,6 +75,8 @@ export type BillingWorker = Pick<
   // 特定技能総合保険の振込日・保険始期希望日と在留期間（0171・0092。保険No.の下に保険料を出すのに使う。古い読み込みでは undefined）
   ssw_insurance_paid_on?: string | null;
   ssw_insurance_start_on?: string | null;
+  ssw_insurance_months?: number | null; // 手で直した保険期間（0249）
+  ssw_insurance_months_start?: string | null;
   residence_period?: string;
   residence_period_manual?: boolean;
   // 随時報告書の「支援委託終了の記録」の終了年月日（いちばん新しい記録）。

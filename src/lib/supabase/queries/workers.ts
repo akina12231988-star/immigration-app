@@ -97,8 +97,15 @@ export async function listWorkersForBilling(
   // 保険No.の下に出す保険料の計算に使う振込日・保険始期希望日・在留期間（0171・0176）も、無ければ外して読み直す
   let { data, error } = await select(
     `${columns}, employee_code, ssw_insurance_refund_amount, ssw_insurance_refund_sales_no, ` +
-      "ssw_insurance_paid_on, ssw_insurance_start_on, residence_period, residence_period_manual",
+      "ssw_insurance_paid_on, ssw_insurance_start_on, residence_period, residence_period_manual, " +
+      // 手で直した保険期間（0249）
+      "ssw_insurance_months, ssw_insurance_months_start",
   );
+  if (error)
+    ({ data, error } = await select(
+      `${columns}, employee_code, ssw_insurance_refund_amount, ssw_insurance_refund_sales_no, ` +
+        "ssw_insurance_paid_on, ssw_insurance_start_on, residence_period, residence_period_manual",
+    ));
   if (error)
     ({ data, error } = await select(
       `${columns}, employee_code, ssw_insurance_refund_amount, ssw_insurance_refund_sales_no`,

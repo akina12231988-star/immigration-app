@@ -112,6 +112,8 @@ export interface SswInsuranceWorker {
   ssw_insurance_request_no?: string; // 加入依頼 受付番号
   ssw_insurance_requested_on?: string | null; // 加入依頼日
   ssw_insurance_start_on?: string | null; // 保険始期
+  ssw_insurance_months?: number | null; // 手で直した保険期間（月数。0249）
+  ssw_insurance_months_start?: string | null; // 保険期間を手で直したときの保険始期（0249）
 }
 
 // 特定技能総合保険の対象になる在留資格か。
@@ -668,11 +670,25 @@ export function sswMaxMonthsOf(
 }
 
 // 外国人ごとの加入月数（上限は在留期間で変わる）
-export function sswWorkerMonths(
-  w: Pick<SswInsuranceWorker, "residence_period" | "residence_permit_date" | "residence_expiry_date">,
+// 手で直した保険期間（月数）。直したときと同じ保険始期のときだけ使う（始期が変わったら自動の計算に戻る）
+export function sswManualMonths(
+  w: { ssw_insurance_months?: number | null; ssw_insurance_months_start?: string | null },
   startOn: string,
 ): number | null {
-  return sswInsuranceMonths(startOn, w.residence_expiry_date, sswMaxMonthsOf(w));
+  const m = w.ssw_insurance_months ?? null;
+  if (!m || m < 1 || !startOn) return null;
+  return w.ssw_insurance_months_start === startOn ? m : null;
+}
+
+// 外国人ごとの加入月数。手で直した月数があればそれ、無ければ在留期限までを計算（上限は在留期間で変わる）
+export function sswWorkerMonths(
+  w: Pick<
+    SswInsuranceWorker,
+    "residence_period" | "residence_permit_date" | "residence_expiry_date" | "ssw_insurance_months" | "ssw_insurance_months_start"
+  >,
+  startOn: string,
+): number | null {
+  return sswManualMonths(w, startOn) ?? sswInsuranceMonths(startOn, w.residence_expiry_date, sswMaxMonthsOf(w));
 }
 
 // 保険始期希望日（着金日以降）から在留期限までをカバーするのに必要な加入月数。
@@ -912,6 +928,8 @@ export function sswBilledStartOn(
 export function sswBilledPremium(w: {
   ssw_insurance_paid_on?: string | null;
   ssw_insurance_start_on?: string | null;
+  ssw_insurance_months?: number | null;
+  ssw_insurance_months_start?: string | null;
   residence_period?: string;
   residence_period_manual?: boolean;
   residence_permit_date: string | null;
@@ -919,7 +937,9 @@ export function sswBilledPremium(w: {
 }): { startOn: string; months: number; yen: number | null } | null {
   const startOn = sswBilledStartOn(w);
   if (!startOn) return null;
-  const months = sswInsuranceMonths(startOn, w.residence_expiry_date, sswApplyMaxMonths(effectiveResidencePeriod(w)));
+  const months =
+    sswManualMonths(w, startOn) ??
+    sswInsuranceMonths(startOn, w.residence_expiry_date, sswApplyMaxMonths(effectiveResidencePeriod(w)));
   if (!months) return null;
   return { startOn, months, yen: sswPremium(months) };
 }
