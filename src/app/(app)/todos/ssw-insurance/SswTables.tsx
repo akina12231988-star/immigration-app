@@ -25,6 +25,8 @@ import {
   sswEffectiveStartOn,
   sswManualStartOn,
   sswWorkerMonths,
+  SSW_JOIN_APPLYING_STATUS,
+  SSW_JOIN_TODO_TITLE,
   sswManualMonths,
   sswInsuranceMonths,
   sswResidenceStatusLabel,
@@ -47,7 +49,7 @@ export interface SswRefundEntry {
   workerId: string;
   amount: number | null;
 }
-import { updateSswInsurance, type SswInsurancePatch } from "@/lib/supabase/queries/ssw-insurance";
+import { ensureSswTodo, updateSswInsurance, type SswInsurancePatch } from "@/lib/supabase/queries/ssw-insurance";
 import { effectiveResidencePeriod } from "@/lib/residence-card";
 import { updateTodo } from "@/lib/supabase/queries/todos";
 
@@ -567,6 +569,42 @@ export function SswJoinTable({
     }
   };
 
+  // 申込サイトの受付番号（加入依頼検索の「受付番号」）を、チェックした人にまとめて登録する。
+  // 登録したら加入手続きのTODOを「申込手続中」にする（TODOが無い人は作る）。申込手続中の人は②の表に移る
+  const [bulkReqNo, setBulkReqNo] = useState("");
+  const [bulkReqOn, setBulkReqOn] = useState(today);
+  const saveBulkRequest = async () => {
+    const no = bulkReqNo.trim();
+    const targets = rows.filter((r) => picked.has(r.worker.id));
+    if (!no || targets.length === 0) return;
+    if (!window.confirm(`チェックした${targets.length}人に受付番号「${no}」を登録して、加入手続きのTODOを「${SSW_JOIN_APPLYING_STATUS}」にします。よろしいですか？`)) return;
+    setBulkBusy(true);
+    onError(null);
+    try {
+      const supabase = createClient();
+      for (const r of targets) {
+        await updateSswInsurance(supabase, r.worker.id, {
+          ssw_insurance_request_no: no,
+          ssw_insurance_requested_on: bulkReqOn || null,
+        });
+        // 未完了の加入手続きのTODO（無ければ作る）を申込手続中にする
+        const open = r.todos.join && !r.todos.join.done ? r.todos.join : null;
+        const todoId = open ? open.id : (await ensureSswTodo(supabase, r.worker.id, SSW_JOIN_TODO_TITLE)).row?.id;
+        if (todoId && open?.status !== SSW_JOIN_APPLYING_STATUS) {
+          await updateTodo(supabase, todoId, { status: SSW_JOIN_APPLYING_STATUS });
+        }
+      }
+      setBulkReqNo("");
+      setPicked(new Set());
+      onSaved();
+    } catch (err) {
+      onError(dbErrorMessage(err, MIGRATION, "受付番号の登録に失敗しました"));
+      onSaved();
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
   // チェックした人を、申込サイトにアップロードする「特定技能名簿」（Excel）に書き込んでダウンロードする
   const exportFile = async () => {
     const targets = rows.filter((r) => picked.has(r.worker.id)).map(sswUploadRow);
@@ -675,6 +713,33 @@ export function SswJoinTable({
                 className="min-h-[36px] shrink-0 rounded-lg bg-brand px-3 text-xs font-bold text-brand-foreground disabled:opacity-50"
               >
                 まとめて変更
+              </button>
+            </span>
+          </label>
+          <label className="flex flex-col gap-0.5">
+            <span className="text-[11px] font-bold text-muted">受付番号（申込サイトの加入依頼検索）・加入依頼日</span>
+            <span className="flex gap-1.5">
+              <input
+                value={bulkReqNo}
+                onChange={(e) => setBulkReqNo(e.target.value)}
+                placeholder="R26023344"
+                className={`${CELL_INPUT} w-32`}
+                aria-label="チェックした人の受付番号"
+              />
+              <input
+                type="date"
+                value={bulkReqOn}
+                onChange={(e) => setBulkReqOn(e.target.value)}
+                className={CELL_INPUT}
+                aria-label="チェックした人の加入依頼日"
+              />
+              <button
+                type="button"
+                disabled={!bulkReqNo.trim() || bulkBusy}
+                onClick={() => void saveBulkRequest()}
+                className="min-h-[36px] shrink-0 rounded-lg bg-brand px-3 text-xs font-bold text-brand-foreground disabled:opacity-50"
+              >
+                登録して申込手続中にする
               </button>
             </span>
           </label>
