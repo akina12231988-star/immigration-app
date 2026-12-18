@@ -30,6 +30,7 @@ import {
   sswColumnOf,
   sswPermitInfo,
   sswApplyMaxMonths,
+  sswResidenceStatusLabel,
   isSswMonthsCapped,
   type SswPermitApplication,
   sswDeclineNote,
@@ -945,7 +946,11 @@ describe("保険料（加入タイプA・100％補償期間なし）", () => {
     expect(sswPremium(11)).toBe(8180);
     expect(sswPremium(1)).toBe(1480);
     expect(sswPremium(12)).toBe(8820);
-    expect(sswPremium(14)).toBeNull(); // 料金表に無い
+    expect(sswPremium(14)).toBe(9960);
+    expect(sswPremium(24)).toBe(15400);
+    expect(sswPremium(37)).toBe(22510);
+    expect(sswPremium(60)).toBe(35200);
+    expect(sswPremium(61)).toBeNull(); // 料金表に無い
     expect(sswPremium(null)).toBeNull();
     expect(sswPremiumTotal([8, 9, 10, 11, null])).toEqual({ total: 28660, counted: 4, unknown: 1 });
   });
@@ -982,5 +987,15 @@ describe("在留期間が2年以上の人は在留期限まで申し込む", () 
     expect(sswInsuranceMonths("2026-12-20", "2028-12-09", sswApplyMaxMonths("2年"))).toBe(24);
     expect(isSswMonthsCapped("2026-12-20", "2028-12-09", sswApplyMaxMonths("2年"))).toBe(false);
     expect(isSswMonthsCapped("2026-12-20", "2028-12-09")).toBe(true);
+  });
+});
+
+describe("sswResidenceStatusLabel（在留資格の表示）", () => {
+  it("特定技能1号かどうか", () => {
+    expect(sswResidenceStatusLabel("特定技能1号")).toEqual({ text: "特定技能1号", is1go: true });
+    expect(sswResidenceStatusLabel("特定技能１号")).toMatchObject({ is1go: true });
+    expect(sswResidenceStatusLabel("特定技能2号")).toMatchObject({ is1go: false });
+    expect(sswResidenceStatusLabel("特定活動（特定技能1号以降準備）")).toMatchObject({ is1go: false });
+    expect(sswResidenceStatusLabel("")).toEqual({ text: "在留資格 未登録", is1go: false });
   });
 });

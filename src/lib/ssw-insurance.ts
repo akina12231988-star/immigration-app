@@ -554,8 +554,9 @@ export function addMonthsDate(dateStr: string, months: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-// 保険料（加入タイプA・100％補償期間なし）。加入月数 → 円（利用者からもらった料金表。2026-12-01）。
-// 申込は12ヶ月まで（SSW_APPLY_MAX_MONTHS）。在留期間2年以上の人の13ヶ月以上は料金表に無い（画面は「料金表に未登録」）
+// 保険料（加入タイプA・100％補償期間なし）。加入月数 → 円。
+// 利用者からもらった「特定技能外国人総合保険 保険金額・保険料表」のAタイプ（治療費用100%補償期間なし）の列。
+// 1〜60ヶ月（2026-12-18 に13ヶ月以降を追加）
 export const SSW_PREMIUM_A: Record<number, number> = {
   1: 1480,
   2: 2040,
@@ -569,6 +570,54 @@ export const SSW_PREMIUM_A: Record<number, number> = {
   10: 7500,
   11: 8180,
   12: 8820,
+  13: 9330,
+  14: 9960,
+  15: 10480,
+  16: 10990,
+  17: 11520,
+  18: 12120,
+  19: 12690,
+  20: 13210,
+  21: 13740,
+  22: 14360,
+  23: 14960,
+  24: 15400,
+  25: 15940,
+  26: 16550,
+  27: 17070,
+  28: 17630,
+  29: 18130,
+  30: 18750,
+  31: 19250,
+  32: 19820,
+  33: 20400,
+  34: 21010,
+  35: 21520,
+  36: 22010,
+  37: 22510,
+  38: 23130,
+  39: 23700,
+  40: 24270,
+  41: 24700,
+  42: 25320,
+  43: 25890,
+  44: 26460,
+  45: 26970,
+  46: 27580,
+  47: 28070,
+  48: 28580,
+  49: 29150,
+  50: 29750,
+  51: 30330,
+  52: 30830,
+  53: 31330,
+  54: 31950,
+  55: 32520,
+  56: 33020,
+  57: 33580,
+  58: 34200,
+  59: 34630,
+  60: 35200,
 };
 export function sswPremium(months: number | null | undefined): number | null {
   return months ? (SSW_PREMIUM_A[months] ?? null) : null;
@@ -1055,6 +1104,13 @@ export interface SswPermitInfo {
 }
 
 const norm = (s: string | null | undefined) => (s ?? "").normalize("NFKC").replace(/[\s　]/g, "");
+
+// 在留資格の表示（加入の対象は特定技能1号の人。1号でない人は赤で目立たせる）
+export function sswResidenceStatusLabel(status: string | null | undefined): { text: string; is1go: boolean } {
+  const t = (status ?? "").trim();
+  if (!t) return { text: "在留資格 未登録", is1go: false };
+  return { text: t, is1go: norm(t).startsWith("特定技能1号") };
+}
 
 // その外国人の申請の記録（取下げを除く）から、特定技能1号の許可が下りているかを決める。
 //  ・許可が下りた申請のうちいちばん新しいものが、特定技能1号（変更・更新）なら ok
