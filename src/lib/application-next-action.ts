@@ -39,7 +39,13 @@ export type NextActionApp = Pick<
   | "isSelfApply"
   | "withdrawnOn"
 > &
-  Partial<Pick<Application, "method">>;
+  Partial<Pick<Application, "method" | "applicationContent">>;
+
+// 契約機関に関する届出（参考様式1の5・新たな契約の締結）が要る申請か。
+// 在留期間の更新許可は同じ所属機関のままなので、届出は要らない
+export function needsContractOrgNotice(app: Partial<Pick<Application, "applicationContent">>): boolean {
+  return (app.applicationContent ?? "") !== "在留期間の更新許可";
+}
 
 export interface NextActionCounts {
   extraOpen: number; // 追加資料の依頼のうち、まだ郵送していないもの
@@ -71,7 +77,9 @@ export function applicationNextAction(app: NextActionApp, counts: NextActionCoun
   if (app.status === "在留カード受領") {
     return {
       section: "receive",
-      text: "この申請は完了です。必要なら届出（1の5）の Excel、個人票の印刷、見積書の内容を確認します。",
+      text: needsContractOrgNotice(app)
+        ? "この申請は完了です。必要なら届出（1の5）の Excel、個人票の印刷、見積書の内容を確認します。"
+        : "この申請は完了です。必要なら個人票の印刷、見積書の内容を確認します。",
       done: true,
     };
   }
@@ -182,7 +190,9 @@ export function approvalSummary(app: NextActionApp): { text: string; warn: boole
 
 export function receiveSummary(app: NextActionApp): string {
   if (app.status === "在留カード受領") {
-    return `受領日 ${app.cardReceivedOn ?? "未入力"}・届出（1の5）の Excel を作れます`;
+    return needsContractOrgNotice(app)
+      ? `受領日 ${app.cardReceivedOn ?? "未入力"}・届出（1の5）の Excel を作れます`
+      : `受領日 ${app.cardReceivedOn ?? "未入力"}`;
   }
   if (isApproved(app)) return "在留カードを受け取ったら「受け取った（完了）」を押します";
   return "許可情報を保存すると開けます";

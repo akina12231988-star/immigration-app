@@ -34,6 +34,7 @@ import {
   extraWarn,
   lineSummary,
   receiveSummary,
+  needsContractOrgNotice,
 } from "@/lib/application-next-action";
 import { generateLineReport } from "@/lib/line-report";
 import { isExpiryAlert, todayStr, transitionEndDate, formatMonthDay } from "@/lib/application-alerts";
@@ -763,7 +764,7 @@ export function ApplicationDetail({ id }: { id: string }) {
         {!withdrawn && (
           <DetailSection
             id="section-receive"
-            title="在留カードの受領・届出（1の5）"
+            title={needsContractOrgNotice(app) ? "在留カードの受領・届出（1の5）" : "在留カードの受領"}
             summary={receiveSummary(app)}
             open={next.section === "receive"}
           >
@@ -832,11 +833,13 @@ export function ApplicationDetail({ id }: { id: string }) {
                 </div>
                 {/* 特定技能2号・特定活動（2号移行準備）への資格変更: 1号の支援委託契約が終わるので随時報告書を案内する */}
                 {app.workerId && <SupportEndGuide app={app} />}
-                {app.workerId ? (
-                  <ContractOrgFormSection app={app} />
-                ) : (
-                  <p className="text-xs text-muted">外国人の登録とひも付いていないため、届出の Excel は作れません。</p>
-                )}
+                {/* 在留期間の更新許可は同じ所属機関のままなので、契約機関に関する届出（1の5）は出さない */}
+                {needsContractOrgNotice(app) &&
+                  (app.workerId ? (
+                    <ContractOrgFormSection app={app} />
+                  ) : (
+                    <p className="text-xs text-muted">外国人の登録とひも付いていないため、届出の Excel は作れません。</p>
+                  ))}
               </div>
             )}
           </DetailSection>
