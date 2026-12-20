@@ -1,11 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronDown, ChevronUp, Plus, Printer, RotateCcw, X } from "lucide-react";
+import { ChevronDown, ChevronUp, GripVertical, Plus, Printer, RotateCcw, X } from "lucide-react";
 import { BackButton } from "@/components/BackButton";
 import { rosterJpDate } from "@/lib/roster";
 import {
   addIndexItem,
+  dragIndexItem,
   isPaperHandover,
   moveIndexItem,
   onboardingIndexFileName,
@@ -49,6 +50,9 @@ export function OnboardingIndexSheet({
 
   // 目次の行（自動の内容から始めて、この画面で足し引きする）
   const [rows, setRows] = useState<OnboardingIndexItem[]>(items);
+  // ドラッグで並べ替え中の行と、つまみを押した行
+  const [dragKey, setDragKey] = useState<string | null>(null);
+  const [armedKey, setArmedKey] = useState<string | null>(null);
   const edited = rows !== items;
   const inputCls =
     "min-h-[36px] rounded-lg border border-border bg-background px-2 text-sm focus:border-brand focus:outline-none";
@@ -96,10 +100,10 @@ export function OnboardingIndexSheet({
             </button>
           </div>
 
-          {/* 目次の項目の編集（印刷されない）。番号の右に上下・消すのボタン、その右に書類名と備考 */}
+          {/* 目次の項目の編集（印刷されない）。左のつまみでドラッグして並べ替え、番号の右に上下・消すのボタン、その右に書類名と備考 */}
           <div className="max-w-3xl rounded-xl border border-border bg-surface/60 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs font-bold text-muted">目次の項目（印刷の前にここで足し引きできます。保存はされません）</p>
+              <p className="text-xs font-bold text-muted">目次の項目（印刷の前にここで足し引きできます。左の ⋮⋮ をつまんでドラッグすると並べ替えられます。保存はされません）</p>
               {edited && (
                 <button
                   type="button"
@@ -113,7 +117,44 @@ export function OnboardingIndexSheet({
             </div>
             <ul className="mt-2 space-y-1.5">
               {rows.map((r, i) => (
-                <li key={r.key} className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap">
+                <li
+                  key={r.key}
+                  // 左のつまみ（⋮⋮）を押したときだけドラッグできる（書類名・備考の文字を選べるように）
+                  draggable={armedKey === r.key}
+                  onDragStart={(e) => {
+                    setDragKey(r.key);
+                    e.dataTransfer.effectAllowed = "move";
+                    e.dataTransfer.setData("text/plain", r.key);
+                  }}
+                  onDragOver={(e) => {
+                    if (!dragKey) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                    if (dragKey !== r.key) {
+                      // ドラッグ中はその場で並びを入れ替えて、落とす位置が見えるようにする
+                      setRows((cur) => dragIndexItem(cur, dragKey, r.key));
+                    }
+                  }}
+                  onDrop={(e) => e.preventDefault()}
+                  onDragEnd={() => {
+                    setDragKey(null);
+                    setArmedKey(null);
+                  }}
+                  className={`flex flex-wrap items-center gap-1.5 rounded-lg sm:flex-nowrap ${
+                    dragKey === r.key ? "bg-brand/10 opacity-60" : ""
+                  }`}
+                >
+                  <span
+                    onPointerDown={() => setArmedKey(r.key)}
+                    onPointerUp={() => {
+                      if (!dragKey) setArmedKey(null);
+                    }}
+                    title="つまんでドラッグすると並べ替えられます"
+                    aria-hidden
+                    className="flex h-9 w-6 shrink-0 cursor-grab items-center justify-center text-muted hover:text-foreground active:cursor-grabbing"
+                  >
+                    <GripVertical size={16} />
+                  </span>
                   <span className="w-7 shrink-0 text-center text-sm font-bold tabular-nums text-muted">{r.num}</span>
                   <span className="flex shrink-0 gap-1">
                     <button
