@@ -8,6 +8,7 @@ import {
   grantMissing,
   lineSummary,
   receiveSummary,
+  needsContractOrgNotice,
   type NextActionApp,
 } from "./application-next-action";
 
@@ -155,5 +156,11 @@ describe("折りたたみの要約", () => {
     expect(receiveSummary({ ...base, status: "在留カード受領", cardReceivedOn: "2026-10-01" })).toBe(
       "受領日 2026-10-01・届出（1の5）の Excel を作れます",
     );
+    // 在留期間の更新許可は届出（1の5）が要らない
+    expect(
+      receiveSummary({ ...base, status: "在留カード受領", cardReceivedOn: "2026-10-01", applicationContent: "在留期間の更新許可" }),
+    ).toBe("受領日 2026-10-01");
+    expect(needsContractOrgNotice({ applicationContent: "在留期間の更新許可" })).toBe(false);
+    expect(needsContractOrgNotice({ applicationContent: "在留資格の変更許可" })).toBe(true);
   });
 });
