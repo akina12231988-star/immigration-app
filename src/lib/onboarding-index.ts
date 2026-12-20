@@ -106,6 +106,17 @@ export function updateIndexItem(
 }
 
 // 行を上下に動かす（端ではそのまま）
+// ドラッグで並べ替え: key の行を、toKey の行の位置へ動かす（下へ動かすときは toKey の後ろ、上へは前）
+export function dragIndexItem(rows: OnboardingIndexItem[], key: string, toKey: string): OnboardingIndexItem[] {
+  const from = rows.findIndex((r) => r.key === key);
+  const to = rows.findIndex((r) => r.key === toKey);
+  if (from < 0 || to < 0 || from === to) return rows;
+  const next = [...rows];
+  const [item] = next.splice(from, 1);
+  next.splice(to, 0, item);
+  return renumberIndexItems(next);
+}
+
 export function moveIndexItem(rows: OnboardingIndexItem[], key: string, dir: -1 | 1): OnboardingIndexItem[] {
   const i = rows.findIndex((r) => r.key === key);
   const j = i + dir;

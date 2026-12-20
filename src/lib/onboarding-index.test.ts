@@ -4,6 +4,7 @@ import {
   attachesFuyokojo,
   isPaperHandover,
   moveIndexItem,
+  dragIndexItem,
   onboardingIndexFileName,
   onboardingIndexItems,
   removeIndexItem,
@@ -104,6 +105,17 @@ describe("目次の行の足し引き", () => {
     expect(once[once.length - 1]).toEqual({ key: "custom-1", num: base.length + 1, label: "", note: "" });
     const twice = addIndexItem(once, "健康診断書", "会社の指定");
     expect(twice[twice.length - 1]).toEqual({ key: "custom-2", num: base.length + 2, label: "健康診断書", note: "会社の指定" });
+  });
+
+  it("ドラッグで別の行の位置へ動かし、番号を振り直す", () => {
+    const last = base[base.length - 1].key;
+    const down = dragIndexItem(base, base[0].key, last);
+    expect(down[down.length - 1].key).toBe(base[0].key);
+    expect(down[0].key).toBe(base[1].key);
+    expect(down.map((r) => r.num)).toEqual(down.map((_, i) => i + 1));
+    const up = dragIndexItem(base, last, base[0].key);
+    expect(up[0].key).toBe(last);
+    expect(dragIndexItem(base, base[0].key, base[0].key)).toBe(base);
   });
 
   it("消すと番号を振り直す", () => {
