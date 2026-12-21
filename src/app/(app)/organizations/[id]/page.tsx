@@ -91,7 +91,7 @@ export default async function OrganizationDetailPage({
           />
         }
         // 特定技能２号の指導体制（誰が誰を指導するか・あと何人受け入れられるか）
-        ssw2={<OrgSsw2Instruction organizationId={id} duties={ssw2DutiesOf(organization)} canEdit />}
+        ssw2={<OrgSsw2Instruction organizationId={id} organizationName={organization.name} duties={ssw2DutiesOf(organization)} canEdit />}
         // 会社との連絡の記録（連絡があった日・方法・内容・対応した人）
         contacts={<OrganizationContacts organizationId={id} canEdit />}
       />
