@@ -73,19 +73,19 @@ describe("ssw2RosterSheets", () => {
       baseDate: "2026-12-21",
       rows: [
         { worker: worker({ id: "b", name: "B", employment_start: "2024-01-10" }), state: { kind: "external", by: "NGUYEN VAN AN", birth: "1990-04-12", nationality: "ベトナム" } },
-        { worker: worker({ id: "a", name: "A", employment_start: "2023-06-01" }), state: { kind: "instructee", by: "VONG" } },
+        { worker: worker({ id: "a", name: "A", employment_start: "2023-06-01" }), state: { kind: "instructee", by: "VONG", byKind: "holder" } },
         { worker: worker({ id: "c", name: "C" }), state: { kind: "free" } },
       ],
       groups: [
-        { name: "NGUYEN VAN AN", kind: "支援対象外（所属機関から聞き取り）", birth: "1990-04-12", nationality: "ベトナム", targets: ["B"], note: "電話" },
+        { name: "NGUYEN VAN AN", kind: "特定技能２号（アプリに登録なし・所属機関から聞き取り）", birth: "1990-04-12", nationality: "ベトナム", targets: ["B"], note: "電話" },
       ],
     });
     const body = roster.rows.slice(4);
     expect(body.map((r) => r[1])).toEqual(["A", "B", "C"]);
-    expect(body[0].slice(13)).toEqual(["指導対象者", "VONG", "当社で支援", "", ""]);
-    expect(body[1].slice(13)).toEqual(["指導対象者", "NGUYEN VAN AN", "支援対象外（所属機関から聞き取り）", "1990-04-12・ベトナム", ""]);
+    expect(body[0].slice(13)).toEqual(["指導対象者", "VONG", "特定技能２号（アプリに登録あり）", "", ""]);
+    expect(body[1].slice(13)).toEqual(["指導対象者", "NGUYEN VAN AN", "特定技能２号（アプリに登録なし・所属機関から聞き取り）", "1990-04-12・ベトナム", ""]);
     expect(body[2][13]).toBe("空き（対象者にできます）");
-    expect(groups.rows[4]).toEqual([1, "NGUYEN VAN AN", "支援対象外（所属機関から聞き取り）", "1990-04-12", "ベトナム", 1, "B", "電話"]);
+    expect(groups.rows[4]).toEqual([1, "NGUYEN VAN AN", "特定技能２号（アプリに登録なし・所属機関から聞き取り）", "1990-04-12", "ベトナム", 1, "B", "電話"]);
   });
 
   it("状況の表示とファイル名", () => {
