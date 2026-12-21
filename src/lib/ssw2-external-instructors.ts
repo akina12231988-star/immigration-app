@@ -167,10 +167,11 @@ function rosterCells(w: Ssw2RosterWorker, s: Ssw2MemberState, index: number, not
 // ２号の方ごとの指導対象者（２枚目のシート）
 export interface Ssw2InstructorGroup {
   name: string;
+  employee_code: string; // 社員コード（アプリに登録のある人）
   kind: string; // SSW2_INSTRUCTOR_KIND のどれか
   birth: string;
   nationality: string;
-  targets: string[]; // 指導対象者の氏名
+  targets: { name: string; employee_code: string }[]; // 指導対象者
   note: string;
 }
 
@@ -195,24 +196,24 @@ export function ssw2RosterSheets(input: {
   };
   const groupRows: CellValue[][] = [];
   input.groups.forEach((g, i) => {
-    const targets = g.targets.length > 0 ? g.targets : ["（まだ登録されていません）"];
+    const targets = g.targets.length > 0 ? g.targets : [{ name: "（まだ登録されていません）", employee_code: "" }];
     targets.forEach((t, j) => {
       groupRows.push(
         j === 0
-          ? [i + 1, g.name, g.kind, g.birth, g.nationality, j + 1, t, g.note]
-          : ["", "", "", "", "", j + 1, t, ""],
+          ? [i + 1, g.name, g.employee_code, g.kind, g.birth, g.nationality, j + 1, t.name, t.employee_code, g.note]
+          : ["", "", "", "", "", "", j + 1, t.name, t.employee_code, ""],
       );
     });
   });
   const groups: SheetSpec = {
     name: "２号の方ごとの指導対象者",
     headerRows: 1,
-    columnWidths: [5, 26, 30, 12, 12, 5, 26, 36],
+    columnWidths: [5, 26, 10, 30, 12, 12, 5, 34, 10, 36],
     rows: [
       [`２号の方ごとの指導対象者（${input.orgName}）`],
       ["基準日", input.baseDate],
       [],
-      ["No.", "２号の方", "区分", "生年月日", "国籍", "", "指導対象者", "メモ"],
+      ["No.", "２号の方", "社員コード", "区分", "生年月日", "国籍", "", "指導対象者", "社員コード", "メモ"],
       ...groupRows,
     ],
   };
