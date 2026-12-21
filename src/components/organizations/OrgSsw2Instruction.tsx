@@ -37,6 +37,7 @@ import {
   externalTakenMap,
   isSsw1SpecialExtension,
   retiredTargetText,
+  SSW2_INSTRUCTOR_KIND,
   SSW2_PLEDGE_EXEMPT_NOTE,
   type Ssw2Release,
   ssw2RosterFileName,
@@ -307,7 +308,10 @@ export function OrgSsw2Instruction({
     if (allApplicantIds.has(w.id)) return { kind: "applicant", elsewhere: orgIdOf(w.id) !== organizationId };
     if (isSsw2Holder(w.residence_status)) return { kind: "holder" };
     const by = takenBy.get(w.id);
-    if (by) return { kind: "instructee", by };
+    if (by) {
+      const applicantId = links.find((l) => l.targetWorkerId === w.id)?.applicantId ?? "";
+      return { kind: "instructee", by, byKind: allApplicantIds.has(applicantId) ? "applicant" : "holder" };
+    }
     const ext = extTaken.get(w.id);
     if (ext) return { kind: "external", by: ext.name, birth: ext.birth ?? "", nationality: ext.nationality };
     return { kind: "free" };
@@ -399,7 +403,7 @@ export function OrgSsw2Instruction({
       const gone = retiredOf({ workerId: id });
       return {
         name: workerById.get(id)?.name ?? mine[0]?.applicantName ?? "（不明）",
-        kind: "当社で支援" as const,
+        kind: allApplicantIds.has(id) ? SSW2_INSTRUCTOR_KIND.applicant : SSW2_INSTRUCTOR_KIND.holder,
         birth: "",
         nationality: "",
         targets: [...mine.map((l) => l.targetName || "（氏名未入力）"), ...gone.map((g) => `${g}で外れました`)],
@@ -411,7 +415,7 @@ export function OrgSsw2Instruction({
   for (const e of orgExternals) {
     rosterGroups.push({
       name: e.name,
-      kind: "支援対象外（所属機関から聞き取り）",
+      kind: SSW2_INSTRUCTOR_KIND.external,
       birth: e.birth ?? "",
       nationality: e.nationality,
       targets: [

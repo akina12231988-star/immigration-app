@@ -23,6 +23,17 @@ export type Ssw2ExternalInstructorInput = Pick<
   "organization_id" | "name" | "birth" | "nationality" | "target_worker_ids" | "note"
 >;
 
+// 指導する２号の方の区分（エクセルの「区分」「その方の区分」）。
+// 特定技能２号の人は支援の対象外なので「当社で支援」とは書かない。
+//   applicant … まだ１号で、２号の申請準備をしている人
+//   holder    … すでに特定技能２号で、アプリに登録のある人
+//   external  … アプリに登録の無い２号の方（所属機関から聞き取り）
+export const SSW2_INSTRUCTOR_KIND = {
+  applicant: "２号の申請準備中",
+  holder: "特定技能２号（アプリに登録あり）",
+  external: "特定技能２号（アプリに登録なし・所属機関から聞き取り）",
+} as const;
+
 // 画面やエクセルに出す「○○さん（支援対象外）」
 export function externalInstructorLabel(name: string): string {
   return `${name.trim() || "（氏名未入力）"}（支援対象外）`;
@@ -67,7 +78,7 @@ export interface Ssw2RosterWorker {
 export type Ssw2MemberState =
   | { kind: "holder" } // すでに特定技能２号（指導する側）
   | { kind: "applicant"; elsewhere: boolean } // ２号の申請準備中
-  | { kind: "instructee"; by: string } // 当社で支援している２号（申請者）の指導対象者
+  | { kind: "instructee"; by: string; byKind: "applicant" | "holder" } // アプリに登録のある２号の方（申請準備中の人を含む）の指導対象者
   | { kind: "external"; by: string; birth: string; nationality: string } // 支援対象外の２号の方の指導対象者
   | { kind: "free" }; // 空き
 
@@ -124,7 +135,11 @@ export function sortSsw2RosterRows<T extends { worker: Ssw2RosterWorker }>(rows:
 function rosterCells(w: Ssw2RosterWorker, s: Ssw2MemberState, index: number, note: string): CellValue[] {
   const by = s.kind === "instructee" || s.kind === "external" ? s.by : "";
   const kindText =
-    s.kind === "instructee" ? "当社で支援" : s.kind === "external" ? "支援対象外（所属機関から聞き取り）" : "";
+    s.kind === "instructee"
+      ? SSW2_INSTRUCTOR_KIND[s.byKind]
+      : s.kind === "external"
+        ? SSW2_INSTRUCTOR_KIND.external
+        : "";
   const extra =
     s.kind === "external" ? [s.birth, s.nationality].filter((x) => x.trim()).join("・") : "";
   return [
@@ -152,7 +167,7 @@ function rosterCells(w: Ssw2RosterWorker, s: Ssw2MemberState, index: number, not
 // ２号の方ごとの指導対象者（２枚目のシート）
 export interface Ssw2InstructorGroup {
   name: string;
-  kind: "当社で支援" | "支援対象外（所属機関から聞き取り）";
+  kind: string; // SSW2_INSTRUCTOR_KIND のどれか
   birth: string;
   nationality: string;
   targets: string[]; // 指導対象者の氏名
