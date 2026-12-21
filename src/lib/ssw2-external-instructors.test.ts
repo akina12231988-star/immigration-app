@@ -3,6 +3,8 @@ import {
   externalInstructorMissing,
   externalTakenMap,
   SSW2_PLEDGE_EXEMPT_NOTE,
+  isSsw1SpecialExtension,
+  retiredTargetText,
   ssw2ReleaseMessage,
   ssw2RosterFileName,
   ssw2RosterSheets,
@@ -80,9 +82,9 @@ describe("ssw2RosterSheets", () => {
     });
     const body = roster.rows.slice(4);
     expect(body.map((r) => r[1])).toEqual(["A", "B", "C"]);
-    expect(body[0].slice(12)).toEqual(["指導対象者", "VONG", "当社で支援", "", ""]);
-    expect(body[1].slice(12)).toEqual(["指導対象者", "NGUYEN VAN AN", "支援対象外（所属機関から聞き取り）", "1990-04-12・ベトナム", ""]);
-    expect(body[2][12]).toBe("空き（対象者にできます）");
+    expect(body[0].slice(13)).toEqual(["指導対象者", "VONG", "当社で支援", "", ""]);
+    expect(body[1].slice(13)).toEqual(["指導対象者", "NGUYEN VAN AN", "支援対象外（所属機関から聞き取り）", "1990-04-12・ベトナム", ""]);
+    expect(body[2][13]).toBe("空き（対象者にできます）");
     expect(groups.rows[4]).toEqual([1, "NGUYEN VAN AN", "支援対象外（所属機関から聞き取り）", "1990-04-12", "ベトナム", 1, "B", "電話"]);
   });
 
@@ -101,8 +103,8 @@ describe("1-32号がいらなかった２号の方の備考", () => {
       rows: [{ worker: worker({ id: "t", name: "T" }), state: { kind: "holder" }, note: SSW2_PLEDGE_EXEMPT_NOTE }],
       groups: [],
     });
-    expect(roster.rows[3][16]).toBe("備考");
-    expect(roster.rows[4][16]).toBe(
+    expect(roster.rows[3][17]).toBe("備考");
+    expect(roster.rows[4][17]).toBe(
       "特定技能２号取得の際には必要なかったので、指導対象者は入りませんが更新の際には指導対象者がいります。",
     );
   });
@@ -120,5 +122,37 @@ describe("ssw2ReleaseMessage", () => {
       "SOKさんが指導していたLIMさん・KEOさんを、特定技能２号の指導対象から外しました。\nCHEAさんを、VONGさんの特定技能２号の指導対象から外しました。",
     );
     expect(ssw2ReleaseMessage([])).toBe("");
+  });
+});
+
+describe("isSsw1SpecialExtension（特例延長者）", () => {
+  const h = (start: string, end: string | null) => ({
+    id: start,
+    visa: "特定技能1号" as const,
+    start,
+    end,
+    org: "",
+    role: "",
+    note: "",
+  });
+  it("特定技能1号で通算5年に達していれば特例延長者", () => {
+    expect(isSsw1SpecialExtension("特定技能1号", [h("2020-04-01", null)], "2027-04-01", "2026-12-21")).toBe(true);
+  });
+  it("在留期限が5年に届く日より後なら特例延長者", () => {
+    expect(isSsw1SpecialExtension("特定技能１号", [h("2022-01-01", null)], "2027-06-01", "2026-12-21")).toBe(true);
+  });
+  it("5年に届かず、在留期限も5年の内なら違う", () => {
+    expect(isSsw1SpecialExtension("特定技能1号", [h("2023-01-01", null)], "2027-01-01", "2026-12-21")).toBe(false);
+  });
+  it("２号・職歴の無い人は判定しない", () => {
+    expect(isSsw1SpecialExtension("特定技能2号", [h("2020-04-01", null)], "2029-04-01", "2026-12-21")).toBe(false);
+    expect(isSsw1SpecialExtension("特定技能1号", [], "2029-04-01", "2026-12-21")).toBe(false);
+  });
+});
+
+describe("retiredTargetText", () => {
+  it("退職日を添える", () => {
+    expect(retiredTargetText("LIM", "2026-12-10")).toBe("LIM（2026-12-10 退職）");
+    expect(retiredTargetText("LIM", null)).toBe("LIM（退職）");
   });
 });

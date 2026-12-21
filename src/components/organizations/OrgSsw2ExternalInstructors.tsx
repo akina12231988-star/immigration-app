@@ -34,6 +34,7 @@ export function OrgSsw2ExternalInstructors({
   onChange,
   canEdit,
   loadError,
+  retiredOf,
 }: {
   organizationId: string;
   members: { id: string; name: string }[]; // この機関の在籍者（名前を出すため）
@@ -43,6 +44,7 @@ export function OrgSsw2ExternalInstructors({
   onChange: (next: Ssw2ExternalInstructor[]) => void;
   canEdit: boolean;
   loadError: string | null;
+  retiredOf?: (externalId: string) => string[]; // 退職で外れた指導対象者「LIM（2026-12-10 退職）」
 }) {
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -167,6 +169,12 @@ export function OrgSsw2ExternalInstructors({
                 </span>
               ))}
               {e.note && <span className="text-muted">メモ：{e.note}</span>}
+              {(retiredOf?.(e.id) ?? []).length > 0 && (
+                <span className="basis-full text-muted">
+                  <span className="font-bold">退職で外れた指導対象者：</span>
+                  {(retiredOf?.(e.id) ?? []).join("・")}
+                </span>
+              )}
               {canEdit && (
                 <span className="ml-auto flex items-center gap-1">
                   <button

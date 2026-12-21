@@ -28,13 +28,17 @@ import {
   fetchSsw2PrepWorkerIds,
   listSsw2ExternalInstructors,
   listSsw2InstructionLinks,
+  listSsw2InstructionReleases,
   listSsw2RosterWorkers,
   type Ssw2InstructionLink,
 } from "@/lib/supabase/queries/ssw2-instructees";
 import {
   externalInstructorLabel,
   externalTakenMap,
+  isSsw1SpecialExtension,
+  retiredTargetText,
   SSW2_PLEDGE_EXEMPT_NOTE,
+  type Ssw2Release,
   ssw2RosterFileName,
   ssw2RosterSheets,
   type Ssw2ExternalInstructor,
@@ -43,7 +47,13 @@ import {
   type Ssw2RosterWorker,
 } from "@/lib/ssw2-external-instructors";
 import { employmentStartForOrg } from "@/lib/monthly-billing";
-import { buildXlsx, downloadBlob } from "@/lib/xlsx-export";
+import { buildXlsx, downloadBlob, type SheetSpec } from "@/lib/xlsx-export";
+import { toCalcHistory } from "@/lib/supabase/queries/histories";
+import type { WorkHistoryRow } from "@/types/db";
+import type { WorkHistory } from "@/types/ssw";
+
+// この画面で読む外国人の項目
+type Ssw2Worker = InstructeeCandidateWorker & { ssw2_pledge_exempt?: boolean; leaving_on?: string | null };
 import { OrgSsw2ExternalInstructors } from "@/components/organizations/OrgSsw2ExternalInstructors";
 
 // 所属機関の画面に出す「特定技能２号の指導体制」。
@@ -117,7 +127,13 @@ export function OrgSsw2Instruction({
     return () => window.removeEventListener("beforeunload", warn);
   }, [pageEdit, editing, dirty]);
 
-  const [workers, setWorkers] = useState<InstructeeCandidateWorker[]>([]);
+  const [workers, setWorkers] = useState<Ssw2Worker[]>([]);
+  // 退職で外した記録（0252）
+  const [releases, setReleases] = useState<Ssw2Release[]>([]);
+  // 在籍名簿（エクセルと画面の表）に出す項目と、特例延長の判定に使う職歴
+  const [rosterRaw, setRosterRaw] = useState<Map<string, Record<string, unknown>>>(new Map());
+  const [histories, setHistories] = useState<Map<string, WorkHistory[]>>(new Map());
+  const [rosterError, setRosterError] = useState<string | null>(null);
   const [rawLinks, setLinks] = useState<Ssw2InstructionLink[]>([]);
   // 申請種別が「特定技能2号申請準備中」の申請準備がある人（申請準備の画面と同じ判定に使う）
   const [ssw2PrepIds, setSsw2PrepIds] = useState<Set<string>>(new Set());
@@ -159,12 +175,14 @@ export function OrgSsw2Instruction({
       // 1-32号がいらなかった印（0251）が無い古いDBでも開けるよう、無ければ外して読み直す
       (async () => {
         const cols =
-          "id, name, status, field, residence_status, residence_card_no, current_situation, current_organization_id, application_prep_organization_id";
+          "id, name, status, field, residence_status, residence_card_no, current_situation, current_organization_id, application_prep_organization_id, leaving_on";
         const first = await supabase.from("workers").select(`${cols}, ssw2_pledge_exempt`);
         if (!first.error) return { res: first, exemptReady: true };
         return { res: await supabase.from("workers").select(cols), exemptReady: false };
       })(),
       // 0250 が未適用のときは、欄の中にだけ知らせてほかは出す
+      // 退職で外した記録（0252。未適用なら空）
+      listSsw2InstructionReleases(supabase),
       listSsw2ExternalInstructors(supabase, { strict: true }).catch((err) => {
         if (!cancelled)
           setExtError(
@@ -173,13 +191,14 @@ export function OrgSsw2Instruction({
         return [] as Ssw2ExternalInstructor[];
       }),
     ])
-      .then(([linkRows, prepIds, { res, exemptReady: ready }, extRows]) => {
+      .then(([linkRows, prepIds, { res, exemptReady: ready }, releaseRows, extRows]) => {
         if (cancelled) return;
+        setReleases(releaseRows);
         setExternals(extRows);
         setExemptReady(ready);
         setLinks(linkRows);
         setSsw2PrepIds(prepIds);
-        const ws = (res.data as (InstructeeCandidateWorker & { ssw2_pledge_exempt?: boolean })[] | null) ?? [];
+        const ws = (res.data as Ssw2Worker[] | null) ?? [];
         setWorkers(ws);
         setExempt(new Set(ws.filter((w) => w.ssw2_pledge_exempt).map((w) => w.id)));
         setLoaded(true);
@@ -193,6 +212,39 @@ export function OrgSsw2Instruction({
       cancelled = true;
     };
   }, [organizationId]);
+
+  // 在籍者の名簿の項目と職歴は、在籍者が決まってから読む
+  const memberKey = workers
+    .filter((w) => w.current_organization_id === organizationId && w.status !== "退職")
+    .map((w) => w.id)
+    .join(",");
+  useEffect(() => {
+    if (!memberKey) return;
+    let cancelled = false;
+    const supabase = createClient();
+    const ids = memberKey.split(",");
+    Promise.all([
+      listSsw2RosterWorkers(supabase, ids),
+      supabase.from("work_histories").select("*").in("worker_id", ids),
+    ])
+      .then(([raw, hs]) => {
+        if (cancelled) return;
+        setRosterRaw(new Map(raw.map((r) => [String(r.id), r])));
+        const m = new Map<string, WorkHistory[]>();
+        for (const h of (hs.data as (WorkHistoryRow & { worker_id: string })[] | null) ?? []) {
+          const list = m.get(h.worker_id) ?? [];
+          list.push(toCalcHistory(h));
+          m.set(h.worker_id, list);
+        }
+        setHistories(m);
+      })
+      .catch((err) => {
+        if (!cancelled) setRosterError(errorMessage(err, "在籍名簿の項目を読み込めませんでした"));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [memberKey]);
 
   // 退職した人のつながりは数えない（退職の届出を保存したときに消しているが、
   // ステータスを手で「退職」にしたときなど、消えていない分もここで外す）
@@ -261,71 +313,116 @@ export function OrgSsw2Instruction({
     return { kind: "free" };
   };
 
-  // 在籍名簿（２号の指導担当つき）をエクセルで出す
+  // 退職した人の名前と退職日（「LIM（2026-12-10 退職）」の表示に使う）
+  // 0252 の記録に加え、ステータスを手で「退職」にしてまだつながりが残っている分も出す
+  const retiredOf = (instructor: { workerId?: string; externalId?: string }): string[] => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const r of releases) {
+      if (r.reason !== "target") continue;
+      const hit = instructor.workerId
+        ? r.instructor_worker_id === instructor.workerId
+        : r.external_instructor_id === instructor.externalId;
+      if (!hit) continue;
+      const key = r.target_worker_id ?? r.target_name;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(retiredTargetText(r.target_name, r.left_on));
+    }
+    if (instructor.workerId) {
+      for (const l of rawLinks) {
+        if (l.applicantId !== instructor.workerId || !l.targetWorkerId || !retired.has(l.targetWorkerId)) continue;
+        if (seen.has(l.targetWorkerId)) continue;
+        seen.add(l.targetWorkerId);
+        out.push(retiredTargetText(l.targetName, workerById.get(l.targetWorkerId)?.leaving_on ?? null));
+      }
+    }
+    return out;
+  };
+
+  const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
+  const specialExtension = (w: Ssw2Worker): boolean =>
+    isSsw1SpecialExtension(
+      w.residence_status,
+      histories.get(w.id) ?? [],
+      String(rosterRaw.get(w.id)?.residence_expiry_date ?? "") || null,
+      today,
+    );
+
+  // 在籍名簿（２号の指導担当つき）。画面の表とエクセルで同じものを使う
+  const str = (v: unknown) => (v == null ? "" : String(v));
+  const rosterRows = members.map((w) => {
+    const r = rosterRaw.get(w.id) ?? {};
+    const worker: Ssw2RosterWorker = {
+      id: w.id,
+      name: w.name,
+      kana: str(r.kana),
+      employee_code: str(r.employee_code),
+      nationality: str(r.nationality),
+      gender: str(r.gender),
+      birth: str(r.birth),
+      residence_status: str(r.residence_status ?? w.residence_status),
+      residence_card_no: str(r.residence_card_no ?? w.residence_card_no),
+      employment_start: employmentStartForOrg(
+        {
+          employment_start_on: (r.employment_start_on as string | null) ?? null,
+          org_employment_starts: r.org_employment_starts as never,
+        },
+        organizationId,
+      ),
+      residence_expiry_date: str(r.residence_expiry_date),
+      assigned_office: str(r.assigned_office),
+      special_extension: specialExtension(w),
+    };
+    const st = stateOf(w);
+    return {
+      worker,
+      state: st,
+      note: st.kind === "holder" && exempt.has(w.id) ? SSW2_PLEDGE_EXEMPT_NOTE : "",
+    };
+  });
+  // ２号の方ごと: この機関で申請する人・この機関の在籍者を指導している人・退職で外れた人がいる人と、支援対象外の方
+  const memberIds = new Set(members.map((w) => w.id));
+  const instructorIdsHere = new Set<string>(applicants.map((a) => a.workerId));
+  for (const l of links) if (l.targetWorkerId && memberIds.has(l.targetWorkerId)) instructorIdsHere.add(l.applicantId);
+  for (const w of members) if (isSsw2Holder(w.residence_status)) instructorIdsHere.add(w.id);
+  const rosterGroups: Ssw2InstructorGroup[] = [...instructorIdsHere]
+    .map((id) => {
+      const mine = links.filter((l) => l.applicantId === id);
+      const gone = retiredOf({ workerId: id });
+      return {
+        name: workerById.get(id)?.name ?? mine[0]?.applicantName ?? "（不明）",
+        kind: "当社で支援" as const,
+        birth: "",
+        nationality: "",
+        targets: [...mine.map((l) => l.targetName || "（氏名未入力）"), ...gone.map((g) => `${g}で外れました`)],
+        note: exempt.has(id) ? SSW2_PLEDGE_EXEMPT_NOTE : "",
+      };
+    })
+    // 指導対象者も備考も無い２号の人は載せない
+    .filter((g) => g.targets.length > 0 || g.note);
+  for (const e of orgExternals) {
+    rosterGroups.push({
+      name: e.name,
+      kind: "支援対象外（所属機関から聞き取り）",
+      birth: e.birth ?? "",
+      nationality: e.nationality,
+      targets: [
+        ...(e.target_worker_ids ?? []).map((id) => workerById.get(id)?.name ?? "（不明）"),
+        ...retiredOf({ externalId: e.id }).map((g) => `${g}で外れました`),
+      ],
+      note: e.note,
+    });
+  }
+  const orgName = organizationName || "所属機関";
+  const sheets = ssw2RosterSheets({ orgName, baseDate: today, rows: rosterRows, groups: rosterGroups });
+
+  // 在籍名簿（２号の指導担当つき）をエクセルで出す（画面の表と同じ中身）
   const exportRoster = async () => {
     setExporting(true);
     setExportError(null);
     try {
-      const raw = await listSsw2RosterWorkers(createClient(), members.map((w) => w.id));
-      const byId = new Map(raw.map((r) => [String(r.id), r]));
-      const str = (v: unknown) => (v == null ? "" : String(v));
-      const rows = members.map((w) => {
-        const r = byId.get(w.id) ?? {};
-        const worker: Ssw2RosterWorker = {
-          id: w.id,
-          name: w.name,
-          kana: str(r.kana),
-          employee_code: str(r.employee_code),
-          nationality: str(r.nationality),
-          gender: str(r.gender),
-          birth: str(r.birth),
-          residence_status: str(r.residence_status ?? w.residence_status),
-          residence_card_no: str(r.residence_card_no ?? w.residence_card_no),
-          employment_start: employmentStartForOrg(
-            {
-              employment_start_on: (r.employment_start_on as string | null) ?? null,
-              org_employment_starts: r.org_employment_starts as never,
-            },
-            organizationId,
-          ),
-          residence_expiry_date: str(r.residence_expiry_date),
-          assigned_office: str(r.assigned_office),
-        };
-        const st = stateOf(w);
-        return {
-          worker,
-          state: st,
-          note: st.kind === "holder" && exempt.has(w.id) ? SSW2_PLEDGE_EXEMPT_NOTE : "",
-        };
-      });
-      // ２号の方ごと: この機関で申請する人・この機関の在籍者を指導している人と、支援対象外の方
-      const memberIds = new Set(members.map((w) => w.id));
-      const applicantIdsHere = new Set<string>(applicants.map((a) => a.workerId));
-      for (const l of links) if (l.targetWorkerId && memberIds.has(l.targetWorkerId)) applicantIdsHere.add(l.applicantId);
-      const groups: Ssw2InstructorGroup[] = [...applicantIdsHere].map((id) => {
-        const mine = links.filter((l) => l.applicantId === id);
-        return {
-          name: workerById.get(id)?.name ?? mine[0]?.applicantName ?? "（不明）",
-          kind: "当社で支援",
-          birth: "",
-          nationality: "",
-          targets: mine.map((l) => l.targetName || "（氏名未入力）"),
-          note: "",
-        };
-      });
-      for (const e of orgExternals) {
-        groups.push({
-          name: e.name,
-          kind: "支援対象外（所属機関から聞き取り）",
-          birth: e.birth ?? "",
-          nationality: e.nationality,
-          targets: (e.target_worker_ids ?? []).map((id) => workerById.get(id)?.name ?? "（不明）"),
-          note: e.note,
-        });
-      }
-      const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
-      const orgName = organizationName || "所属機関";
-      const blob = await buildXlsx(ssw2RosterSheets({ orgName, baseDate: today, rows, groups }));
+      const blob = await buildXlsx(sheets);
       downloadBlob(blob, ssw2RosterFileName(orgName, today));
     } catch (err) {
       setExportError(errorMessage(err, "エクセルの書き出しに失敗しました"));
@@ -590,6 +687,7 @@ export function OrgSsw2Instruction({
                 {short > 0 && (
                   <p className="mt-1 text-[11px] font-bold text-seal">あと {short}名 足してください。</p>
                 )}
+                <RetiredLine items={retiredOf({ workerId: a.workerId })} />
               </li>
             );
           })}
@@ -617,6 +715,7 @@ export function OrgSsw2Instruction({
         }
         canEdit={canEdit}
         loadError={extError}
+        retiredOf={(id) => retiredOf({ externalId: id })}
       />
 
       {/* 在籍者ごとの状況（誰の指導として登録されているか） */}
@@ -663,6 +762,15 @@ export function OrgSsw2Instruction({
                 <Link href={`/workers/${w.id}`} className="font-bold text-brand underline">
                   {w.name}
                 </Link>
+                {/* 特定技能1号で通算5年を超えて更新している人 */}
+                {specialExtension(w) && (
+                  <span
+                    className="rounded border border-purple-400/60 bg-purple-50 px-1.5 py-0.5 font-bold text-purple-700"
+                    title="特定技能1号で通算5年を超えて在留している（または在留期限が5年を超えている）人です"
+                  >
+                    特例延長者
+                  </span>
+                )}
                 {isApplicant ? (
                   <span className="rounded border border-brand/40 bg-brand/10 px-1.5 py-0.5 font-bold text-brand">
                     {elsewhere ? "２号の申請準備中（転職先で申請）" : "２号の申請準備中"}
@@ -689,6 +797,11 @@ export function OrgSsw2Instruction({
                         備考：{SSW2_PLEDGE_EXEMPT_NOTE}
                       </span>
                     )}
+                    {retiredOf({ workerId: w.id }).length > 0 && (
+                      <span className="basis-full">
+                        <RetiredLine items={retiredOf({ workerId: w.id })} />
+                      </span>
+                    )}
                   </>
                 ) : by ? (
                   <span className="rounded border border-seal/40 bg-seal/10 px-1.5 py-0.5 font-bold text-seal">
@@ -708,6 +821,87 @@ export function OrgSsw2Instruction({
           })}
         </ul>
       )}
+
+      {/* エクセルの中身を画面でもそのまま見られるようにする（出力ボタンと同じ内容） */}
+      <details open className="mt-4 rounded-xl border border-border p-3">
+        <summary className="cursor-pointer text-xs font-bold">
+          エクセルの中身（在籍名簿・２号の方ごとの指導対象者）
+        </summary>
+        {rosterError && <p className="mt-2 text-[11px] font-bold text-seal">{rosterError}</p>}
+        <SheetPreview sheet={sheets[0]} highlightFrom={13} />
+        <SheetPreview sheet={sheets[1]} />
+      </details>
     </Card>
+  );
+}
+
+// 「退職で外れた指導対象者：LIM（2026-12-10 退職）」
+function RetiredLine({ items }: { items: string[] }) {
+  if (items.length === 0) return null;
+  return (
+    <p className="mt-1 text-[11px] text-muted">
+      <span className="font-bold">退職で外れた指導対象者：</span>
+      {items.join("・")}
+    </p>
+  );
+}
+
+// エクセルのシートを、そのまま表で見せる（4行目が見出し、5行目からが中身）
+function SheetPreview({ sheet, highlightFrom }: { sheet: SheetSpec; highlightFrom?: number }) {
+  const title = String(sheet.rows[0]?.[0] ?? sheet.name);
+  const info = (sheet.rows[1] ?? []).filter((c) => c !== "" && c != null).join("　");
+  const header = sheet.rows[3] ?? [];
+  const body = sheet.rows.slice(4);
+  return (
+    <div className="mt-3">
+      <p className="text-[11px] font-bold">
+        シート「{sheet.name}」<span className="ml-2 font-normal text-muted">{title}　{info}</span>
+      </p>
+      <div className="mt-1 max-h-[480px] overflow-auto rounded-lg border border-border">
+        <table className="min-w-full border-collapse text-[11px]">
+          <thead className="sticky top-0 z-10">
+            <tr>
+              {header.map((h, i) => (
+                <th
+                  key={i}
+                  className={`whitespace-nowrap border border-border px-1.5 py-1 text-left font-bold ${
+                    highlightFrom !== undefined && i >= highlightFrom ? "bg-amber-50" : "bg-background"
+                  }`}
+                >
+                  {String(h ?? "")}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {body.length === 0 ? (
+              <tr>
+                <td colSpan={header.length || 1} className="border border-border px-1.5 py-1 text-muted">
+                  まだありません。
+                </td>
+              </tr>
+            ) : (
+              body.map((row, ri) => (
+                <tr key={ri}>
+                  {header.map((_, ci) => {
+                    const v = String(row[ci] ?? "");
+                    return (
+                      <td
+                        key={ci}
+                        className={`border border-border px-1.5 py-1 align-top ${
+                          v.length > 30 ? "min-w-[260px]" : "whitespace-nowrap"
+                        } ${v === "特例延長者" ? "font-bold text-purple-700" : ""}`}
+                      >
+                        {v}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
   );
 }
