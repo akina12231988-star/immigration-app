@@ -54,6 +54,9 @@ export default async function ResignationFormsPage({
         // 1の4（本人が提出）の案内日・弊社で投函した日（0248 未適用なら undefined）
         form14GuidedOn: resignation.form14_guided_on ?? null,
         form14PostedOn: resignation.form14_posted_on ?? null,
+        // 特定活動の人（随時報告書が要らない）は、1の4（本人が提出）だけを作る
+        reportNeeded: resignation.report_needed !== false,
+        residenceStatus: resignation.residence_status || w.residence_status || "",
       }}
       worker={{
         id: w.id,

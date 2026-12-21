@@ -270,7 +270,7 @@ export function ResignationsClient({
               {!needsReport(r) && (
                 <p className="mt-1 rounded-lg bg-background px-2.5 py-1.5 text-xs text-muted">
                   特定活動のため随時報告書は作りません。退職日を過ぎるとステータスが「退職」になり、
-                  請求書は退職日まで日割り計算になります。
+                  請求書は退職日まで日割り計算になります。本人が提出する1の4（契約機関に関する届出）は下のボタンから作れます。
                 </p>
               )}
               <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums text-muted">
@@ -343,6 +343,39 @@ export function ResignationsClient({
 
               {canEdit && (
                 <div className="mt-3 flex flex-col gap-2">
+                  {/* 特定活動の人も、本人が提出する1の4（契約機関に関する届出・契約の終了）は作って案内できる */}
+                  {!needsReport(r) && (
+                    <div className="flex flex-col gap-1">
+                      {r.leaving_on ? (
+                        <Link
+                          href={`/resignations/${r.id}/forms`}
+                          className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-brand px-4 py-2.5 text-sm font-bold text-brand transition hover:bg-brand/5 active:scale-[0.98]"
+                        >
+                          <FileOutput size={15} />
+                          1の4（契約機関に関する届出）を作成・本人に案内
+                        </Link>
+                      ) : (
+                        <span
+                          title="退職日が決まったら「記録を編集」で入れてください"
+                          className="inline-flex min-h-[44px] cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-border bg-background px-4 py-2.5 text-sm font-bold text-muted"
+                        >
+                          <FileOutput size={15} />
+                          1の4の作成（退職日待ち）
+                        </span>
+                      )}
+                      <p className="text-center text-[11px] text-muted">
+                        本人への案内：
+                        {r.form14_guided_on ? (
+                          <span className="font-bold text-brand">
+                            案内済み（{r.form14_guided_on}）
+                            {r.form14_posted_on ? `・弊社で投函 ${r.form14_posted_on}` : ""}
+                          </span>
+                        ) : (
+                          <span className="font-bold text-seal">未案内</span>
+                        )}
+                      </p>
+                    </div>
+                  )}
                   {needsReport(r) && (
                     <div className="grid grid-cols-2 gap-2">
                       <Button
