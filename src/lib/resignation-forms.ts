@@ -174,6 +174,8 @@ export interface FormFillData {
   contactStatus: string; // ③現状
   intention: string; // ④Ａ
   measure: string; // ④Ｂ
+  // 1の4の在留資格の欄に入れる今の在留資格（空なら特定技能）。特定活動の人も1の4を作るため
+  residenceStatus?: string;
 }
 // 作成年月日・届出年月日は署名してもらった日を手書きするため、どの様式にも記載しない
 
@@ -356,6 +358,15 @@ const SEX_OPTIONS_14: Record<"男" | "女", string> = {
   女: "女（Female）",
 };
 const STATUS_SSW_14 = "特定技能　（　Specified Skilled Worker　）";
+// 様式のプルダウンには無いが、特定活動の人の1の4を作るときに入れる（Excelで開いて確認・修正する）
+export const STATUS_DESIGNATED_14 = "特定活動　（　Designated Activities　）";
+
+// 1の4の在留資格の欄。特定活動の人は「特定活動」、それ以外は特定技能（空なら特定技能）
+export function statusValue14(residenceStatus: string | undefined): string {
+  const s = (residenceStatus ?? "").trim();
+  if (s.includes("特定活動")) return STATUS_DESIGNATED_14;
+  return STATUS_SSW_14;
+}
 
 // 住居地・所在地の入力欄は「〒」が欄内に印字されているため、上書きしても残るように付け直す
 export async function fill14(template: ArrayBuffer, data: FormFillData): Promise<Uint8Array> {
@@ -371,7 +382,7 @@ export async function fill14(template: ArrayBuffer, data: FormFillData): Promise
     N12: birth.m,
     R12: birth.d,
     AA12: data.nationality,
-    H22: STATUS_SSW_14,
+    H22: statusValue14(data.residenceStatus),
   };
   const mark = genderMark(data.gender);
   if (mark) cells.AD9 = SEX_OPTIONS_14[mark];

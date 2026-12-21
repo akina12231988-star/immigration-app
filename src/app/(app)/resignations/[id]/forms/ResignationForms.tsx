@@ -70,6 +70,8 @@ interface FormsResignation {
   status: ResignationStatus; // 今の進み具合（0086）
   form14GuidedOn: string | null; // 1の4を本人に案内した日（0248）
   form14PostedOn: string | null; // 1の4を本人の代わりに弊社で投函した日（0248）
+  reportNeeded: boolean; // false = 特定活動の人。随時報告書は作らず、1の4だけを作る
+  residenceStatus: string; // 退職時の在留資格（1の4の在留資格の欄に入れる）
 }
 
 interface FormsWorker {
@@ -103,6 +105,8 @@ export function ResignationForms({
   canEdit: boolean;
 }) {
   const isCompany = resignation.kind === "会社都合";
+  // 特定活動の人は随時報告書が要らないので、本人が提出する1の4だけを作る
+  const only14 = !resignation.reportNeeded;
   const [endReason, setEndReason] = useState<EndReason312Code>(defaultEndReason312(resignation.kind));
   const [reasonText, setReasonText] = useState(resignation.reason);
   const [caseSummary, setCaseSummary] = useState(resignation.reason);
@@ -129,7 +133,9 @@ export function ResignationForms({
   // 初期値にして、その都度書き換えて使える（印刷にもこの文がそのまま出る）
   const [guideText, setGuideText] = useState(
     () =>
-      `所属機関${resignation.orgName}の${(resignation.orgReportStaff || resignation.orgName).trim()}に署名をもらってください。参考様式1の4（契約機関に関する届出）は ${worker.name} さん本人の署名です。`,
+      resignation.reportNeeded
+        ? `所属機関${resignation.orgName}の${(resignation.orgReportStaff || resignation.orgName).trim()}に署名をもらってください。参考様式1の4（契約機関に関する届出）は ${worker.name} さん本人の署名です。`
+        : `参考様式1の4（契約機関に関する届出）は ${worker.name} さん本人の署名です。署名して、出入国在留管理局へ提出してください。`,
   );
 
   // 案内文と備考をA4で印刷する（様式と一緒に渡す紙。様式のファイル自体には手を入れない）
@@ -221,6 +227,7 @@ ${note ? `<div class="note"><p class="label">備考</p><p>${esc(note)}</p></div>
       contactStatus,
       intention,
       measure,
+      residenceStatus: resignation.residenceStatus,
     }),
     [
       resignation,
@@ -386,7 +393,8 @@ ${note ? `<div class="note"><p class="label">備考</p><p>${esc(note)}</p></div>
       await saveOrShareFile(blob, fileName, "application/pdf");
 
       // 様式を作った＝会社・本人へ署名をお願いする段階。退職一覧のタブを進める
-      await markSignatureRequested();
+      // （特定活動の人は随時報告書が無いので進めない）
+      if (!only14) await markSignatureRequested();
       // 保険に加入している人は、解約手続きのTODOも一緒に作る
       await ensureCancelTodo();
     } catch (err) {
@@ -447,7 +455,7 @@ ${note ? `<div class="note"><p class="label">備考</p><p>${esc(note)}</p></div>
       <div className="sticky top-0 z-20 -mx-4 flex items-center gap-3 border-b border-border bg-brand px-4 py-3 text-brand-foreground md:-mx-8 lg:px-8">
         <BackButton fallbackHref="/resignations" />
         <h1 className="flex-1 text-lg font-bold">
-          随時届出の作成（{resignation.kind}）
+          {only14 ? "契約機関に関する届出（1の4）の作成（特定活動）" : `随時届出の作成（${resignation.kind}）`}
         </h1>
       </div>
 
@@ -565,8 +573,15 @@ ${note ? `<div class="note"><p class="label">備考</p><p>${esc(note)}</p></div>
         </p>
       </Card>
 
-      {/* 届出内容の入力 */}
-      <Card className="flex flex-col gap-3 p-4">
+      {only14 && (
+        <p className="rounded-lg bg-brand/10 px-3 py-2 text-xs leading-relaxed text-brand">
+          {worker.name} さんは特定活動のため、随時報告書（所属機関の届出）は作りません。本人が提出する参考様式1の4（契約機関に関する届出・契約の終了）だけを作ります。
+          在留資格の欄には「特定活動（Designated Activities）」と入れます（様式の選択肢には無いため、Excelで開いて確認してください）。
+        </p>
+      )}
+
+      {/* 届出内容の入力（特定活動の人は1の4だけなので出さない） */}
+      <Card className={only14 ? "hidden" : "flex flex-col gap-3 p-4"}>
         <p className="text-sm font-bold">届出内容</p>
         <p className="text-[11px] text-muted">
           作成年月日・届出年月日は署名してもらった日を手書きするため、様式には記載されません。
@@ -690,7 +705,7 @@ ${note ? `<div class="note"><p class="label">備考</p><p>${esc(note)}</p></div>
       </Card>
 
       {/* 3-4号の選択欄（会社都合のみ） */}
-      {isCompany && (
+      {!only14 && isCompany && (
         <Card className="flex flex-col gap-3 p-4">
           <p className="text-sm font-bold">3-4号（受入れ困難に係る届出書）の選択欄</p>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -741,7 +756,7 @@ ${note ? `<div class="note"><p class="label">備考</p><p>${esc(note)}</p></div>
       )}
 
       {/* どの所属機関でも添付できる（所属機関の情報に保存）。適用事業所でない会社は届出書に添える */}
-      <Card className="flex flex-col gap-2 p-4">
+      <Card className={only14 ? "hidden" : "flex flex-col gap-2 p-4"}>
         <p className="text-sm font-bold">事業主の確認書類（名刺・住民票・免許証）</p>
         <p className="text-xs leading-relaxed text-muted">
           {resignation.koyoUncovered
@@ -803,13 +818,15 @@ ${note ? `<div class="note"><p class="label">備考</p><p>${esc(note)}</p></div>
           <Printer size={16} />
           案内文と備考を印刷
         </button>
-        <FormButton
-          icon={<FileSpreadsheet size={18} />}
-          label={`${FORM_312}（Excel）特定技能雇用契約の終了に係る届出書`}
-          busy={busy === "form312"}
-          onClick={() => download("form312")}
-        />
-        {isCompany && (
+        {!only14 && (
+          <FormButton
+            icon={<FileSpreadsheet size={18} />}
+            label={`${FORM_312}（Excel）特定技能雇用契約の終了に係る届出書`}
+            busy={busy === "form312"}
+            onClick={() => download("form312")}
+          />
+        )}
+        {!only14 && isCompany && (
           <>
             <FormButton
               icon={<FileSpreadsheet size={18} />}
@@ -836,7 +853,7 @@ ${note ? `<div class="note"><p class="label">備考</p><p>${esc(note)}</p></div>
           canEdit={canEdit}
           onSave={saveForm14}
         />
-        {resignation.koyoUncovered && (
+        {!only14 && resignation.koyoUncovered && (
           <FormButton
             icon={<FileText size={18} />}
             label={`${FORM_KOYO_3}（Word）離職 ※雇用保険の適用事業所でないため、ハローワークへ提出`}
@@ -844,15 +861,17 @@ ${note ? `<div class="note"><p class="label">備考</p><p>${esc(note)}</p></div>
             onClick={() => void downloadKoyo()}
           />
         )}
-        <button
-          type="button"
-          disabled={busy !== null}
-          onClick={downloadAll}
-          className="mt-1 inline-flex min-h-[52px] items-center justify-center gap-2 rounded-xl bg-brand px-5 py-3.5 text-base font-bold text-brand-foreground transition hover:bg-brand-strong active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40"
-        >
-          <Download size={18} />
-          {`${formCount}様式をまとめてダウンロード`}
-        </button>
+        {!only14 && (
+          <button
+            type="button"
+            disabled={busy !== null}
+            onClick={downloadAll}
+            className="mt-1 inline-flex min-h-[52px] items-center justify-center gap-2 rounded-xl bg-brand px-5 py-3.5 text-base font-bold text-brand-foreground transition hover:bg-brand-strong active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40"
+          >
+            <Download size={18} />
+            {`${formCount}様式をまとめてダウンロード`}
+          </button>
+        )}
       </Card>
     </div>
   );

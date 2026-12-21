@@ -273,6 +273,14 @@ describe("fill14", () => {
     expect(ws.getCell("AD9").value ?? null).toBeNull();
     expect(ws.getCell("H15").value).toBe("〒861-0000 熊本県八代市1-2-3");
   });
+
+  it("特定活動の人は在留資格の欄に「特定活動」と入れる", async () => {
+    const template = toArrayBuffer(await readFile(path.join(FORMS_DIR, "sanko-1-4.xlsx")));
+    const ws = await loadSheet(
+      await fill14(template, { ...companyData, residenceStatus: "特定活動（特定技能1号移行準備）" }),
+    );
+    expect(ws.getCell("H22").value).toBe("特定活動　（　Designated Activities　）");
+  });
 });
 
 const form15Data: Form15Data = {
