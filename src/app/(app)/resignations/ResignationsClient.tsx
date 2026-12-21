@@ -31,6 +31,8 @@ import {
 import { updateWorker, type WorkerForResignation } from "@/lib/supabase/queries/workers";
 import { updateHistory } from "@/lib/supabase/queries/histories";
 import { ensureSswCancelTodoOnLeaving } from "@/lib/supabase/queries/ssw-insurance";
+import { releaseSsw2InstructionForRetired } from "@/lib/supabase/queries/ssw2-instructees";
+import { ssw2ReleaseMessage } from "@/lib/ssw2-external-instructors";
 import { historyToCloseOnLeaving, type OrgHistoryRow } from "@/lib/worker-org-dates";
 import { fetchNextTodoNo, insertTodo } from "@/lib/supabase/queries/todos";
 import { notionAppUrl } from "@/lib/notion-link";
@@ -604,6 +606,13 @@ function ResignationDialog({
       // 退職したら特定技能総合保険の解約手続きが必要なので、そのTODOを作る
       // （保険に入っていない人には作らない。未適用の環境でも退職の保存は止めない）
       await ensureSswCancelTodoOnLeaving(supabase, workerId).catch(() => undefined);
+      // 退職になったら、特定技能２号の指導のつながり（指導していた人・指導を受けていた２号の方）を外す。
+      // 外せなくても退職の保存は止めない
+      if (pastLeaving) {
+        const released = await releaseSsw2InstructionForRetired(supabase, [workerId]).catch(() => []);
+        const msg = ssw2ReleaseMessage(released);
+        if (msg) window.alert(msg);
+      }
       onSaved();
     } catch (err) {
       setError(

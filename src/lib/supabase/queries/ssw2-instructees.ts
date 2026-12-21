@@ -1,9 +1,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Ssw2Instructee, Ssw2InstructeeInput } from "@/lib/ssw2-instructees";
 import { SSW2_APP_CONTENT } from "@/lib/application-prep";
-import type {
-  Ssw2ExternalInstructor,
-  Ssw2ExternalInstructorInput,
+import {
+  externalInstructorLabel,
+  type Ssw2ExternalInstructor,
+  type Ssw2ExternalInstructorInput,
+  type Ssw2ReleasedLink,
 } from "@/lib/ssw2-external-instructors";
 
 // 「２号特定技能外国人に指導を受ける対象者一覧」（0120）の読み書き。
@@ -180,4 +182,78 @@ export async function listSsw2RosterWorkers(
   if (error) ({ data, error } = await select(columns));
   if (error) throw error;
   return (data as unknown as Record<string, unknown>[] | null) ?? [];
+}
+
+// 退職した人の特定技能２号の指導のつながりを外す。
+//  ・退職した人が指導していた人（ssw2_instructees の worker_id）→ その行を消し、対象者は「空き」に戻る
+//  ・退職した人が指導を受けていた（target_worker_id）→ その行を消す（２号の方の対象者から外れる）
+//  ・支援対象外の２号の方（0250）の指導対象に入っていた → target_worker_ids から外す
+// 外した内容を返す（画面のお知らせに使う）。0250 が未適用でもほかは外す
+export async function releaseSsw2InstructionForRetired(
+  supabase: SupabaseClient,
+  workerIds: string[],
+): Promise<Ssw2ReleasedLink[]> {
+  const ids = [...new Set(workerIds.filter(Boolean))];
+  if (ids.length === 0) return [];
+  const idSet = new Set(ids);
+  const released: Ssw2ReleasedLink[] = [];
+  const list = ids.map((id) => `"${id}"`).join(",");
+  const { data, error } = await supabase
+    .from("ssw2_instructees")
+    .select("id, worker_id, target_worker_id, name, workers!ssw2_instructees_worker_id_fkey(name)")
+    .or(`worker_id.in.(${list}),target_worker_id.in.(${list})`);
+  if (error) throw error;
+  const rows =
+    (data as
+      | {
+          id: string;
+          worker_id: string;
+          target_worker_id: string | null;
+          name: string;
+          workers?: { name?: string } | null;
+        }[]
+      | null) ?? [];
+  if (rows.length > 0) {
+    const { error: delErr } = await supabase
+      .from("ssw2_instructees")
+      .delete()
+      .in(
+        "id",
+        rows.map((r) => r.id),
+      );
+    if (delErr) throw delErr;
+    for (const r of rows) {
+      released.push({
+        instructorName: r.workers?.name ?? "（不明）",
+        targetName: r.name || "（氏名未入力）",
+        reason: idSet.has(r.worker_id) ? "instructor" : "target",
+      });
+    }
+  }
+  // 支援対象外の２号の方の指導対象から外す（0250 未適用なら何もしない）
+  const { data: ext, error: extErr } = await supabase
+    .from("ssw2_external_instructors")
+    .select("id, name, target_worker_ids")
+    .overlaps("target_worker_ids", ids);
+  if (!extErr && ext && ext.length > 0) {
+    const { data: names } = await supabase.from("workers").select("id, name").in("id", ids);
+    const nameOf = new Map(((names as { id: string; name: string }[] | null) ?? []).map((n) => [n.id, n.name]));
+    for (const e of ext as { id: string; name: string; target_worker_ids: string[] }[]) {
+      const next = (e.target_worker_ids ?? []).filter((id) => !idSet.has(id));
+      const { error: upErr } = await supabase
+        .from("ssw2_external_instructors")
+        .update({ target_worker_ids: next })
+        .eq("id", e.id);
+      if (upErr) continue;
+      for (const id of e.target_worker_ids ?? []) {
+        if (idSet.has(id))
+          released.push({
+            instructorName: externalInstructorLabel(e.name),
+            targetName: nameOf.get(id) ?? "（不明）",
+            reason: "target",
+          });
+      }
+    }
+  }
+  return released;
 }

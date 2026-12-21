@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Organization, ResignationInput, ResignationRow, Worker } from "@/types/db";
+import { releaseSsw2InstructionForRetired } from "@/lib/supabase/queries/ssw2-instructees";
 import { shouldReinstateWorker, shouldRetireWorker, type ReinstateCheckWorker } from "@/lib/resignation-report";
 
 // 一覧用: 外国人の氏名・リンク類と機関名を同時取得
@@ -123,6 +124,8 @@ export async function retireWorkersPastLeavingDate(
     .update({ status: "退職" })
     .in("id", [...ids]);
   if (updErr) throw updErr;
+  // 退職になった人の特定技能２号の指導のつながりを外す（外せなくても退職の切り替えは止めない）
+  await releaseSsw2InstructionForRetired(supabase, [...ids]).catch(() => []);
   return ids.size;
 }
 

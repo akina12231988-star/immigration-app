@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   externalInstructorMissing,
   externalTakenMap,
+  SSW2_PLEDGE_EXEMPT_NOTE,
+  ssw2ReleaseMessage,
   ssw2RosterFileName,
   ssw2RosterSheets,
   ssw2StateLabel,
@@ -78,8 +80,8 @@ describe("ssw2RosterSheets", () => {
     });
     const body = roster.rows.slice(4);
     expect(body.map((r) => r[1])).toEqual(["A", "B", "C"]);
-    expect(body[0].slice(12)).toEqual(["指導対象者", "VONG", "当社で支援", ""]);
-    expect(body[1].slice(12)).toEqual(["指導対象者", "NGUYEN VAN AN", "支援対象外（所属機関から聞き取り）", "1990-04-12・ベトナム"]);
+    expect(body[0].slice(12)).toEqual(["指導対象者", "VONG", "当社で支援", "", ""]);
+    expect(body[1].slice(12)).toEqual(["指導対象者", "NGUYEN VAN AN", "支援対象外（所属機関から聞き取り）", "1990-04-12・ベトナム", ""]);
     expect(body[2][12]).toBe("空き（対象者にできます）");
     expect(groups.rows[4]).toEqual([1, "NGUYEN VAN AN", "支援対象外（所属機関から聞き取り）", "1990-04-12", "ベトナム", 1, "B", "電話"]);
   });
@@ -88,5 +90,35 @@ describe("ssw2RosterSheets", () => {
     expect(ssw2StateLabel({ kind: "holder" })).toBe("特定技能２号（指導する側）");
     expect(ssw2StateLabel({ kind: "applicant", elsewhere: true })).toBe("２号の申請準備中（転職先で申請）");
     expect(ssw2RosterFileName("サンプル農園", "2026-12-21")).toBe("在籍名簿_２号の指導体制_2026年12月_サンプル農園.xlsx");
+  });
+});
+
+describe("1-32号がいらなかった２号の方の備考", () => {
+  it("備考の列に入る", () => {
+    const [roster] = ssw2RosterSheets({
+      orgName: "X",
+      baseDate: "2026-12-21",
+      rows: [{ worker: worker({ id: "t", name: "T" }), state: { kind: "holder" }, note: SSW2_PLEDGE_EXEMPT_NOTE }],
+      groups: [],
+    });
+    expect(roster.rows[3][16]).toBe("備考");
+    expect(roster.rows[4][16]).toBe(
+      "特定技能２号取得の際には必要なかったので、指導対象者は入りませんが更新の際には指導対象者がいります。",
+    );
+  });
+});
+
+describe("ssw2ReleaseMessage", () => {
+  it("指導していた人をまとめて知らせる", () => {
+    expect(
+      ssw2ReleaseMessage([
+        { instructorName: "SOK", targetName: "LIM", reason: "instructor" },
+        { instructorName: "SOK", targetName: "KEO", reason: "instructor" },
+        { instructorName: "VONG", targetName: "CHEA", reason: "target" },
+      ]),
+    ).toBe(
+      "SOKさんが指導していたLIMさん・KEOさんを、特定技能２号の指導対象から外しました。\nCHEAさんを、VONGさんの特定技能２号の指導対象から外しました。",
+    );
+    expect(ssw2ReleaseMessage([])).toBe("");
   });
 });
