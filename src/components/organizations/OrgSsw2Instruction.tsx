@@ -34,6 +34,7 @@ import {
 import {
   externalInstructorLabel,
   externalTakenMap,
+  SSW2_PLEDGE_EXEMPT_NOTE,
   ssw2RosterFileName,
   ssw2RosterSheets,
   type Ssw2ExternalInstructor,
@@ -117,7 +118,7 @@ export function OrgSsw2Instruction({
   }, [pageEdit, editing, dirty]);
 
   const [workers, setWorkers] = useState<InstructeeCandidateWorker[]>([]);
-  const [links, setLinks] = useState<Ssw2InstructionLink[]>([]);
+  const [rawLinks, setLinks] = useState<Ssw2InstructionLink[]>([]);
   // 申請種別が「特定技能2号申請準備中」の申請準備がある人（申請準備の画面と同じ判定に使う）
   const [ssw2PrepIds, setSsw2PrepIds] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
@@ -127,6 +128,27 @@ export function OrgSsw2Instruction({
   const [extError, setExtError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  // 特定技能２号を取ったときに1-32号がいらなかった人（0251）
+  const [exempt, setExempt] = useState<Set<string>>(new Set());
+  const [exemptReady, setExemptReady] = useState(true);
+  const [exemptError, setExemptError] = useState<string | null>(null);
+  const toggleExempt = async (workerId: string, on: boolean) => {
+    setExemptError(null);
+    const { error: upErr } = await createClient()
+      .from("workers")
+      .update({ ssw2_pledge_exempt: on })
+      .eq("id", workerId);
+    if (upErr) {
+      setExemptError(dbErrorMessage(upErr, "0251_ssw2_pledge_exempt.sql", "保存に失敗しました"));
+      return;
+    }
+    setExempt((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(workerId);
+      else next.delete(workerId);
+      return next;
+    });
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -134,11 +156,14 @@ export function OrgSsw2Instruction({
     Promise.all([
       listSsw2InstructionLinks(supabase),
       fetchSsw2PrepWorkerIds(supabase),
-      supabase
-        .from("workers")
-        .select(
-          "id, name, status, field, residence_status, residence_card_no, current_situation, current_organization_id, application_prep_organization_id",
-        ),
+      // 1-32号がいらなかった印（0251）が無い古いDBでも開けるよう、無ければ外して読み直す
+      (async () => {
+        const cols =
+          "id, name, status, field, residence_status, residence_card_no, current_situation, current_organization_id, application_prep_organization_id";
+        const first = await supabase.from("workers").select(`${cols}, ssw2_pledge_exempt`);
+        if (!first.error) return { res: first, exemptReady: true };
+        return { res: await supabase.from("workers").select(cols), exemptReady: false };
+      })(),
       // 0250 が未適用のときは、欄の中にだけ知らせてほかは出す
       listSsw2ExternalInstructors(supabase, { strict: true }).catch((err) => {
         if (!cancelled)
@@ -148,12 +173,15 @@ export function OrgSsw2Instruction({
         return [] as Ssw2ExternalInstructor[];
       }),
     ])
-      .then(([linkRows, prepIds, res, extRows]) => {
+      .then(([linkRows, prepIds, { res, exemptReady: ready }, extRows]) => {
         if (cancelled) return;
         setExternals(extRows);
+        setExemptReady(ready);
         setLinks(linkRows);
         setSsw2PrepIds(prepIds);
-        setWorkers((res.data as InstructeeCandidateWorker[] | null) ?? []);
+        const ws = (res.data as (InstructeeCandidateWorker & { ssw2_pledge_exempt?: boolean })[] | null) ?? [];
+        setWorkers(ws);
+        setExempt(new Set(ws.filter((w) => w.ssw2_pledge_exempt).map((w) => w.id)));
         setLoaded(true);
       })
       .catch((err) => {
@@ -165,6 +193,13 @@ export function OrgSsw2Instruction({
       cancelled = true;
     };
   }, [organizationId]);
+
+  // 退職した人のつながりは数えない（退職の届出を保存したときに消しているが、
+  // ステータスを手で「退職」にしたときなど、消えていない分もここで外す）
+  const retired = new Set(workers.filter((w) => w.status === "退職").map((w) => w.id));
+  const links = rawLinks.filter(
+    (l) => !retired.has(l.applicantId) && !(l.targetWorkerId && retired.has(l.targetWorkerId)),
+  );
 
   // この機関に在籍している外国人
   const members = workers.filter(
@@ -256,7 +291,12 @@ export function OrgSsw2Instruction({
           residence_expiry_date: str(r.residence_expiry_date),
           assigned_office: str(r.assigned_office),
         };
-        return { worker, state: stateOf(w) };
+        const st = stateOf(w);
+        return {
+          worker,
+          state: st,
+          note: st.kind === "holder" && exempt.has(w.id) ? SSW2_PLEDGE_EXEMPT_NOTE : "",
+        };
       });
       // ２号の方ごと: この機関で申請する人・この機関の在籍者を指導している人と、支援対象外の方
       const memberIds = new Set(members.map((w) => w.id));
@@ -592,6 +632,17 @@ export function OrgSsw2Instruction({
           在籍名簿をエクセルで出力（２号の指導担当つき）
         </button>
       </div>
+      {!exemptReady && (
+        <p className="mb-1.5 text-[11px] text-muted">
+          「２号を取ったときに1-32号はいらなかった」のチェックを使うには、Supabase の SQL Editor で
+          0251_ssw2_pledge_exempt.sql を適用してください。
+        </p>
+      )}
+      {exemptError && (
+        <p role="status" className="mb-1.5 text-[11px] font-bold text-seal">
+          {exemptError}
+        </p>
+      )}
       {exportError && (
         <p role="status" className="mb-1.5 text-[11px] font-bold text-seal">
           {exportError}
@@ -617,9 +668,28 @@ export function OrgSsw2Instruction({
                     {elsewhere ? "２号の申請準備中（転職先で申請）" : "２号の申請準備中"}
                   </span>
                 ) : isSsw2Holder(w.residence_status) ? (
-                  <span className="rounded border border-border px-1.5 py-0.5 text-muted">
-                    特定技能２号（指導する側）
-                  </span>
+                  <>
+                    <span className="rounded border border-border px-1.5 py-0.5 text-muted">
+                      特定技能２号（指導する側）
+                    </span>
+                    {/* ２号を取ったときに1-32号がいらなかった人（0251） */}
+                    {exemptReady && (
+                      <label className="inline-flex items-center gap-1 rounded border border-brand/40 px-1.5 py-0.5 text-brand">
+                        <input
+                          type="checkbox"
+                          checked={exempt.has(w.id)}
+                          disabled={!canEdit}
+                          onChange={(e) => void toggleExempt(w.id, e.target.checked)}
+                        />
+                        ２号を取ったときに1-32号はいらなかった
+                      </label>
+                    )}
+                    {exempt.has(w.id) && (
+                      <span className="basis-full rounded border border-amber-400/60 bg-amber-50 px-2 py-1 text-amber-800">
+                        備考：{SSW2_PLEDGE_EXEMPT_NOTE}
+                      </span>
+                    )}
+                  </>
                 ) : by ? (
                   <span className="rounded border border-seal/40 bg-seal/10 px-1.5 py-0.5 font-bold text-seal">
                     {by}さんの指導対象者

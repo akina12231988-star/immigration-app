@@ -99,9 +99,10 @@ export const SSW2_ROSTER_HEADERS = [
   "指導する２号の方",
   "その方の区分",
   "その方の生年月日・国籍",
+  "備考",
 ] as const;
 
-const SSW2_ROSTER_WIDTHS = [5, 26, 22, 10, 12, 6, 12, 22, 16, 12, 12, 12, 26, 26, 30, 24];
+const SSW2_ROSTER_WIDTHS = [5, 26, 22, 10, 12, 6, 12, 22, 16, 12, 12, 12, 26, 26, 30, 24, 60];
 
 // 在籍名簿と同じく、雇用開始日の古い順（未登録は最後、同じ日は氏名順）
 export function sortSsw2RosterRows<T extends { worker: Ssw2RosterWorker }>(rows: T[]): T[] {
@@ -116,7 +117,7 @@ export function sortSsw2RosterRows<T extends { worker: Ssw2RosterWorker }>(rows:
   });
 }
 
-function rosterCells(w: Ssw2RosterWorker, s: Ssw2MemberState, index: number): CellValue[] {
+function rosterCells(w: Ssw2RosterWorker, s: Ssw2MemberState, index: number, note: string): CellValue[] {
   const by = s.kind === "instructee" || s.kind === "external" ? s.by : "";
   const kindText =
     s.kind === "instructee" ? "当社で支援" : s.kind === "external" ? "支援対象外（所属機関から聞き取り）" : "";
@@ -139,6 +140,7 @@ function rosterCells(w: Ssw2RosterWorker, s: Ssw2MemberState, index: number): Ce
     by,
     kindText,
     extra,
+    note,
   ];
 }
 
@@ -155,7 +157,7 @@ export interface Ssw2InstructorGroup {
 export function ssw2RosterSheets(input: {
   orgName: string;
   baseDate: string;
-  rows: { worker: Ssw2RosterWorker; state: Ssw2MemberState }[];
+  rows: { worker: Ssw2RosterWorker; state: Ssw2MemberState; note?: string }[];
   groups: Ssw2InstructorGroup[];
 }): SheetSpec[] {
   const sorted = sortSsw2RosterRows(input.rows);
@@ -168,7 +170,7 @@ export function ssw2RosterSheets(input: {
       ["基準日", input.baseDate, "掲載人数", `${sorted.length}名`],
       [],
       [...SSW2_ROSTER_HEADERS],
-      ...sorted.map((r, i) => rosterCells(r.worker, r.state, i)),
+      ...sorted.map((r, i) => rosterCells(r.worker, r.state, i, r.note ?? "")),
     ],
   };
   const groupRows: CellValue[][] = [];
@@ -200,4 +202,38 @@ export function ssw2RosterSheets(input: {
 export function ssw2RosterFileName(orgName: string, baseDate: string): string {
   const [y, m] = baseDate.split("-");
   return `在籍名簿_２号の指導体制_${Number(y)}年${Number(m)}月_${orgName}.xlsx`;
+}
+
+// ---- 1-32号がいらなかった２号の方の備考（0251） ----
+
+export const SSW2_PLEDGE_EXEMPT_NOTE =
+  "特定技能２号取得の際には必要なかったので、指導対象者は入りませんが更新の際には指導対象者がいります。";
+
+// ---- 退職したときに指導対象から外した内容のお知らせ ----
+
+export interface Ssw2ReleasedLink {
+  instructorName: string; // 指導していた２号の方（申請者・支援対象外の方）
+  targetName: string; // 外した指導対象者
+  reason: "instructor" | "target"; // 退職したのが指導する側か、される側か
+}
+
+// 「○○さんが指導していた△△さん・□□さんを、特定技能２号の指導対象から外しました。」
+export function ssw2ReleaseMessage(released: Ssw2ReleasedLink[]): string {
+  if (released.length === 0) return "";
+  const lines: string[] = [];
+  const byInstructor = new Map<string, string[]>();
+  for (const r of released.filter((x) => x.reason === "instructor")) {
+    const list = byInstructor.get(r.instructorName) ?? [];
+    list.push(r.targetName);
+    byInstructor.set(r.instructorName, list);
+  }
+  for (const [who, targets] of byInstructor) {
+    lines.push(
+      `${who}さんが指導していた${targets.map((t) => `${t}さん`).join("・")}を、特定技能２号の指導対象から外しました。`,
+    );
+  }
+  for (const r of released.filter((x) => x.reason === "target")) {
+    lines.push(`${r.targetName}さんを、${r.instructorName}さんの特定技能２号の指導対象から外しました。`);
+  }
+  return lines.join("\n");
 }
