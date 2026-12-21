@@ -295,15 +295,27 @@ export function OrgSsw2Instruction({
   const extTaken = externalTakenMap(externals);
   const orgExternals = externals.filter((e) => e.organization_id === organizationId);
 
+  // 特例延長者（特定技能1号で通算5年を超えて在留している人）。指導を受ける対象者にはできない
+  const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
+  const specialExtension = (w: Ssw2Worker): boolean =>
+    isSsw1SpecialExtension(
+      w.residence_status,
+      histories.get(w.id) ?? [],
+      String(rosterRaw.get(w.id)?.residence_expiry_date ?? "") || null,
+      today,
+    );
+
   // まだ誰の対象者にもなっていない、この機関の在籍者。
   // 2号の申請準備をしている人（ほかの機関へ転職して申請する人も）と、
-  // すでに特定技能2号の人は指導する側なので、対象者の候補には数えない
+  // すでに特定技能2号の人は指導する側なので、対象者の候補には数えない。
+  // 特例延長者も対象者にできないので数えない
   const freeMembers = members.filter(
     (w) =>
       !takenBy.has(w.id) &&
       !extTaken.has(w.id) &&
       !allApplicantIds.has(w.id) &&
-      !isSsw2Holder(w.residence_status),
+      !isSsw2Holder(w.residence_status) &&
+      !specialExtension(w),
   );
   const workerById = new Map(workers.map((w) => [w.id, w]));
   const orgIdOf = (id: string) => {
@@ -324,6 +336,7 @@ export function OrgSsw2Instruction({
     }
     const ext = extTaken.get(w.id);
     if (ext) return { kind: "external", by: ext.name, birth: ext.birth ?? "", nationality: ext.nationality };
+    if (specialExtension(w)) return { kind: "blocked", reason: "特例延長者" };
     return { kind: "free" };
   };
 
@@ -354,22 +367,12 @@ export function OrgSsw2Instruction({
     return out;
   };
 
-  const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
-
   // 指導対象者を紐付けている（または紐付けていて退職で外れた）２号の人は、1-32号を出しているので
   // 「２号を取ったときに1-32号はいらなかった」のチェックと備考は出さない
   const hasInstructees = (workerId: string): boolean =>
     rawLinks.some((l) => l.applicantId === workerId) ||
     releases.some((r) => r.instructor_worker_id === workerId && r.reason === "target");
   const showExempt = (workerId: string): boolean => exempt.has(workerId) && !hasInstructees(workerId);
-  const specialExtension = (w: Ssw2Worker): boolean =>
-    isSsw1SpecialExtension(
-      w.residence_status,
-      histories.get(w.id) ?? [],
-      String(rosterRaw.get(w.id)?.residence_expiry_date ?? "") || null,
-      today,
-    );
-
   // 在籍名簿（２号の指導担当つき）。画面の表とエクセルで同じものを使う
   const str = (v: unknown) => (v == null ? "" : String(v));
   const rosterRows = members.map((w) => {
@@ -740,6 +743,7 @@ export function OrgSsw2Instruction({
           if (st.kind === "external") return `${externalInstructorLabel(st.by)}の対象者`;
           if (st.kind === "applicant") return "２号の申請準備中";
           if (st.kind === "holder") return "特定技能２号";
+          if (st.kind === "blocked") return st.reason;
           return null;
         }}
         externals={orgExternals}
@@ -843,6 +847,10 @@ export function OrgSsw2Instruction({
                 ) : ext ? (
                   <span className="rounded border border-amber-400/60 bg-amber-50 px-1.5 py-0.5 font-bold text-amber-700">
                     {ext.name || "（氏名未入力）"}さん（支援対象外）の指導対象者
+                  </span>
+                ) : specialExtension(w) ? (
+                  <span className="rounded border border-border bg-background px-1.5 py-0.5 text-muted">
+                    特例延長者のため対象者にできません
                   </span>
                 ) : (
                   <span className="rounded border border-border px-1.5 py-0.5 text-muted">

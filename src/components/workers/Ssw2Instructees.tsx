@@ -34,7 +34,14 @@ import {
   listSsw2Instructees,
   updateSsw2Instructee,
 } from "@/lib/supabase/queries/ssw2-instructees";
-import { externalInstructorLabel, externalTakenMap } from "@/lib/ssw2-external-instructors";
+import {
+  externalInstructorLabel,
+  externalTakenMap,
+  isSsw1SpecialExtension,
+} from "@/lib/ssw2-external-instructors";
+import { toCalcHistory } from "@/lib/supabase/queries/histories";
+import type { WorkHistoryRow } from "@/types/db";
+import type { WorkHistory } from "@/types/ssw";
 import { SSW2_PLEDGE_GUIDE_HREF } from "@/lib/ssw2-pledge-guide";
 
 const INPUT =
@@ -82,7 +89,7 @@ export function Ssw2Instructees({
       supabase
         .from("workers")
         .select(
-          "id, name, status, nationality, residence_status, residence_card_no, current_situation, current_organization_id",
+          "id, name, status, nationality, residence_status, residence_card_no, current_situation, current_organization_id, residence_expiry_date",
         ),
       // 0123 が未適用でも（列が無くても）空で続ける
       organizationId
@@ -96,7 +103,33 @@ export function Ssw2Instructees({
       // 支援対象外の２号の方の指導対象者（0250。未適用なら空）
       listSsw2ExternalInstructors(supabase),
     ])
-      .then(([list, links, ssw2PrepIds, res, org, externals]) => {
+      .then(async ([list, links, ssw2PrepIds, res, org, externals]) => {
+        if (cancelled) return;
+        const ws = (res.data as (InstructeeCandidateWorker & { residence_expiry_date?: string | null })[] | null) ?? [];
+        // 特例延長者（特定技能1号で通算5年を超えて在留）は対象者にできない。
+        // 同じ所属機関の人の職歴だけ読んで判定する（読めなければ判定しない）
+        const blocked = new Map<string, string>();
+        const sameOrg = ws.filter((w) => organizationId && w.current_organization_id === organizationId);
+        if (sameOrg.length > 0) {
+          const { data: hs } = await supabase
+            .from("work_histories")
+            .select("*")
+            .in(
+              "worker_id",
+              sameOrg.map((w) => w.id),
+            );
+          const byWorker = new Map<string, WorkHistory[]>();
+          for (const h of (hs as (WorkHistoryRow & { worker_id: string })[] | null) ?? []) {
+            const arr = byWorker.get(h.worker_id) ?? [];
+            arr.push(toCalcHistory(h));
+            byWorker.set(h.worker_id, arr);
+          }
+          const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
+          for (const w of sameOrg) {
+            if (isSsw1SpecialExtension(w.residence_status, byWorker.get(w.id) ?? [], w.residence_expiry_date, today))
+              blocked.set(w.id, "特例延長者");
+          }
+        }
         if (cancelled) return;
         setRows(list);
         setAllLinks(links);
@@ -111,12 +144,13 @@ export function Ssw2Instructees({
           if (!taken.has(id)) taken.set(id, externalInstructorLabel(e.name));
         }
         setCandidates(
-          instructeeCandidates(((res.data as InstructeeCandidateWorker[] | null) ?? []), {
+          instructeeCandidates(ws, {
             selfWorkerId: workerId,
             organizationId,
             takenBy: taken,
             ssw2PrepIds,
             linkApplicantIds: new Set(links.map((l) => l.applicantId)),
+            blocked,
           }),
         );
       })
@@ -342,7 +376,9 @@ export function Ssw2Instructees({
                             // 他の2号申請者に押さえられている人・この一覧のほかの行で選んだ人は選べないようにする
                             disabled={
                               c.id !== row.target_worker_id &&
-                              (c.takenBy !== null || rows.some((r2) => r2.id !== row.id && r2.target_worker_id === c.id))
+                              (c.takenBy !== null ||
+                                !!c.blocked ||
+                                rows.some((r2) => r2.id !== row.id && r2.target_worker_id === c.id))
                             }
                           >
                             {c.name}（{candidateNote(c)}

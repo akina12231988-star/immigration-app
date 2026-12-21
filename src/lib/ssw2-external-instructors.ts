@@ -80,6 +80,7 @@ export type Ssw2MemberState =
   | { kind: "applicant"; elsewhere: boolean } // ２号の申請準備中
   | { kind: "instructee"; by: string; byKind: "applicant" | "holder" } // アプリに登録のある２号の方（申請準備中の人を含む）の指導対象者
   | { kind: "external"; by: string; birth: string; nationality: string } // 支援対象外の２号の方の指導対象者
+  | { kind: "blocked"; reason: string } // 対象者にできない（特例延長者など）
   | { kind: "free" }; // 空き
 
 export function ssw2StateLabel(s: Ssw2MemberState): string {
@@ -91,6 +92,8 @@ export function ssw2StateLabel(s: Ssw2MemberState): string {
     case "instructee":
     case "external":
       return "指導対象者";
+    case "blocked":
+      return `${s.reason}のため対象者にできません`;
     default:
       return "空き（対象者にできます）";
   }

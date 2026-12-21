@@ -156,3 +156,9 @@ describe("retiredTargetText", () => {
     expect(retiredTargetText("LIM", null)).toBe("LIM（退職）");
   });
 });
+
+describe("特例延長者は対象者にできない", () => {
+  it("状況の表示", () => {
+    expect(ssw2StateLabel({ kind: "blocked", reason: "特例延長者" })).toBe("特例延長者のため対象者にできません");
+  });
+});
