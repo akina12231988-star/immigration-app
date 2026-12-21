@@ -145,6 +145,14 @@ describe("instructeeCandidates", () => {
     expect(a?.residence_card_no).toBe("A1");
   });
 
+  it("特例延長者は理由を付けて選べないようにする", () => {
+    const list = instructeeCandidates(workers, { ...opts, blocked: new Map([["a", "特例延長者"]]) });
+    const a = list.find((c) => c.id === "a");
+    expect(a?.blocked).toBe("特例延長者");
+    expect(candidateNote(a!)).toContain("特例延長者のため選べません");
+    expect(list.find((c) => c.id === "b")?.blocked).toBeNull();
+  });
+
   it("他の2号申請者が押さえている人には、誰の対象者かを付ける", () => {
     const taken = new Map([["a", "グエン"]]);
     const list = instructeeCandidates(workers, { ...opts, takenBy: taken });

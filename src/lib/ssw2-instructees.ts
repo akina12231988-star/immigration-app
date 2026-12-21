@@ -96,6 +96,7 @@ export interface InstructeeCandidate {
   workerStatus: string; // 在籍中・申請準備中など（候補の横に出す）
   residence_card_no: string;
   takenBy: string | null; // すでに押さえている2号申請者の氏名。空いていれば null
+  blocked?: string | null; // 対象者にできない理由（特例延長者など）。できれば null
 }
 
 // すでに特定技能2号を持っている人か。
@@ -155,6 +156,8 @@ export function instructeeCandidates(
     ssw2PrepIds?: Set<string>;
     // すでに対象者を登録している2号申請者
     linkApplicantIds?: Set<string>;
+    // 対象者にできない人と、その理由（特例延長者など）
+    blocked?: Map<string, string>;
   },
 ): InstructeeCandidate[] {
   const { selfWorkerId, organizationId, takenBy } = opts;
@@ -174,6 +177,7 @@ export function instructeeCandidates(
       workerStatus: (w.status ?? "").trim(),
       residence_card_no: w.residence_card_no ?? "",
       takenBy: takenBy.get(w.id) ?? null,
+      blocked: opts.blocked?.get(w.id) ?? null,
     }))
     .sort((a, b) => a.name.localeCompare(b.name, "ja"));
 }
@@ -186,6 +190,7 @@ export function candidateNote(c: InstructeeCandidate): string {
     c.workerStatus || "状態未登録",
   ];
   if (c.takenBy) parts.push(`${c.takenBy}さんの対象者のため選べません`);
+  else if (c.blocked) parts.push(`${c.blocked}のため選べません`);
   return parts.join("・");
 }
 
