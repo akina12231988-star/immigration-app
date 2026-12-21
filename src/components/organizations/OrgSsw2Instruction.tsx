@@ -2,11 +2,11 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ClipboardList, GraduationCap, Pencil, Save, X } from "lucide-react";
+import { ClipboardList, Download, GraduationCap, Loader2, Pencil, Save, X } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { useOrgEditSection } from "@/components/organizations/OrgEditContext";
 import { createClient } from "@/lib/supabase/client";
-import { dbErrorMessage } from "@/lib/errors";
+import { dbErrorMessage, errorMessage } from "@/lib/errors";
 import {
   SSW2_DUTY_FIELDS,
   SSW2_INSTRUCTEE_DEFAULT_FIELDS,
@@ -26,9 +26,24 @@ import {
 } from "@/lib/ssw2-instructees";
 import {
   fetchSsw2PrepWorkerIds,
+  listSsw2ExternalInstructors,
   listSsw2InstructionLinks,
+  listSsw2RosterWorkers,
   type Ssw2InstructionLink,
 } from "@/lib/supabase/queries/ssw2-instructees";
+import {
+  externalInstructorLabel,
+  externalTakenMap,
+  ssw2RosterFileName,
+  ssw2RosterSheets,
+  type Ssw2ExternalInstructor,
+  type Ssw2InstructorGroup,
+  type Ssw2MemberState,
+  type Ssw2RosterWorker,
+} from "@/lib/ssw2-external-instructors";
+import { employmentStartForOrg } from "@/lib/monthly-billing";
+import { buildXlsx, downloadBlob } from "@/lib/xlsx-export";
+import { OrgSsw2ExternalInstructors } from "@/components/organizations/OrgSsw2ExternalInstructors";
 
 // 所属機関の画面に出す「特定技能２号の指導体制」。
 //  ・誰が誰の指導対象になっているかを一覧で見せる（在籍者ごとにも出す）
@@ -39,10 +54,12 @@ const DUTY_INPUT =
 
 export function OrgSsw2Instruction({
   organizationId,
+  organizationName = "",
   duties: initialDuties,
   canEdit = false,
 }: {
   organizationId: string;
+  organizationName?: string;
   duties: OrgSsw2Duties;
   canEdit?: boolean;
 }) {
@@ -105,6 +122,11 @@ export function OrgSsw2Instruction({
   const [ssw2PrepIds, setSsw2PrepIds] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  // 支援対象外の２号の方（0250）。全機関分（ほかの機関の対象者も「選べない」に数えるため）
+  const [externals, setExternals] = useState<Ssw2ExternalInstructor[]>([]);
+  const [extError, setExtError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -117,9 +139,18 @@ export function OrgSsw2Instruction({
         .select(
           "id, name, status, field, residence_status, residence_card_no, current_situation, current_organization_id, application_prep_organization_id",
         ),
+      // 0250 が未適用のときは、欄の中にだけ知らせてほかは出す
+      listSsw2ExternalInstructors(supabase, { strict: true }).catch((err) => {
+        if (!cancelled)
+          setExtError(
+            dbErrorMessage(err, "0250_ssw2_external_instructors.sql", "支援対象外の２号の方を読み込めませんでした"),
+          );
+        return [] as Ssw2ExternalInstructor[];
+      }),
     ])
-      .then(([linkRows, prepIds, res]) => {
+      .then(([linkRows, prepIds, res, extRows]) => {
         if (cancelled) return;
+        setExternals(extRows);
         setLinks(linkRows);
         setSsw2PrepIds(prepIds);
         setWorkers((res.data as InstructeeCandidateWorker[] | null) ?? []);
@@ -162,12 +193,19 @@ export function OrgSsw2Instruction({
   // すでに誰かの対象者になっている人（会社をまたいで見る）
   const takenBy = new Map<string, string>();
   for (const l of links) if (l.targetWorkerId) takenBy.set(l.targetWorkerId, l.applicantName);
+  // 支援対象外の２号の方（所属機関から聞き取り）が指導している人
+  const extTaken = externalTakenMap(externals);
+  const orgExternals = externals.filter((e) => e.organization_id === organizationId);
 
   // まだ誰の対象者にもなっていない、この機関の在籍者。
   // 2号の申請準備をしている人（ほかの機関へ転職して申請する人も）と、
   // すでに特定技能2号の人は指導する側なので、対象者の候補には数えない
   const freeMembers = members.filter(
-    (w) => !takenBy.has(w.id) && !allApplicantIds.has(w.id) && !isSsw2Holder(w.residence_status),
+    (w) =>
+      !takenBy.has(w.id) &&
+      !extTaken.has(w.id) &&
+      !allApplicantIds.has(w.id) &&
+      !isSsw2Holder(w.residence_status),
   );
   const workerById = new Map(workers.map((w) => [w.id, w]));
   const orgIdOf = (id: string) => {
@@ -176,6 +214,85 @@ export function OrgSsw2Instruction({
   };
 
   const cap = ssw2Capacity({ field, applicants, free: freeMembers.length });
+
+  // 在籍者ごとの２号の指導の状況（画面の「在籍者ごとの状況」とエクセルで共通）
+  const stateOf = (w: InstructeeCandidateWorker): Ssw2MemberState => {
+    if (allApplicantIds.has(w.id)) return { kind: "applicant", elsewhere: orgIdOf(w.id) !== organizationId };
+    if (isSsw2Holder(w.residence_status)) return { kind: "holder" };
+    const by = takenBy.get(w.id);
+    if (by) return { kind: "instructee", by };
+    const ext = extTaken.get(w.id);
+    if (ext) return { kind: "external", by: ext.name, birth: ext.birth ?? "", nationality: ext.nationality };
+    return { kind: "free" };
+  };
+
+  // 在籍名簿（２号の指導担当つき）をエクセルで出す
+  const exportRoster = async () => {
+    setExporting(true);
+    setExportError(null);
+    try {
+      const raw = await listSsw2RosterWorkers(createClient(), members.map((w) => w.id));
+      const byId = new Map(raw.map((r) => [String(r.id), r]));
+      const str = (v: unknown) => (v == null ? "" : String(v));
+      const rows = members.map((w) => {
+        const r = byId.get(w.id) ?? {};
+        const worker: Ssw2RosterWorker = {
+          id: w.id,
+          name: w.name,
+          kana: str(r.kana),
+          employee_code: str(r.employee_code),
+          nationality: str(r.nationality),
+          gender: str(r.gender),
+          birth: str(r.birth),
+          residence_status: str(r.residence_status ?? w.residence_status),
+          residence_card_no: str(r.residence_card_no ?? w.residence_card_no),
+          employment_start: employmentStartForOrg(
+            {
+              employment_start_on: (r.employment_start_on as string | null) ?? null,
+              org_employment_starts: r.org_employment_starts as never,
+            },
+            organizationId,
+          ),
+          residence_expiry_date: str(r.residence_expiry_date),
+          assigned_office: str(r.assigned_office),
+        };
+        return { worker, state: stateOf(w) };
+      });
+      // ２号の方ごと: この機関で申請する人・この機関の在籍者を指導している人と、支援対象外の方
+      const memberIds = new Set(members.map((w) => w.id));
+      const applicantIdsHere = new Set<string>(applicants.map((a) => a.workerId));
+      for (const l of links) if (l.targetWorkerId && memberIds.has(l.targetWorkerId)) applicantIdsHere.add(l.applicantId);
+      const groups: Ssw2InstructorGroup[] = [...applicantIdsHere].map((id) => {
+        const mine = links.filter((l) => l.applicantId === id);
+        return {
+          name: workerById.get(id)?.name ?? mine[0]?.applicantName ?? "（不明）",
+          kind: "当社で支援",
+          birth: "",
+          nationality: "",
+          targets: mine.map((l) => l.targetName || "（氏名未入力）"),
+          note: "",
+        };
+      });
+      for (const e of orgExternals) {
+        groups.push({
+          name: e.name,
+          kind: "支援対象外（所属機関から聞き取り）",
+          birth: e.birth ?? "",
+          nationality: e.nationality,
+          targets: (e.target_worker_ids ?? []).map((id) => workerById.get(id)?.name ?? "（不明）"),
+          note: e.note,
+        });
+      }
+      const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
+      const orgName = organizationName || "所属機関";
+      const blob = await buildXlsx(ssw2RosterSheets({ orgName, baseDate: today, rows, groups }));
+      downloadBlob(blob, ssw2RosterFileName(orgName, today));
+    } catch (err) {
+      setExportError(errorMessage(err, "エクセルの書き出しに失敗しました"));
+    } finally {
+      setExporting(false);
+    }
+  };
 
   if (!loaded) return null;
 
@@ -439,14 +556,54 @@ export function OrgSsw2Instruction({
         </ul>
       )}
 
+      {/* 支援対象外の２号の方（所属機関から聞き取り） */}
+      <OrgSsw2ExternalInstructors
+        organizationId={organizationId}
+        members={members.map((w) => ({ id: w.id, name: w.name }))}
+        selectable={new Set(freeMembers.map((w) => w.id))}
+        takenNote={(id) => {
+          const w = workerById.get(id);
+          if (!w) return null;
+          const st = stateOf(w);
+          if (st.kind === "instructee") return `${st.by}さんの対象者`;
+          if (st.kind === "external") return `${externalInstructorLabel(st.by)}の対象者`;
+          if (st.kind === "applicant") return "２号の申請準備中";
+          if (st.kind === "holder") return "特定技能２号";
+          return null;
+        }}
+        externals={orgExternals}
+        onChange={(next) =>
+          setExternals((prev) => [...prev.filter((e) => e.organization_id !== organizationId), ...next])
+        }
+        canEdit={canEdit}
+        loadError={extError}
+      />
+
       {/* 在籍者ごとの状況（誰の指導として登録されているか） */}
-      <p className="mb-1.5 text-xs font-bold">在籍者ごとの状況</p>
+      <div className="mb-1.5 flex flex-wrap items-center gap-2">
+        <p className="text-xs font-bold">在籍者ごとの状況</p>
+        <button
+          type="button"
+          onClick={() => void exportRoster()}
+          disabled={exporting || members.length === 0}
+          className="ml-auto inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-brand/40 bg-brand/10 px-2.5 text-xs font-bold text-brand disabled:opacity-50"
+        >
+          {exporting ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+          在籍名簿をエクセルで出力（２号の指導担当つき）
+        </button>
+      </div>
+      {exportError && (
+        <p role="status" className="mb-1.5 text-[11px] font-bold text-seal">
+          {exportError}
+        </p>
+      )}
       {members.length === 0 ? (
         <p className="text-[11px] text-muted">在籍中の外国人がいません。</p>
       ) : (
         <ul className="flex flex-col gap-1">
           {members.map((w) => {
             const by = takenBy.get(w.id);
+            const ext = extTaken.get(w.id);
             const isApplicant = allApplicantIds.has(w.id);
             // ほかの所属機関（転職先）で２号を申請する人
             const elsewhere = isApplicant && orgIdOf(w.id) !== organizationId;
@@ -466,6 +623,10 @@ export function OrgSsw2Instruction({
                 ) : by ? (
                   <span className="rounded border border-seal/40 bg-seal/10 px-1.5 py-0.5 font-bold text-seal">
                     {by}さんの指導対象者
+                  </span>
+                ) : ext ? (
+                  <span className="rounded border border-amber-400/60 bg-amber-50 px-1.5 py-0.5 font-bold text-amber-700">
+                    {ext.name || "（氏名未入力）"}さん（支援対象外）の指導対象者
                   </span>
                 ) : (
                   <span className="rounded border border-border px-1.5 py-0.5 text-muted">

@@ -29,10 +29,12 @@ import {
   deleteSsw2Instructee,
   fetchSsw2PrepWorkerIds,
   insertSsw2Instructee,
+  listSsw2ExternalInstructors,
   listSsw2InstructionLinks,
   listSsw2Instructees,
   updateSsw2Instructee,
 } from "@/lib/supabase/queries/ssw2-instructees";
+import { externalInstructorLabel, externalTakenMap } from "@/lib/ssw2-external-instructors";
 import { SSW2_PLEDGE_GUIDE_HREF } from "@/lib/ssw2-pledge-guide";
 
 const INPUT =
@@ -91,8 +93,10 @@ export function Ssw2Instructees({
             .maybeSingle()
             .then(({ data }) => ssw2DutiesOf(data as { ssw2_duties?: unknown } | null))
         : Promise.resolve(EMPTY_SSW2_DUTIES),
+      // 支援対象外の２号の方の指導対象者（0250。未適用なら空）
+      listSsw2ExternalInstructors(supabase),
     ])
-      .then(([list, links, ssw2PrepIds, res, org]) => {
+      .then(([list, links, ssw2PrepIds, res, org, externals]) => {
         if (cancelled) return;
         setRows(list);
         setAllLinks(links);
@@ -101,6 +105,10 @@ export function Ssw2Instructees({
         const taken = new Map<string, string>();
         for (const l of links) {
           if (l.applicantId !== workerId && l.targetWorkerId) taken.set(l.targetWorkerId, l.applicantName);
+        }
+        // 支援対象外の２号の方（所属機関から聞き取り）が指導している人も選べない
+        for (const [id, e] of externalTakenMap(externals)) {
+          if (!taken.has(id)) taken.set(id, externalInstructorLabel(e.name));
         }
         setCandidates(
           instructeeCandidates(((res.data as InstructeeCandidateWorker[] | null) ?? []), {
