@@ -3,6 +3,8 @@
 // 所属機関の「２号の指導体制」から出す在籍名簿（２号の指導担当つき）のエクセル。
 
 import type { CellValue, SheetSpec } from "@/lib/xlsx-export";
+import { calcSsw } from "@/lib/ssw/calc";
+import type { WorkHistory } from "@/types/ssw";
 
 export interface Ssw2ExternalInstructor {
   id: string;
@@ -58,6 +60,7 @@ export interface Ssw2RosterWorker {
   employment_start: string; // この機関での雇用開始日
   residence_expiry_date: string;
   assigned_office: string;
+  special_extension?: boolean; // 特例延長者
 }
 
 // 在籍者ごとの２号の指導の状況
@@ -94,6 +97,7 @@ export const SSW2_ROSTER_HEADERS = [
   "在留カード番号",
   "雇用開始",
   "在留期限日",
+  "特例延長",
   "配属先",
   "２号の指導の状況",
   "指導する２号の方",
@@ -102,7 +106,7 @@ export const SSW2_ROSTER_HEADERS = [
   "備考",
 ] as const;
 
-const SSW2_ROSTER_WIDTHS = [5, 26, 22, 10, 12, 6, 12, 22, 16, 12, 12, 12, 26, 26, 30, 24, 60];
+const SSW2_ROSTER_WIDTHS = [5, 26, 22, 10, 12, 6, 12, 22, 16, 12, 12, 12, 12, 26, 26, 30, 24, 60];
 
 // 在籍名簿と同じく、雇用開始日の古い順（未登録は最後、同じ日は氏名順）
 export function sortSsw2RosterRows<T extends { worker: Ssw2RosterWorker }>(rows: T[]): T[] {
@@ -135,6 +139,7 @@ function rosterCells(w: Ssw2RosterWorker, s: Ssw2MemberState, index: number, not
     w.residence_card_no,
     w.employment_start,
     w.residence_expiry_date,
+    w.special_extension ? "特例延長者" : "",
     w.assigned_office,
     ssw2StateLabel(s),
     by,
@@ -236,4 +241,44 @@ export function ssw2ReleaseMessage(released: Ssw2ReleasedLink[]): string {
     lines.push(`${r.targetName}さんを、${r.instructorName}さんの特定技能２号の指導対象から外しました。`);
   }
   return lines.join("\n");
+}
+
+// 退職で外した記録（0252）
+export interface Ssw2Release {
+  id: string;
+  organization_id: string | null;
+  instructor_worker_id: string | null;
+  external_instructor_id: string | null;
+  instructor_name: string;
+  target_worker_id: string | null;
+  target_name: string;
+  reason: "instructor" | "target";
+  left_on: string | null;
+  released_at: string;
+}
+
+// 「LIM（2026-12-10 退職）」
+export function retiredTargetText(name: string, leftOn: string | null): string {
+  return `${name || "（氏名未入力）"}（${leftOn ? `${leftOn} 退職` : "退職"}）`;
+}
+
+// ---- 特例延長者（特定技能1号で通算5年を超えて更新している人） ----
+
+// 特定技能1号のままで、
+//  ・通算（職歴）で5年に達している、または
+//  ・在留期限が、通算5年に届く日（満了予定日）より後になっている
+// 人を特例延長者とみなす（職歴の登録が無い人は判定しない）
+export function isSsw1SpecialExtension(
+  residenceStatus: string | null | undefined,
+  histories: WorkHistory[],
+  residenceExpiry: string | null | undefined,
+  today: string,
+): boolean {
+  const s = (residenceStatus ?? "").replace(/１/g, "1").replace(/２/g, "2");
+  if (!s.includes("特定技能1号") || s.includes("特定活動")) return false;
+  if (histories.length === 0) return false;
+  const c = calcSsw(histories, today);
+  if (c.counted.length === 0) return false;
+  if (c.remainDays === 0) return true;
+  return !!(c.expiry && residenceExpiry && residenceExpiry > c.expiry);
 }

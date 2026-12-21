@@ -5,6 +5,7 @@ import {
   externalInstructorLabel,
   type Ssw2ExternalInstructor,
   type Ssw2ExternalInstructorInput,
+  type Ssw2Release,
   type Ssw2ReleasedLink,
 } from "@/lib/ssw2-external-instructors";
 
@@ -188,6 +189,7 @@ export async function listSsw2RosterWorkers(
 //  ・退職した人が指導していた人（ssw2_instructees の worker_id）→ その行を消し、対象者は「空き」に戻る
 //  ・退職した人が指導を受けていた（target_worker_id）→ その行を消す（２号の方の対象者から外れる）
 //  ・支援対象外の２号の方（0250）の指導対象に入っていた → target_worker_ids から外す
+// 外した内容は ssw2_instruction_releases（0252）に退職日と一緒に残す（未適用なら残さずに続ける）。
 // 外した内容を返す（画面のお知らせに使う）。0250 が未適用でもほかは外す
 export async function releaseSsw2InstructionForRetired(
   supabase: SupabaseClient,
@@ -197,6 +199,19 @@ export async function releaseSsw2InstructionForRetired(
   if (ids.length === 0) return [];
   const idSet = new Set(ids);
   const released: Ssw2ReleasedLink[] = [];
+  const logs: Omit<Ssw2Release, "id" | "released_at">[] = [];
+  // 退職した人の氏名・退職日・所属機関（記録に残す）
+  const { data: infoRows } = await supabase
+    .from("workers")
+    .select("id, name, leaving_on, current_organization_id")
+    .in("id", ids);
+  const info = new Map(
+    (
+      (infoRows as
+        | { id: string; name: string; leaving_on: string | null; current_organization_id: string | null }[]
+        | null) ?? []
+    ).map((r) => [r.id, r]),
+  );
   const list = ids.map((id) => `"${id}"`).join(",");
   const { data, error } = await supabase
     .from("ssw2_instructees")
@@ -223,22 +238,30 @@ export async function releaseSsw2InstructionForRetired(
       );
     if (delErr) throw delErr;
     for (const r of rows) {
-      released.push({
-        instructorName: r.workers?.name ?? "（不明）",
-        targetName: r.name || "（氏名未入力）",
-        reason: idSet.has(r.worker_id) ? "instructor" : "target",
+      const reason = idSet.has(r.worker_id) ? "instructor" : "target";
+      const instructorName = r.workers?.name ?? "（不明）";
+      const targetName = r.name || "（氏名未入力）";
+      released.push({ instructorName, targetName, reason });
+      const who = info.get(reason === "instructor" ? r.worker_id : (r.target_worker_id ?? ""));
+      logs.push({
+        organization_id: who?.current_organization_id ?? null,
+        instructor_worker_id: r.worker_id,
+        external_instructor_id: null,
+        instructor_name: instructorName,
+        target_worker_id: r.target_worker_id,
+        target_name: targetName,
+        reason,
+        left_on: who?.leaving_on ?? null,
       });
     }
   }
   // 支援対象外の２号の方の指導対象から外す（0250 未適用なら何もしない）
   const { data: ext, error: extErr } = await supabase
     .from("ssw2_external_instructors")
-    .select("id, name, target_worker_ids")
+    .select("id, name, target_worker_ids, organization_id")
     .overlaps("target_worker_ids", ids);
   if (!extErr && ext && ext.length > 0) {
-    const { data: names } = await supabase.from("workers").select("id, name").in("id", ids);
-    const nameOf = new Map(((names as { id: string; name: string }[] | null) ?? []).map((n) => [n.id, n.name]));
-    for (const e of ext as { id: string; name: string; target_worker_ids: string[] }[]) {
+    for (const e of ext as { id: string; name: string; target_worker_ids: string[]; organization_id: string }[]) {
       const next = (e.target_worker_ids ?? []).filter((id) => !idSet.has(id));
       const { error: upErr } = await supabase
         .from("ssw2_external_instructors")
@@ -246,14 +269,34 @@ export async function releaseSsw2InstructionForRetired(
         .eq("id", e.id);
       if (upErr) continue;
       for (const id of e.target_worker_ids ?? []) {
-        if (idSet.has(id))
-          released.push({
-            instructorName: externalInstructorLabel(e.name),
-            targetName: nameOf.get(id) ?? "（不明）",
-            reason: "target",
-          });
+        if (!idSet.has(id)) continue;
+        const who = info.get(id);
+        const targetName = who?.name ?? "（不明）";
+        released.push({ instructorName: externalInstructorLabel(e.name), targetName, reason: "target" });
+        logs.push({
+          organization_id: e.organization_id,
+          instructor_worker_id: null,
+          external_instructor_id: e.id,
+          instructor_name: e.name,
+          target_worker_id: id,
+          target_name: targetName,
+          reason: "target",
+          left_on: who?.leaving_on ?? null,
+        });
       }
     }
   }
+  // 記録を残す（0252 未適用なら残さない）
+  if (logs.length > 0) await supabase.from("ssw2_instruction_releases").insert(logs);
   return released;
+}
+
+// 退職で外した記録（0252）。未適用なら空
+export async function listSsw2InstructionReleases(supabase: SupabaseClient): Promise<Ssw2Release[]> {
+  const { data, error } = await supabase
+    .from("ssw2_instruction_releases")
+    .select("*")
+    .order("left_on", { ascending: true });
+  if (error) return [];
+  return (data as Ssw2Release[] | null) ?? [];
 }
