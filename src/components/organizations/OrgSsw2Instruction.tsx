@@ -214,11 +214,21 @@ export function OrgSsw2Instruction({
     };
   }, [organizationId]);
 
-  // 在籍者の名簿の項目と職歴は、在籍者が決まってから読む
-  const memberKey = workers
-    .filter((w) => w.current_organization_id === organizationId && w.status !== "退職")
-    .map((w) => w.id)
-    .join(",");
+  // 在籍者の名簿の項目と職歴は、在籍者が決まってから読む。
+  // この機関の在籍者を指導している人・この機関へ転職して２号を申請する人（在籍者でない人）の
+  // 生年月日・国籍・社員コードも「２号の方ごとの指導対象者」に出すので一緒に読む
+  const memberKey = (() => {
+    const ids = new Set(
+      workers
+        .filter((w) => w.current_organization_id === organizationId && w.status !== "退職")
+        .map((w) => w.id),
+    );
+    const extra = new Set<string>();
+    for (const w of workers) if (w.application_prep_organization_id === organizationId) extra.add(w.id);
+    for (const l of rawLinks) if (l.targetWorkerId && ids.has(l.targetWorkerId)) extra.add(l.applicantId);
+    for (const id of extra) ids.add(id);
+    return [...ids].sort().join(",");
+  })();
   useEffect(() => {
     if (!memberKey) return;
     let cancelled = false;
@@ -401,12 +411,20 @@ export function OrgSsw2Instruction({
     .map((id) => {
       const mine = links.filter((l) => l.applicantId === id);
       const gone = retiredOf({ workerId: id });
+      const r = rosterRaw.get(id) ?? {};
       return {
         name: workerById.get(id)?.name ?? mine[0]?.applicantName ?? "（不明）",
+        employee_code: str(r.employee_code),
         kind: allApplicantIds.has(id) ? SSW2_INSTRUCTOR_KIND.applicant : SSW2_INSTRUCTOR_KIND.holder,
-        birth: "",
-        nationality: "",
-        targets: [...mine.map((l) => l.targetName || "（氏名未入力）"), ...gone.map((g) => `${g}で外れました`)],
+        birth: str(r.birth),
+        nationality: str(r.nationality),
+        targets: [
+          ...mine.map((l) => ({
+            name: l.targetName || "（氏名未入力）",
+            employee_code: l.targetWorkerId ? str(rosterRaw.get(l.targetWorkerId)?.employee_code) : "",
+          })),
+          ...gone.map((g) => ({ name: `${g}で外れました`, employee_code: "" })),
+        ],
         note: showExempt(id) ? SSW2_PLEDGE_EXEMPT_NOTE : "",
       };
     })
@@ -415,12 +433,16 @@ export function OrgSsw2Instruction({
   for (const e of orgExternals) {
     rosterGroups.push({
       name: e.name,
+      employee_code: "",
       kind: SSW2_INSTRUCTOR_KIND.external,
       birth: e.birth ?? "",
       nationality: e.nationality,
       targets: [
-        ...(e.target_worker_ids ?? []).map((id) => workerById.get(id)?.name ?? "（不明）"),
-        ...retiredOf({ externalId: e.id }).map((g) => `${g}で外れました`),
+        ...(e.target_worker_ids ?? []).map((id) => ({
+          name: workerById.get(id)?.name ?? "（不明）",
+          employee_code: str(rosterRaw.get(id)?.employee_code),
+        })),
+        ...retiredOf({ externalId: e.id }).map((g) => ({ name: `${g}で外れました`, employee_code: "" })),
       ],
       note: e.note,
     });
