@@ -341,6 +341,13 @@ export function OrgSsw2Instruction({
   };
 
   const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
+
+  // 指導対象者を紐付けている（または紐付けていて退職で外れた）２号の人は、1-32号を出しているので
+  // 「２号を取ったときに1-32号はいらなかった」のチェックと備考は出さない
+  const hasInstructees = (workerId: string): boolean =>
+    rawLinks.some((l) => l.applicantId === workerId) ||
+    releases.some((r) => r.instructor_worker_id === workerId && r.reason === "target");
+  const showExempt = (workerId: string): boolean => exempt.has(workerId) && !hasInstructees(workerId);
   const specialExtension = (w: Ssw2Worker): boolean =>
     isSsw1SpecialExtension(
       w.residence_status,
@@ -378,7 +385,7 @@ export function OrgSsw2Instruction({
     return {
       worker,
       state: st,
-      note: st.kind === "holder" && exempt.has(w.id) ? SSW2_PLEDGE_EXEMPT_NOTE : "",
+      note: st.kind === "holder" && showExempt(w.id) ? SSW2_PLEDGE_EXEMPT_NOTE : "",
     };
   });
   // ２号の方ごと: この機関で申請する人・この機関の在籍者を指導している人・退職で外れた人がいる人と、支援対象外の方
@@ -396,7 +403,7 @@ export function OrgSsw2Instruction({
         birth: "",
         nationality: "",
         targets: [...mine.map((l) => l.targetName || "（氏名未入力）"), ...gone.map((g) => `${g}で外れました`)],
-        note: exempt.has(id) ? SSW2_PLEDGE_EXEMPT_NOTE : "",
+        note: showExempt(id) ? SSW2_PLEDGE_EXEMPT_NOTE : "",
       };
     })
     // 指導対象者も備考も無い２号の人は載せない
@@ -781,7 +788,7 @@ export function OrgSsw2Instruction({
                       特定技能２号（指導する側）
                     </span>
                     {/* ２号を取ったときに1-32号がいらなかった人（0251） */}
-                    {exemptReady && (
+                    {exemptReady && !hasInstructees(w.id) && (
                       <label className="inline-flex items-center gap-1 rounded border border-brand/40 px-1.5 py-0.5 text-brand">
                         <input
                           type="checkbox"
@@ -792,7 +799,7 @@ export function OrgSsw2Instruction({
                         ２号を取ったときに1-32号はいらなかった
                       </label>
                     )}
-                    {exempt.has(w.id) && (
+                    {showExempt(w.id) && (
                       <span className="basis-full rounded border border-amber-400/60 bg-amber-50 px-2 py-1 text-amber-800">
                         備考：{SSW2_PLEDGE_EXEMPT_NOTE}
                       </span>
