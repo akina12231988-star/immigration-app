@@ -69,7 +69,7 @@ import {
   buildRenewalPlaceholders,
   isRenewalPlaceholder,
 } from "@/lib/renewal-placeholders";
-import { isImmigrationAppliedStatus, normalizeTodoKey } from "@/lib/todo";
+import { isImmigrationAppliedStatus, isPrepSubmitReady, normalizeTodoKey } from "@/lib/todo";
 import { listTodos, type TodoRow } from "@/lib/supabase/queries/todos";
 import type { Application } from "@/types/application";
 import { ApprovedCard } from "./ApprovedCard";
@@ -417,12 +417,12 @@ export function ApplicationsExplorer({
   // 申請前＜入管提出！！＞の擬似行（申請準備のTODOが「入管へ申請！！」になった人）。
   // TODOが読み込めない間（0102未適用を含む）は従来どおり全員表示する
   const appliedPlaceholders = useMemo(() => {
-    const isApplied = (a: Application) => {
-      if (!appliedPrep) return true;
-      if (a.workerId && appliedPrep.workerIds.has(a.workerId)) return true;
-      const key = normalizeTodoKey(workersById.get(a.workerId ?? "")?.residence_renewal_todo ?? "");
-      return key ? appliedPrep.todoKeys.has(key) : false;
-    };
+    // 今の申請TODO番号（外国人情報の申請準備のTODO番号）のTODOが「入管へ申請！！」かで見る。
+    // 同じ人の前の申請のTODO（すでに入管へ申請したもの）が「入管へ申請！！」のまま残っていても、
+    // 今の申請準備がまだ未着手なら出さない。今のTODO番号が未入力の人だけ、外国人で見る
+    const isApplied = (a: Application) =>
+      !appliedPrep ||
+      isPrepSubmitReady(a.workerId, workersById.get(a.workerId ?? "")?.residence_renewal_todo, appliedPrep);
     return buildRenewalPlaceholders(renewalWorkers, applications, TODAY, orgNameById).filter(isApplied);
   }, [renewalWorkers, applications, orgNameById, appliedPrep, workersById]);
 

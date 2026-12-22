@@ -467,6 +467,20 @@ export function isImmigrationAppliedStatus(status: string): boolean {
   return status.includes("入管へ申請");
 }
 
+// 申請一覧の「申請前＜入管提出！！＞」に出すか。
+// 今の申請TODO番号（外国人情報の申請準備のTODO番号）のTODOが「入管へ申請！！」かで見る。
+// 同じ人の前の申請のTODOが「入管へ申請！！」のまま残っていても、今のTODOがまだなら出さない。
+// 今のTODO番号が未入力の人だけ、その人の申請準備のTODOのどれかが「入管へ申請！！」かで見る
+export function isPrepSubmitReady(
+  workerId: string | null | undefined,
+  currentTodoNo: string | null | undefined,
+  applied: { workerIds: Set<string>; todoKeys: Set<string> },
+): boolean {
+  const key = normalizeTodoKey(currentTodoNo ?? "");
+  if (key) return applied.todoKeys.has(key);
+  return !!workerId && applied.workerIds.has(workerId);
+}
+
 // TODO番号の突き合わせ用の正規化（「TODO-1357」「#812」「 812 」→「1357」「812」「812」）。
 // 郵送請求の判定記録など、書き方が揺れる番号どうしをリンクさせるのに使う
 export function normalizeTodoKey(s: string): string {
