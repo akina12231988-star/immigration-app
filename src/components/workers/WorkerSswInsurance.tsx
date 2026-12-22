@@ -5,7 +5,6 @@ import Link from "next/link";
 import { FileImage, FileText, Loader2, ShieldCheck, Trash2, TriangleAlert, Upload } from "lucide-react";
 import { FileDropArea } from "@/components/ui/FileDropArea";
 import { createClient } from "@/lib/supabase/client";
-import { compressImage } from "@/lib/image-compress";
 import { dbErrorMessage } from "@/lib/errors";
 import {
   ensureSswTodo,
@@ -33,11 +32,11 @@ import type { TodoStatusOption } from "@/lib/todo";
 import { isSswInsuranceRenewalTarget, remainingLabel } from "@/lib/worker-alerts";
 import { formatSalesYen } from "@/lib/sales";
 import {
-  createSswCertTicket,
   deleteSswCert,
   getSswCertPreviewUrl,
   registerSswCert,
 } from "@/app/(app)/todos/ssw-insurance/actions";
+import { uploadSswCertFile } from "@/app/(app)/todos/ssw-insurance/upload-cert";
 import type { SalesEntryRow, Worker } from "@/types/db";
 
 // 外国人詳細の「特定技能総合保険」の枠。
@@ -170,20 +169,12 @@ export function WorkerSswInsurance({
     setBusy(kind);
     setError(null);
     try {
-      const compressed = await compressImage(file);
-      const ticket = await createSswCertTicket(worker.id, compressed.fileName, compressed.mimeType);
-      if (!ticket.ok) throw new Error(ticket.message);
-      const { error: upErr } = await createClient()
-        .storage.from("app-files")
-        .uploadToSignedUrl(ticket.path, ticket.token, compressed.blob, { contentType: compressed.mimeType });
-      if (upErr) throw new Error(`アップロードに失敗しました: ${upErr.message}`);
+      const uploaded = await uploadSswCertFile(worker.id, file);
       const res = await registerSswCert({
         workerId: worker.id,
         certNo: kind === SSW_CERT_KIND_CERT ? f.no.trim() : "",
         expiryDate: kind === SSW_CERT_KIND_CERT ? f.expiry : "",
-        path: ticket.path,
-        fileName: compressed.fileName,
-        mimeType: compressed.mimeType,
+        ...uploaded,
         kind,
       });
       if (!res.ok) throw new Error(res.message);

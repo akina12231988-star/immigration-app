@@ -15,6 +15,7 @@ export function FileDropArea({
   style,
   title = "ここにファイルをドロップしてもアップロードできます",
   dropLabel,
+  dropHighlight = !!dropLabel,
   children,
 }: {
   id?: string;
@@ -24,10 +25,11 @@ export function FileDropArea({
   style?: React.CSSProperties;
   title?: string;
   dropLabel?: string; // 重ねたときに出す添付先の名前
+  dropHighlight?: boolean; // ファイルを持ってきている間、点線で囲む（表の中など、dropLabel の文字が入らない小さい枠用）
   children: React.ReactNode;
 }) {
   const [over, setOver] = useState(false);
-  const dragging = useFileDragging(!!dropLabel && !disabled);
+  const dragging = useFileDragging(dropHighlight && !disabled);
 
   return (
     <div
