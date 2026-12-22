@@ -1,9 +1,10 @@
 "use client";
 
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { ChevronDown, ChevronRight, Download, Loader2, Mail, MessageCircle, Plus, Receipt } from "lucide-react";
+import { ChevronDown, ChevronRight, Download, Loader2, Mail, MessageCircle, Paperclip, Plus, Receipt, Upload, X } from "lucide-react";
 import { CopyButton } from "@/components/ui/CopyButton";
+import { FileDropArea } from "@/components/ui/FileDropArea";
 import { createClient } from "@/lib/supabase/client";
 import { dbErrorMessage } from "@/lib/errors";
 import { messengerWebUrl } from "@/lib/messenger-link";
@@ -56,6 +57,7 @@ import { updateTodo } from "@/lib/supabase/queries/todos";
 // 特定技能総合保険のTODOの完了の経過（0139）
 const SSW_JOIN_DONE_STATUS = "完了";
 import { registerSswCert } from "./actions";
+import { uploadSswCertFile } from "./upload-cert";
 
 // 特定技能総合保険の画面（案A）の部品。申込サイトの2つの画面と同じ並びにする。
 //  ・SswTabBar: 加入手続き／解約手続き／加入中／加入しない
@@ -926,17 +928,31 @@ export function SswResultTable({
   onSaved: () => void;
   onError: (message: string | null) => void;
 }) {
+  // 添付の枠の外にファイルを落としたとき、ブラウザがそのファイルを開いて入力中の内容が消えるのを防ぐ
+  useEffect(() => {
+    const block = (e: DragEvent) => {
+      if (e.dataTransfer?.types.includes("Files")) e.preventDefault();
+    };
+    window.addEventListener("dragover", block);
+    window.addEventListener("drop", block);
+    return () => {
+      window.removeEventListener("dragover", block);
+      window.removeEventListener("drop", block);
+    };
+  }, []);
+
   return (
     <div className="flex flex-col gap-2">
       <p className="text-sm font-black">② 加入の結果を登録（申込サイトの「被保険者検索」と同じ並び）</p>
       <p className="text-[11px] leading-relaxed text-muted">
         申込手続中の人です。申込サイトの被保険者検索の結果を入れて「登録」を押すと、保険終期と被保険者証が記録され「加入中」に移ります。
+        被保険者証の画像・PDFは、その人の「被保険者証」の枠にドラッグ＆ドロップしてください（「登録」を押したときに保存され、外国人詳細からも開けます）。
       </p>
       {rows.length === 0 ? (
         <p className="rounded-xl border border-border bg-background p-4 text-center text-[11px] text-muted">申込手続中の人はいません。</p>
       ) : (
         <div className="overflow-x-auto rounded-xl border border-[#9fd3e0] bg-surface">
-          <table className="w-full min-w-[68rem] border-collapse text-xs">
+          <table className="w-full min-w-[72rem] border-collapse text-xs">
             <thead>
               <tr>
                 <th className={`${TH} text-left`}>被保険者名</th>
@@ -945,7 +961,7 @@ export function SswResultTable({
                 <th className={TH}>加入依頼日</th>
                 <th className={TH}>保険始期</th>
                 <th className={TH}>保険終期</th>
-                <th className={TH}>被保険者証</th>
+                <th className={`${TH} min-w-[12rem]`}>被保険者証（番号・画像）</th>
                 <th className={TH}>請求書のリンク</th>
                 <th className={TH}></th>
               </tr>
@@ -987,7 +1003,17 @@ function SswResultRow({
   const [endOn, setEndOn] = useState(registeredAfterRequest ? (w.ssw_insurance_expiry_date ?? "") : "");
   const [certNo, setCertNo] = useState(registeredAfterRequest ? (w.ssw_insurance_no ?? "") : "");
   const [invoiceUrl, setInvoiceUrl] = useState("");
+  // 被保険者証の画像・PDF（「登録」を押すまでは手元に持っておくだけ）
+  const [certFiles, setCertFiles] = useState<File[]>([]);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+
+  const addCertFiles = (list: FileList) => {
+    const files = Array.from(list);
+    const accepted = files.filter((f) => f.type.startsWith("image/") || f.type === "application/pdf");
+    onError(accepted.length < files.length ? "被保険者証に添付できるのは画像またはPDFだけです" : null);
+    setCertFiles((prev) => [...prev, ...accepted]);
+  };
 
   const save = async () => {
     const url = invoiceUrl.trim();
@@ -999,9 +1025,15 @@ function SswResultRow({
       onError("保険終期を入れるときは、被保険者証の番号も入れてください");
       return;
     }
+    if (certFiles.length > 0 && !endOn) {
+      onError("被保険者証の画像を登録するときは、保険終期と被保険者証の番号も入れてください");
+      return;
+    }
     setBusy(true);
     onError(null);
     try {
+      // 画像を先に保存する（失敗したときに、画像のないまま「加入中」に移らないように）
+      const uploaded = await Promise.all(certFiles.map((f) => uploadSswCertFile(w.id, f)));
       // 受付番号・加入依頼日・保険始期は先に控えておける（結果が出る前でも保存できる）
       await updateSswInsurance(createClient(), w.id, {
         ssw_insurance_request_no: requestNo.trim(),
@@ -1018,13 +1050,17 @@ function SswResultRow({
           : {}),
       });
       if (endOn) {
-        const res = await registerSswCert({
-          workerId: w.id,
-          certNo: certNo.trim(),
-          expiryDate: endOn,
-          invoiceUrl: url,
-        });
-        if (!res.ok) throw new Error(res.message);
+        // 画像は1枚ずつ記録する（請求書のリンクは1件目だけ）。画像がなければ番号・期限だけを記録する
+        for (const [i, file] of (uploaded.length > 0 ? uploaded : [undefined]).entries()) {
+          const res = await registerSswCert({
+            workerId: w.id,
+            certNo: certNo.trim(),
+            expiryDate: endOn,
+            invoiceUrl: i === 0 ? url : "",
+            ...file,
+          });
+          if (!res.ok) throw new Error(res.message);
+        }
         // 加入の結果（保険終期・被保険者証）が入ったら、加入手続きのTODOを「完了」にする。
         // TODOが「申込手続中」のままだと、加入中になってもこの表（②）から消えないため
         const joinTodo = row.todos.join;
@@ -1032,6 +1068,7 @@ function SswResultRow({
           await updateTodo(createClient(), joinTodo.id, { status: SSW_JOIN_DONE_STATUS });
         }
       }
+      setCertFiles([]);
       onSaved();
     } catch (err) {
       onError(dbErrorMessage(err, MIGRATION, "登録に失敗しました"));
@@ -1059,7 +1096,53 @@ function SswResultRow({
         <input type="date" value={endOn} onChange={(e) => setEndOn(e.target.value)} disabled={!canEdit} aria-label={`${w.name}の保険終期`} className={CELL_INPUT} />
       </td>
       <td className={TD}>
-        <input value={certNo} onChange={(e) => setCertNo(e.target.value)} disabled={!canEdit} placeholder="B000000000" aria-label={`${w.name}の被保険者証`} className={CELL_INPUT} />
+        <input value={certNo} onChange={(e) => setCertNo(e.target.value)} disabled={!canEdit} placeholder="B000000000" aria-label={`${w.name}の被保険者証の番号`} className={CELL_INPUT} />
+        <FileDropArea
+          onFiles={addCertFiles}
+          disabled={!canEdit || busy}
+          title={`${w.name}の被保険者証（画像・PDF）をここにドロップ`}
+          dropHighlight
+          className={`mt-1 rounded-lg border border-dashed p-1 ${certFiles.length > 0 ? "border-status-approved-fg/40 bg-status-approved-bg/30" : "border-border bg-background"}`}
+        >
+          {certFiles.map((f, i) => (
+            <span key={i} className="flex items-center gap-1 px-1 py-0.5 text-[11px]">
+              <Paperclip size={11} className="shrink-0 text-muted" />
+              <span className="w-0 min-w-0 flex-1 truncate" title={f.name}>
+                {f.name}
+              </span>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setCertFiles((prev) => prev.filter((_, j) => j !== i))}
+                aria-label={`${f.name}を外す`}
+                className="shrink-0 text-muted hover:text-seal disabled:opacity-50"
+              >
+                <X size={12} />
+              </button>
+            </span>
+          ))}
+          <input
+            ref={fileInput}
+            type="file"
+            accept="image/*,application/pdf"
+            multiple
+            hidden
+            onChange={(e) => {
+              if (e.target.files) addCertFiles(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <button
+            type="button"
+            disabled={!canEdit || busy}
+            onClick={() => fileInput.current?.click()}
+            aria-label={`${w.name}の被保険者証の画像を選ぶ`}
+            className="flex min-h-[32px] w-full items-center justify-center gap-1 text-[11px] font-bold text-brand disabled:opacity-50"
+          >
+            <Upload size={12} />
+            {certFiles.length > 0 ? "画像を追加" : "画像をドロップ／選ぶ"}
+          </button>
+        </FileDropArea>
       </td>
       <td className={TD}>
         <input type="url" value={invoiceUrl} onChange={(e) => setInvoiceUrl(e.target.value)} disabled={!canEdit} placeholder="https://..." aria-label={`${w.name}の請求書のリンク`} className={CELL_INPUT} />
