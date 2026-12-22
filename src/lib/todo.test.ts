@@ -26,6 +26,7 @@ import {
   stageOfStatus,
   withExamSummary,
   type TodoStatusOption,
+  isPrepSubmitReady,
 } from "@/lib/todo";
 
 describe("nextTodoNo", () => {
@@ -428,5 +429,19 @@ describe("appNoProgress（アプリケーションNo.の申込の進み具合）
     );
     expect(done.map((s) => s.state)).toEqual(["done", "done", "done"]);
     expect(done[2].detail).toBe("No. A123");
+  });
+});
+
+describe("isPrepSubmitReady（申請前＜入管提出！！＞に出すか）", () => {
+  const applied = { workerIds: new Set(["w1"]), todoKeys: new Set(["1355"]) };
+  test("前の申請のTODOが「入管へ申請！！」のままでも、今のTODOがまだなら出さない", () => {
+    expect(isPrepSubmitReady("w1", "TODO-2263", applied)).toBe(false);
+  });
+  test("今のTODOが「入管へ申請！！」なら出す", () => {
+    expect(isPrepSubmitReady("w1", "TODO-1355", applied)).toBe(true);
+  });
+  test("今のTODO番号が未入力なら、その人のTODOで見る", () => {
+    expect(isPrepSubmitReady("w1", "", applied)).toBe(true);
+    expect(isPrepSubmitReady("w2", null, applied)).toBe(false);
   });
 });
