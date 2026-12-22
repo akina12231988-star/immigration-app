@@ -154,6 +154,11 @@ export function sswCertKind(row: Pick<SswCertRow, "kind">): string {
   return row.kind || SSW_CERT_KIND_CERT;
 }
 
+// 画像・PDFが付いた記録か（番号・有効期限・請求書のリンクだけの記録もある）
+export function hasSswCertFile(row: Pick<SswCertRow, "file_name" | "mime_type">): boolean {
+  return !!(row.file_name || row.mime_type);
+}
+
 export async function listSswCerts(
   supabase: SupabaseClient,
   workerId: string,

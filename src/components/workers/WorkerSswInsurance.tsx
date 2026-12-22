@@ -8,6 +8,7 @@ import { createClient } from "@/lib/supabase/client";
 import { dbErrorMessage } from "@/lib/errors";
 import {
   ensureSswTodo,
+  hasSswCertFile,
   listSswCerts,
   SSW_CERT_KIND_CERT,
   SSW_CERT_KIND_REFUND,
@@ -151,8 +152,10 @@ export function WorkerSswInsurance({
   const retired = worker.status === "退職";
   // 退職しているのに加入したまま（解約手続きが終わっていない）→ 解約手続きのTODOを案内する
   const needsCancel = retired && joined && !(pair.cancel && pair.cancel.done);
-  const certFiles = certs.filter((c) => sswCertKind(c) === SSW_CERT_KIND_CERT);
-  const refundFiles = certs.filter((c) => sswCertKind(c) === SSW_CERT_KIND_REFUND);
+  // 番号・期限だけの記録（画像なし）は添付に数えない
+  const withFile = certs.filter(hasSswCertFile);
+  const certFiles = withFile.filter((c) => sswCertKind(c) === SSW_CERT_KIND_CERT);
+  const refundFiles = withFile.filter((c) => sswCertKind(c) === SSW_CERT_KIND_REFUND);
 
   const save = async (patch: Parameters<typeof updateSswInsurance>[2], migration = MIG_BASE) => {
     setError(null);
