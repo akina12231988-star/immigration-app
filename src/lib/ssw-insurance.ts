@@ -15,6 +15,10 @@ export const SSW_INSURANCE_TODO_KIND = "特定技能総合保険";
 // 作るTODOの内容（この2種類だけ。行の突き合わせにも使う）
 export const SSW_JOIN_TODO_TITLE = "特定技能総合保険の加入手続き";
 export const SSW_CANCEL_TODO_TITLE = "特定技能総合保険の解約手続き";
+// 解約手続きのTODOか（所属機関名の付いた「…の解約手続き（〇〇）」も含む）
+export function isSswCancelTodoTitle(title: string): boolean {
+  return title.startsWith(SSW_CANCEL_TODO_TITLE);
+}
 
 // 特定技能総合保険のTODOの経過（0139 の初期選択肢と同じ3つ）
 export const SSW_INSURANCE_STATUSES = ["未着手", "申込手続中", "完了"] as const;
@@ -88,6 +92,7 @@ export interface SswInsuranceWorker {
   residence_permit_date: string | null; // 在留許可日
   residence_period?: string; // 在留カードの在留期間（例: 1年・6月）
   leaving_on: string | null;
+  leaving_org_name?: string; // 退職した所属機関（解約はこの所属機関の保険）
   current_organization_id: string | null;
   organizations?: { name: string } | null; // 一覧では機関マスタから引くので任意
   messenger_link: string;
@@ -150,20 +155,26 @@ export function isSswStillInsured(
   return !!expiry && daysUntil(expiry, today) >= SSW_SOON_DAYS;
 }
 
+// 振込日が、今回の加入依頼より1か月以上前か（前の加入のときの振込日）
+export function isSswPaidBeforeRequest(
+  w: Pick<SswInsuranceWorker, "ssw_insurance_paid_on" | "ssw_insurance_requested_on">,
+): boolean {
+  const paid = w.ssw_insurance_paid_on;
+  const requested = w.ssw_insurance_requested_on;
+  return !!paid && !!requested && daysUntil(requested, paid) >= SSW_SOON_DAYS;
+}
+
 // 今回の申込から外すときに消す内容（受付番号・加入依頼日・保険始期・振込日）。被保険者証の番号と有効期限は残す。
 // 残しておくと、請求書作成に申し込んでいない保険料が出てしまう。
 // 振込日は、加入依頼日より1か月以上前なら前の加入のときのものなので残す
 export function sswWithdrawPatch(
   w: Pick<SswInsuranceWorker, "ssw_insurance_paid_on" | "ssw_insurance_requested_on">,
 ) {
-  const paid = w.ssw_insurance_paid_on;
-  const requested = w.ssw_insurance_requested_on;
-  const paidBefore = !!paid && !!requested && daysUntil(requested, paid) >= SSW_SOON_DAYS;
   return {
     ssw_insurance_request_no: "",
     ssw_insurance_requested_on: null,
     ssw_insurance_start_on: null,
-    ...(paidBefore ? {} : { ssw_insurance_paid_on: null }),
+    ...(isSswPaidBeforeRequest(w) ? {} : { ssw_insurance_paid_on: null }),
   };
 }
 
@@ -282,6 +293,16 @@ export interface SswTodoPair {
   cancel?: SswTodoRef;
 }
 
+export function sswTodoRefOf(
+  t: { id: string; todo_no: string; title: string; status: string },
+  options: TodoStatusOption[],
+): SswTodoRef {
+  const opts = options.filter((o) => o.kind === SSW_INSURANCE_TODO_KIND);
+  // キャンセルは完了の扱い（0216 未適用で選択肢に無くても）
+  const stage: TodoStage = t.status === SSW_TODO_CANCELED_STATUS ? "完了" : stageOfStatus(t.status, opts);
+  return { id: t.id, todo_no: t.todo_no, title: t.title, status: t.status, stage, done: stage === "完了" };
+}
+
 // 外国人ID → 加入・解約のTODO。同じ内容が複数あるときは先頭（新しい順で渡す前提）を使う
 export function sswTodosByWorker(
   todos: {
@@ -299,16 +320,9 @@ export function sswTodosByWorker(
   const map = new Map<string, SswTodoPair>();
   for (const t of todos) {
     if (t.kind !== SSW_INSURANCE_TODO_KIND || !t.worker_id || t.deleted_at) continue;
-    // キャンセルは完了の扱い（0216 未適用で選択肢に無くても）
-    const stage: TodoStage = t.status === SSW_TODO_CANCELED_STATUS ? "完了" : stageOfStatus(t.status, opts);
-    const ref: SswTodoRef = {
-      id: t.id,
-      todo_no: t.todo_no,
-      title: t.title,
-      status: t.status,
-      stage,
-      done: stage === "完了",
-    };
+    const ref = sswTodoRefOf(t, opts);
+    // 所属機関を指定した解約（0253）は、その記録のほうで見る（ここで数えると加入のTODOと間違える）
+    if (t.title !== SSW_CANCEL_TODO_TITLE && isSswCancelTodoTitle(t.title)) continue;
     const pair = map.get(t.worker_id) ?? {};
     // 解約手続き以外（既定は加入手続き）は加入のTODOとして扱う
     if (t.title === SSW_CANCEL_TODO_TITLE) {
@@ -462,11 +476,68 @@ export function sswRowTodo(row: SswInsuranceRow): SswTodoRef | undefined {
   return row.state === "cancel" ? row.todos.cancel : row.todos.join;
 }
 
-// そのTODOで手続きを進めているか（経過が未着手以外＝「申込手続中」の列に出る人）。
-// ダッシュボードの期限アラートも、この人たちは手続き中なので出さない
+// そのTODOで手続きを進めているか（申込手続中・解約書類郵送済み）。
+// 完了したTODOは前の加入のものなので数えない（次の期限のアラートに出るようにする）
 export function isSswTodoInProgress(todo: SswTodoRef | undefined): boolean {
-  // キャンセルしたTODOは手続きをしていない（次の期限のアラート・加入手続きに出るようにする）
-  return !!todo && todo.stage !== "未着手" && todo.status !== SSW_TODO_CANCELED_STATUS;
+  return todo?.stage === "進行中";
+}
+
+// 加入手続きのTODOは完了なのに、その結果（新しい有効期限）がまだ記録されていないか。
+//  ・有効期限が無い … 結果が未登録（もう一度申し込むと二重加入になるおそれがあるので②に残す）
+//  ・有効期限より後の保険始期・加入依頼日がある … 更新の申込の結果が未登録
+//  ・それ以外 … 前の加入のTODO（期限が近づいたら、また申込が要る）
+export function isSswAwaitingResult(
+  w: Pick<
+    SswInsuranceWorker,
+    "ssw_insurance_expiry_date" | "ssw_insurance_paid_on" | "ssw_insurance_start_on" | "ssw_insurance_requested_on"
+  >,
+  todo: SswTodoRef | undefined,
+): boolean {
+  if (!todo?.done || todo.status === SSW_TODO_CANCELED_STATUS) return false;
+  const expiry = w.ssw_insurance_expiry_date;
+  if (!expiry) return true;
+  return sswEffectiveStartOn(w) > expiry || (w.ssw_insurance_requested_on ?? "") > expiry;
+}
+
+// 今回の加入の申込をした記録（受付番号・加入依頼日）があるか。前の加入のときの記録は数えない
+export function hasSswRequestRecord(
+  w: Pick<
+    SswInsuranceWorker,
+    "ssw_insurance_expiry_date" | "ssw_insurance_request_no" | "ssw_insurance_requested_on"
+  >,
+): boolean {
+  const requested = w.ssw_insurance_requested_on ?? "";
+  if (!requested) return !!(w.ssw_insurance_request_no ?? "").trim();
+  const expiry = w.ssw_insurance_expiry_date;
+  return !expiry || daysUntil(expiry, requested) < SSW_SOON_DAYS;
+}
+
+// 加入手続きのTODOの経過を手で変えるときに出す注意（要らなければ空）。
+// 申込の記録がないまま「申込手続中」「完了」にすると、まだ申し込んでいない人が②（加入の結果を登録）に移ってしまうため
+export function sswJoinStatusWarning(
+  w: Pick<
+    SswInsuranceWorker,
+    "name" | "ssw_insurance_expiry_date" | "ssw_insurance_request_no" | "ssw_insurance_requested_on"
+  >,
+  status: string,
+  today: string,
+): string {
+  if (status === SSW_JOIN_APPLYING_STATUS && !hasSswRequestRecord(w)) {
+    return `${w.name}さんは、受付番号・加入依頼日がまだ入っていません。「${status}」にすると、②「加入の結果を登録」に移ります。\n\n申込サイトで、もう申し込みましたか？（まだなら「キャンセル」を押してください）`;
+  }
+  if (status === "完了" && !isSswStillInsured(w, today)) {
+    return `${w.name}さんは、新しい有効期限がまだ登録されていません。「完了」にしても加入中にはなりません。\n\n加入したときは、特定技能総合保険の画面の②で保険終期と被保険者証の番号を入れて「登録」を押すと、自動で完了になります。このまま完了にしますか？`;
+  }
+  return "";
+}
+
+// 前の加入のTODOしか無く、新しく加入手続きのTODOを作れる人か（TODOの欄に「TODOを作成」を出す）
+export function needsNewSswJoinTodo(row: SswInsuranceRow): boolean {
+  return (
+    (row.state === "expired" || row.state === "soon" || row.state === "notJoined") &&
+    !!row.todos.join?.done &&
+    !isSswAwaitingResult(row.worker, row.todos.join)
+  );
 }
 
 // 保険の期限が残っているのに、申込前の加入手続きのTODOがある人（①には出さず、別に知らせる）
@@ -489,9 +560,11 @@ export function sswPastJoinSigns(
   return signs;
 }
 
-// どちらの列に出すか。TODOが無い・経過が未着手なら左、それ以外は右
+// どちらの列に出すか。手続きを進めている人と、完了にしたのに結果が未登録の人は右、それ以外は左
 export function sswColumnOf(row: SswInsuranceRow): SswColumnKey {
-  return isSswTodoInProgress(sswRowTodo(row)) ? "inProgress" : "notStarted";
+  const todo = sswRowTodo(row);
+  if (isSswTodoInProgress(todo)) return "inProgress";
+  return row.state !== "cancel" && isSswAwaitingResult(row.worker, todo) ? "inProgress" : "notStarted";
 }
 
 // 手続きの種類。加入手続きと解約手続きは別の欄に分けて出す
@@ -955,11 +1028,16 @@ export function sswStartOnFromPaidOn(paidOn: string | null | undefined): string 
 
 // 加入の申込に使う保険始期希望日。
 // 「保険始期」（ssw_insurance_start_on）を手で入れていればそれ、無ければ振込日から出す（翌日。土日なら翌週の月曜日）。
-// ただし、前の加入のときの保険始期が残っている場合（いまの保険の有効期限より前）は使わず、振込日から出す
+// ただし、前の加入のときの保険始期が残っている場合（いまの保険の有効期限より前）は使わず、振込日から出す。
+// 振込日も前の加入のときのもの（始期が有効期限の1か月以上前になる）なら使わない（去年の日付で申し込まないように）
 export function sswEffectiveStartOn(
   w: Pick<SswInsuranceWorker, "ssw_insurance_paid_on" | "ssw_insurance_start_on" | "ssw_insurance_expiry_date">,
 ): string {
-  return sswManualStartOn(w) || sswStartOnFromPaidOn(w.ssw_insurance_paid_on);
+  const manual = sswManualStartOn(w);
+  if (manual) return manual;
+  const fromPaid = sswStartOnFromPaidOn(w.ssw_insurance_paid_on);
+  const expiry = w.ssw_insurance_expiry_date;
+  return fromPaid && expiry && daysUntil(expiry, fromPaid) >= SSW_SOON_DAYS ? "" : fromPaid;
 }
 
 // 請求書作成で「いくらだったか」を出すための保険始期。

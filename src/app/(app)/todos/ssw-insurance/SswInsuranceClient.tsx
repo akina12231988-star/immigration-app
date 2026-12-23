@@ -40,6 +40,8 @@ import {
   isSswRefundRecord,
   isSswActionRow,
   isSswJoinHeld,
+  hasSswRequestRecord,
+  needsNewSswJoinTodo,
   sswWithdrawPatch,
   isSswInsuranceTarget,
   sortSswRows,
@@ -52,6 +54,7 @@ import {
   sswDeclineNote,
   sswWorkerMonths,
   sswResidenceStatusLabel,
+  sswTodoRefOf,
   sswTodosByWorker,
   tomorrowOf,
   sswTaskOf,
@@ -65,6 +68,7 @@ import {
   type SswPermitApplication,
 } from "@/lib/ssw-insurance";
 import {
+  confirmSswJoinStatus,
   ensureSswTodo,
   listSswCerts,
   listSswInsuranceSales,
@@ -76,6 +80,21 @@ import {
   type SswSalesRow,
   listSswPermitApplications,
 } from "@/lib/supabase/queries/ssw-insurance";
+import {
+  isSswCancelTodoFinished,
+  sswCancelOrgName,
+  sswCancelRowKey,
+  sswOrgCancelRow,
+  type SswCancelRow,
+  type SswOrgCancel,
+} from "@/lib/ssw-org-cancel";
+import {
+  SSW_ORG_CANCEL_MIGRATION,
+  deleteSswOrgCancel,
+  linkSswOrgCancelTodo,
+  listSswOrgCancels,
+  updateSswOrgCancel,
+} from "@/lib/supabase/queries/ssw-org-cancels";
 import { SswApplyCheck } from "./SswApplyCheck";
 import { SswBurdenSettings } from "./SswBurdenSettings";
 import {
@@ -87,6 +106,7 @@ import {
   type SswRefundEntry,
   type SswTabKey,
 } from "./SswTables";
+import { EMPTY_ORG_CANCEL_DRAFT, SswOrgCancelForm, type SswOrgCancelDraft } from "./SswOrgCancelForm";
 import { SswRefundTable, type SswRefundRow } from "./SswRefundTable";
 import {
   deleteSswCert,
@@ -118,6 +138,10 @@ export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
   const [options, setOptions] = useState<TodoStatusOption[]>([]);
   // 保険No.（特定技能総合保険の売上）。請求した番号と、加入したかの記録を出す
   const [sales, setSales] = useState<SswSalesRow[]>([]);
+  // 所属機関ごとの解約の記録（0253）。null は未適用などで読めなかった
+  const [orgCancels, setOrgCancels] = useState<SswOrgCancel[] | null>(null);
+  // 所属機関を指定した解約の入力枠（null は閉じている）
+  const [draft, setDraft] = useState<SswOrgCancelDraft | null>(null);
   // 入管申請の記録（特定技能1号の許可が下りているかを見る）。null は読めなかった
   const [permitApps, setPermitApps] = useState<SswPermitApplication[] | null>(null);
   const [showPending, setShowPending] = useState(false);
@@ -144,23 +168,25 @@ export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
       listSswInsuranceSales(supabase),
       // 特定技能1号の許可が下りているか（読めなくても一覧は出す。そのときは許可で絞らない）
       listSswPermitApplications(supabase).catch(() => null),
+      listSswOrgCancels(supabase).catch(() => null),
     ]);
   };
 
   const reload = useCallback(async () => {
-    const [ws, os, ts, opts, sl, pa] = await fetchAll();
+    const [ws, os, ts, opts, sl, pa, oc] = await fetchAll();
     setWorkers(ws);
     setOrgs(os);
     setTodos(ts);
     setOptions(opts);
     setSales(sl);
     setPermitApps(pa);
+    setOrgCancels(oc);
   }, []);
 
   useEffect(() => {
     let cancelled = false;
     fetchAll()
-      .then(([ws, os, ts, opts, sl, pa]) => {
+      .then(([ws, os, ts, opts, sl, pa, oc]) => {
         if (cancelled) return;
         setWorkers(ws);
         setOrgs(os);
@@ -168,6 +194,7 @@ export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
         setOptions(opts);
         setSales(sl);
         setPermitApps(pa);
+        setOrgCancels(oc);
         setLoading(false);
       })
       .catch((err) => {
@@ -299,6 +326,38 @@ export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
     }
   };
 
+  // まだ申し込んでいないのに②に出ている人を、①（加入の申込に入れる内容）に戻す
+  const backToJoin = async (row: SswInsuranceRow) => {
+    const joinTodo = row.todos.join;
+    if (!joinTodo) return;
+    const requested = hasSswRequestRecord(row.worker);
+    if (
+      !window.confirm(
+        `${row.worker.name}さんを①「加入の申込に入れる内容」に戻します。加入手続きのTODO（いまは「${joinTodo.status}」）を「未着手」にします。${
+          requested
+            ? `\n\n受付番号・加入依頼日（${row.worker.ssw_insurance_request_no || "番号なし"}）は消えます。申込サイトでもう申し込んでいる人は、戻すと二重に申し込むおそれがあります。`
+            : ""
+        }\n\nまだ申し込んでいませんか？`,
+      )
+    ) {
+      return;
+    }
+    setError(null);
+    try {
+      const supabase = createClient();
+      if (requested) {
+        await updateSswInsurance(supabase, row.worker.id, {
+          ssw_insurance_request_no: "",
+          ssw_insurance_requested_on: null,
+        });
+      }
+      await updateTodo(supabase, joinTodo.id, { status: "未着手" });
+      await reload();
+    } catch (err) {
+      setError(dbErrorMessage(err, MIGRATION, "①に戻せませんでした"));
+    }
+  };
+
   // 加入手続き・解約手続きのTODOを作る
   const makeTodo = async (workerId: string, title: string) => {
     setError(null);
@@ -357,6 +416,8 @@ export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
   const setTodoStatus = async (todoId: string, status: string) => {
     setError(null);
     try {
+      const target = todos.find((t) => t.id === todoId);
+      if (target && !(await confirmSswJoinStatus(createClient(), target, status))) return;
       await updateTodo(createClient(), todoId, { status });
       await reload();
     } catch (err) {
@@ -372,16 +433,85 @@ export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
   const joinStatusOptions = useMemo(() => sswStatusOptionsFor("join", options), [options]);
   const cancelStatusOptions = useMemo(() => sswStatusOptionsFor("cancel", options), [options]);
 
+  // 所属機関ごとの解約の行（解約手続きの表に出す形）。すべての件
+  const orgCancelRows = useMemo<SswCancelRow[]>(() => {
+    const byId = new Map(workers.map((w) => [w.id, w]));
+    return (orgCancels ?? []).flatMap((rec) => {
+      const w = byId.get(rec.worker_id);
+      if (!w) return [];
+      const t = todos.find((x) => x.id === rec.todo_id && !x.deleted_at);
+      return [sswOrgCancelRow(rec, w, t && sswTodoRefOf(t, options))];
+    });
+  }, [orgCancels, workers, todos, options]);
+  // 解約手続きの対象の行。同じ人が所属機関ごとに出るので sswCancelRowKey で区別する
+  const cancelRowOf = (key: string): SswCancelRow | undefined =>
+    orgCancelRows.find((r) => r.orgCancel?.id === key) ?? rows.find((r) => r.worker.id === key);
+
+  // 解約の行に保険の内容（郵送・返戻金）を保存する。所属機関ごとの記録ならその記録、それ以外は外国人情報
+  const saveCancelPatch = async (key: string, patch: SswInsurancePatch) => {
+    const supabase = createClient();
+    if (!orgCancelRows.some((r) => r.orgCancel?.id === key)) return updateSswInsurance(supabase, key, patch);
+    await updateSswOrgCancel(supabase, key, {
+      ...("ssw_insurance_cancel_mailed_on" in patch ? { mailed_on: patch.ssw_insurance_cancel_mailed_on } : {}),
+      ...("ssw_insurance_cancel_tracking_no" in patch ? { tracking_no: patch.ssw_insurance_cancel_tracking_no } : {}),
+      ...("ssw_insurance_refund_amount" in patch ? { refund_amount: patch.ssw_insurance_refund_amount } : {}),
+      ...("ssw_insurance_refund_paid_on" in patch ? { refund_paid_on: patch.ssw_insurance_refund_paid_on } : {}),
+      ...("ssw_insurance_refund_sales_no" in patch ? { refund_sales_no: patch.ssw_insurance_refund_sales_no } : {}),
+    });
+  };
+  // 解約手続きのTODO（無ければ作る）
+  const ensureCancelTodo = async (row: SswCancelRow): Promise<string | undefined> => {
+    if (row.todos.cancel) return row.todos.cancel.id;
+    const supabase = createClient();
+    if (row.orgCancel) return linkSswOrgCancelTodo(supabase, row.orgCancel);
+    return (await ensureSswTodo(supabase, row.worker.id, SSW_CANCEL_TODO_TITLE)).row?.id;
+  };
+  const makeCancelTodo = async (row: SswCancelRow) => {
+    setError(null);
+    try {
+      await ensureCancelTodo(row);
+      await reload();
+    } catch (err) {
+      setError(dbErrorMessage(err, MIGRATION, "TODOの作成に失敗しました"));
+    }
+  };
+  // 所属機関ごとの解約の記録を消す（間違えて追加したとき）。TODOは「キャンセル」にする
+  const removeOrgCancel = async (row: SswCancelRow) => {
+    if (!row.orgCancel) return;
+    if (
+      !window.confirm(
+        `${row.worker.name}さんの「${row.orgName}」の解約の記録（${row.orgCancel.cert_no}）を消します。解約手続きのTODOは「キャンセル」になります。よろしいですか？`,
+      )
+    ) {
+      return;
+    }
+    setError(null);
+    try {
+      const supabase = createClient();
+      if (row.todos.cancel && !row.todos.cancel.done) {
+        await updateTodo(supabase, row.todos.cancel.id, { status: SSW_TODO_CANCELED_STATUS });
+      }
+      await deleteSswOrgCancel(supabase, row.orgCancel.id);
+      await reload();
+    } catch (err) {
+      setError(dbErrorMessage(err, SSW_ORG_CANCEL_MIGRATION, "記録を消せませんでした"));
+    }
+  };
+  const openDraft = (next: SswOrgCancelDraft) => {
+    setTab("cancel");
+    setDraft(next);
+  };
+
   // 解約の届出書を出力した人の解約手続きのTODOを「解約書類郵送済み」にする（TODOが無ければ作る）
   const markCancelMailed = async (workerIds: string[]) => {
     setError(null);
     try {
       const supabase = createClient();
       for (const workerId of workerIds) {
-        const row = rows.find((r) => r.worker.id === workerId);
-        const todoId = row?.todos.cancel?.id ?? (await ensureSswTodo(supabase, workerId, SSW_CANCEL_TODO_TITLE)).row?.id;
+        const row = cancelRowOf(workerId);
+        if (!row || row.todos.cancel?.done) continue; // すでに完了（解約済み）の人は戻さない
+        const todoId = await ensureCancelTodo(row);
         if (!todoId) continue;
-        if (row?.todos.cancel?.done) continue; // すでに完了（解約済み）の人は戻さない
         await updateTodo(supabase, todoId, { status: SSW_CANCEL_MAILED_STATUS });
       }
       await reload();
@@ -394,9 +524,8 @@ export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
   const saveCancelMailing = async (workerIds: string[], mailedOn: string | null, trackingNo: string) => {
     setError(null);
     try {
-      const supabase = createClient();
       for (const workerId of workerIds) {
-        await updateSswInsurance(supabase, workerId, {
+        await saveCancelPatch(workerId, {
           ssw_insurance_cancel_mailed_on: mailedOn,
           ssw_insurance_cancel_tracking_no: trackingNo,
         });
@@ -409,18 +538,18 @@ export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
   };
 
   // すでに解約の手続きが済んでいる人: 解約手続きのTODOを（無ければ作って）完了にし、一覧から外す
-  const completeCancelTodos = async (targets: SswInsuranceRow[]) => {
+  const completeCancelTodos = async (targets: SswCancelRow[]) => {
     const supabase = createClient();
     const doneName = statusOptions.find((o) => o.stage === "完了")?.name ?? "完了";
     for (const row of targets) {
-      if (row.todos.cancel?.done) continue;
-      const todoId = row.todos.cancel?.id ?? (await ensureSswTodo(supabase, row.worker.id, SSW_CANCEL_TODO_TITLE)).row?.id;
+      if (isSswCancelTodoFinished(row.todos.cancel)) continue;
+      const todoId = await ensureCancelTodo(row);
       if (!todoId) throw new Error(`${row.worker.name}さんの解約手続きのTODOを作れませんでした`);
       await updateTodo(supabase, todoId, { status: doneName });
     }
   };
-  const markCancelled = async (row: SswInsuranceRow) => {
-    if (!window.confirm(`${row.worker.name}さんの特定技能総合保険を「解約済み」にします。よろしいですか？（解約手続きのTODOが完了になり、この一覧から外れます）`)) return;
+  const markCancelled = async (row: SswCancelRow) => {
+    if (!window.confirm(`${row.worker.name}さんの特定技能総合保険（${row.orgName}）を「解約済み」にします。よろしいですか？（解約手続きのTODOが完了になり、この一覧から外れます）`)) return;
     setError(null);
     try {
       await completeCancelTodos([row]);
@@ -434,16 +563,15 @@ export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
   const saveRefunds = async (entries: SswRefundEntry[], paidOn: string | null, markDone: boolean) => {
     setError(null);
     try {
-      const supabase = createClient();
       for (const e of entries) {
-        await updateSswInsurance(supabase, e.workerId, {
+        await saveCancelPatch(e.workerId, {
           ssw_insurance_refund_amount: e.amount,
           ssw_insurance_refund_paid_on: paidOn,
         });
       }
       if (markDone) {
         const ids = new Set(entries.map((e) => e.workerId));
-        await completeCancelTodos(rows.filter((r) => ids.has(r.worker.id)));
+        await completeCancelTodos([...rows, ...orgCancelRows].filter((r) => ids.has(sswCancelRowKey(r))));
       }
       await reload();
     } catch (err) {
@@ -456,7 +584,8 @@ export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
   const saveRefundField = async (workerId: string, patch: SswInsurancePatch) => {
     setError(null);
     try {
-      await updateSswInsurance(createClient(), workerId, patch);
+      await saveCancelPatch(workerId, patch);
+      if (orgCancelRows.some((r) => r.orgCancel?.id === workerId)) return await reload();
       setWorkers((prev) => prev.map((w) => (w.id === workerId ? { ...w, ...patch } : w)));
     } catch (err) {
       setError(dbErrorMessage(err, REFUND_MIGRATION, "返戻金の保存に失敗しました"));
@@ -483,22 +612,57 @@ export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
   // 保険の期限が残っているのに加入手続きのTODOがある人（①には出さない）
   const heldRows = useMemo(() => shown.filter((r) => isSswJoinHeld(r, today)), [shown, today]);
   const willCheckRows = useMemo(() => actionRows.filter(isWillCheckOnly), [actionRows]);
-  const cancelRows = useMemo(() => actionRows.filter((r) => sswTaskOf(r) === "cancel"), [actionRows]);
+  const matchesFilters = useCallback(
+    (r: { worker: SswInsuranceWorker; orgName: string }) =>
+      (!orgFilter.trim() || (!!r.orgName && matchesOrganizationName({ name: r.orgName }, orgFilter))) &&
+      (!nameFilter.trim() || matchesWorkerName(r.worker, nameFilter)),
+    [orgFilter, nameFilter],
+  );
+  // 解約手続き: 1人1件の記録（所属機関は退職した所属機関）と、所属機関ごとの記録
+  const cancelRows = useMemo<SswCancelRow[]>(
+    () => [
+      ...orgCancelRows.filter((r) => !isSswCancelTodoFinished(r.todos.cancel)).filter(matchesFilters),
+      ...sortSswRows(
+        rows
+          .filter((r) => sswTaskOf(r) === "cancel" && isSswActionRow(r))
+          .map((r) => ({ ...r, orgName: sswCancelOrgName(r.worker, r.orgName) }))
+          .filter(matchesFilters),
+        sort,
+      ),
+    ],
+    [rows, orgCancelRows, matchesFilters, sort],
+  );
+  // これから加入する人のうち、前の所属機関の保険の解約がまだの人（①の上で知らせる）
+  const joinWithOpenCancel = useMemo(() => {
+    const open = orgCancelRows.filter((r) => !isSswCancelTodoFinished(r.todos.cancel));
+    return joinRows.flatMap((j) => open.filter((o) => o.worker.id === j.worker.id));
+  }, [joinRows, orgCancelRows]);
   // 解約済み・返戻金（解約手続きのTODOが完了した人と、返戻金・振込日を入れた人）。
   // 退職して在留資格が変わった人も出すので、特定技能1号での絞り込みはしない
   const refundRows = useMemo<SswRefundRow[]>(() => {
     const todosByWorker = sswTodosByWorker(todos, options);
+    const byOrg: SswRefundRow[] = orgCancelRows.map((r) => ({
+      worker: r.worker,
+      orgName: r.orgName,
+      cancelDone: isSswCancelTodoFinished(r.todos.cancel),
+      orgCancel: r.orgCancel,
+    }));
     return workers
-      .map((w) => ({
-        worker: w,
-        orgName: w.current_organization_id ? (orgBurden.get(w.current_organization_id)?.name ?? "") : "",
-        cancelDone: !!todosByWorker.get(w.id)?.cancel?.done,
-      }))
+      .map((w): SswRefundRow => {
+        const cancel = todosByWorker.get(w.id)?.cancel;
+        const current = w.current_organization_id ? (orgBurden.get(w.current_organization_id)?.name ?? "") : "";
+        return {
+          worker: w,
+          orgName: sswCancelOrgName(w, current),
+          cancelDone: isSswCancelTodoFinished(cancel),
+          todoId: cancel?.id,
+        };
+      })
+      .concat(byOrg)
       .filter((r) => isSswRefundRecord(r.worker, r.cancelDone))
-      .filter((r) => !orgFilter.trim() || (r.orgName && matchesOrganizationName({ name: r.orgName }, orgFilter)))
-      .filter((r) => !nameFilter.trim() || matchesWorkerName(r.worker, nameFilter))
+      .filter(matchesFilters)
       .sort((a, b) => compareSswRefundRecords(a.worker, b.worker));
-  }, [workers, todos, options, orgBurden, orgFilter, nameFilter]);
+  }, [workers, todos, options, orgBurden, orgCancelRows, matchesFilters]);
   const tabCounts = useMemo(
     () => ({
       join: joinRows.length,
@@ -511,6 +675,44 @@ export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
     [joinRows, cancelRows, refundRows, willCheckRows, shown],
   );
   const toggleOpen = (workerId: string) => setOpenId(openId === workerId ? null : workerId);
+
+  // 所属機関ごとの解約の詳細（内容を直す・消す）
+  const renderOrgCancel = (row: SswCancelRow) => {
+    const rec = row.orgCancel;
+    if (!rec) return null;
+    return (
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span>
+          {rec.org_name}・{rec.cert_no}・{slashDate(rec.start_on) || "始期なし"}〜{slashDate(rec.expiry_on)}
+          {rec.note && <span className="ml-1 text-muted">（{rec.note}）</span>}
+        </span>
+        {canEdit && (
+          <>
+            <button
+              type="button"
+              className={ROW_BTN}
+              onClick={() =>
+                openDraft({
+                  record: rec,
+                  workerId: rec.worker_id,
+                  orgName: rec.org_name,
+                  certNo: rec.cert_no,
+                  startOn: rec.start_on ?? "",
+                  expiryOn: rec.expiry_on ?? "",
+                  leavingOn: rec.leaving_on ?? "",
+                })
+              }
+            >
+              内容を直す
+            </button>
+            <button type="button" className={ROW_BTN} onClick={() => void removeOrgCancel(row)}>
+              記録を消す
+            </button>
+          </>
+        )}
+      </div>
+    );
+  };
 
   const renderRow = (row: SswInsuranceRow) => (
     <SswWorkerRow
@@ -678,6 +880,19 @@ export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
                   </ul>
                 </div>
               )}
+              {joinWithOpenCancel.length > 0 && (
+                <div className="mb-2 rounded-xl border border-status-notice-fg/40 bg-status-notice-bg p-2.5 text-xs">
+                  <p className="font-bold text-status-notice-fg">前の所属機関の保険の解約がまだ終わっていない人 {joinWithOpenCancel.length}名</p>
+                  <ul className="mt-1 space-y-0.5">
+                    {joinWithOpenCancel.map((r) => (
+                      <li key={sswCancelRowKey(r)}>
+                        <b>{r.worker.name}</b>：{r.orgName}（{slashDate(r.worker.ssw_insurance_expiry_date)}まで）
+                        {r.todos.cancel ? ` 解約手続きは「${r.todos.cancel.status}」` : " 解約手続きのTODOなし"}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {/* ①はこれから申込が必要な人だけ。すでに申込手続中の人は②（結果の登録）にだけ出す */}
               <SswJoinTable
                 rows={joinRows.filter((r) => !isSswApplying(r))}
@@ -699,12 +914,32 @@ export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
                 today={today}
                 canEdit={canEdit}
                 onWithdraw={withdrawJoin}
+                onBack={backToJoin}
                 onSaved={() => void reload()}
                 onError={setError}
               />
             </>
           )}
 
+          {tab === "cancel" && orgCancels === null && (
+            <p className="rounded-lg bg-status-notice-bg px-3 py-2 text-xs text-status-notice-fg">
+              所属機関ごとの解約の記録を読み込めませんでした。マイグレーション（データベースの準備）{SSW_ORG_CANCEL_MIGRATION} を適用してください。
+            </p>
+          )}
+          {tab === "cancel" && draft && (
+            <SswOrgCancelForm
+              key={`${draft.record?.id ?? ""}-${draft.workerId}`}
+              draft={draft}
+              workers={workers}
+              orgNames={orgs.map((o) => o.name)}
+              today={today}
+              onSaved={() => {
+                setDraft(null);
+                void reload();
+              }}
+              onClose={() => setDraft(null)}
+            />
+          )}
           {tab === "cancel" && (
             <SswCancelTable
               rows={cancelRows}
@@ -712,8 +947,21 @@ export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
               statusOptions={cancelStatusOptions}
               openId={openId}
               onToggle={toggleOpen}
-              renderDetail={renderRow}
-              onMakeTodo={(workerId, title) => void makeTodo(workerId, title)}
+              renderDetail={(row) => (row.orgCancel ? renderOrgCancel(row) : renderRow(row))}
+              onMakeTodo={(row) => void makeCancelTodo(row)}
+              onAdd={() => openDraft(EMPTY_ORG_CANCEL_DRAFT)}
+              onSplit={(row) =>
+                openDraft({
+                  workerId: row.worker.id,
+                  orgName: row.orgName,
+                  certNo: row.worker.ssw_insurance_no,
+                  startOn: row.worker.ssw_insurance_start_on ?? "",
+                  expiryOn: row.worker.ssw_insurance_expiry_date ?? "",
+                  leavingOn: row.worker.leaving_on ?? "",
+                  moveFrom: row.worker,
+                  ...(row.todos.cancel ? { reuse: { todoId: row.todos.cancel.id } } : {}),
+                })
+              }
               onTodoStatus={(todoId, status) => void setTodoStatus(todoId, status)}
               onCancelled={(row) => void markCancelled(row)}
               onExported={markCancelMailed}
@@ -724,7 +972,15 @@ export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
             />
           )}
 
-          {tab === "refund" && <SswRefundTable rows={refundRows} canEdit={canEdit} onSave={saveRefundField} />}
+          {tab === "refund" && <SswRefundTable rows={refundRows} canEdit={canEdit} onSave={saveRefundField} onReopen={(r) =>
+                openDraft({
+                  ...EMPTY_ORG_CANCEL_DRAFT,
+                  workerId: r.worker.id,
+                  orgName: r.orgName,
+                  leavingOn: r.worker.leaving_on ?? "",
+                  ...(r.todoId ? { reuse: { todoId: r.todoId, status: "未着手" } } : {}),
+                })
+              } />}
 
           {/* 対応が要らない人（加入中・加入しない）と、外国人負担で意思確認がまだの人はカードで出す */}
           {SSW_SECTIONS.filter(
@@ -751,7 +1007,7 @@ export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
         </>
       )}
 
-      {!loading && shown.length === 0 && (
+      {!loading && shown.length === 0 && !(tab === "cancel" && cancelRows.length > 0) && !(tab === "refund" && refundRows.length > 0) && (
         <Card className="p-6 text-center text-sm text-muted">
           該当する人はいません。
           {onlySsw && (
@@ -915,7 +1171,7 @@ function SswWorkerRow({
         )}
 
         {row.state !== "declined" && row.state !== "active" && (
-          todo ? (
+          todo && !needsNewSswJoinTodo(row) ? (
             <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
               <Link href="/todos" className="font-bold text-brand hover:underline">
                 {displayTodoNo(todo.todo_no)}

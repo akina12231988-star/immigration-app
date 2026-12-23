@@ -7,6 +7,7 @@ import { FileDropArea } from "@/components/ui/FileDropArea";
 import { createClient } from "@/lib/supabase/client";
 import { dbErrorMessage } from "@/lib/errors";
 import {
+  confirmSswJoinStatus,
   ensureSswTodo,
   hasSswCertFile,
   listSswCerts,
@@ -27,9 +28,12 @@ import {
   SSW_CANCEL_TODO_TITLE,
   SSW_INSURANCE_TODO_KIND,
   SSW_JOIN_TODO_TITLE,
+  slashDate,
   sswTodosByWorker,
   type SswTodoRef,
 } from "@/lib/ssw-insurance";
+import type { SswOrgCancel } from "@/lib/ssw-org-cancel";
+import { listSswOrgCancels } from "@/lib/supabase/queries/ssw-org-cancels";
 import type { TodoStatusOption } from "@/lib/todo";
 import { isSswInsuranceRenewalTarget, remainingLabel } from "@/lib/worker-alerts";
 import { formatSalesYen } from "@/lib/sales";
@@ -86,6 +90,7 @@ export function WorkerSswInsurance({
   const [certs, setCerts] = useState<SswCertRow[]>([]);
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [todos, setTodos] = useState<TodoRow[]>([]);
+  const [orgCancels, setOrgCancels] = useState<SswOrgCancel[]>([]); // 所属機関ごとの解約（0253）
   const [options, setOptions] = useState<TodoStatusOption[]>([]);
   const [sales, setSales] = useState<SalesEntryRow[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
@@ -120,6 +125,11 @@ export function WorkerSswInsurance({
         if (!cancelled) setOptions(o.filter((x) => x.kind === SSW_INSURANCE_TODO_KIND));
       })
       .catch(() => undefined);
+    listSswOrgCancels(createClient(), worker.id)
+      .then((rows) => {
+        if (!cancelled) setOrgCancels(rows);
+      })
+      .catch(() => undefined); // 0253 未適用なら何も出さない
     listSalesEntriesByWorker(createClient(), worker.id)
       .then((rows) => {
         if (!cancelled) setSales(rows.filter((r) => r.kind === "保険"));
@@ -217,6 +227,8 @@ export function WorkerSswInsurance({
   const setTodoStatus = async (ref: SswTodoRef, status: string) => {
     setError(null);
     try {
+      const target = { kind: SSW_INSURANCE_TODO_KIND, title: ref.title, worker_id: worker.id };
+      if (!(await confirmSswJoinStatus(createClient(), target, status))) return;
       await updateTodo(createClient(), ref.id, { status });
       await loadTodos();
     } catch (err) {
@@ -348,6 +360,7 @@ export function WorkerSswInsurance({
         onCreate={() => void createTodo(SSW_JOIN_TODO_TITLE)}
         onStatus={setTodoStatus}
         canCreate={!isSswStillInsured({ ssw_insurance_expiry_date: f.expiry }, today)}
+        renewable={!!f.expiry}
         emptyText={joined ? "加入手続きのTODOはありません（加入済み）" : "加入手続きのTODOはまだありません"}
       />
 
@@ -387,6 +400,22 @@ export function WorkerSswInsurance({
           </ul>
         )}
       </div>
+
+      {/* 前の所属機関で入った保険の解約（特定技能総合保険の画面で所属機関ごとに記録したもの） */}
+      {orgCancels.length > 0 && (
+        <div className="space-y-1 rounded-lg border border-dashed border-border p-2 text-xs">
+          <p className="text-[11px] font-bold text-muted">所属機関ごとの解約</p>
+          {orgCancels.map((r) => (
+            <p key={r.id}>
+              {r.org_name}・{r.cert_no}・{slashDate(r.expiry_on)}まで：解約手続き
+              {todos.find((t) => t.id === r.todo_id)?.status ?? "のTODOなし"}
+            </p>
+          ))}
+          <Link href="/todos/ssw-insurance" className="text-[11px] font-bold text-brand hover:underline">
+            特定技能総合保険の画面で開く
+          </Link>
+        </div>
+      )}
 
       {/* ⑤ 解約手続き（TODO・郵送日・追跡番号） */}
       <div className="space-y-1.5 rounded-lg border border-dashed border-border p-2">
@@ -628,6 +657,7 @@ function TodoLine({
   onCreate,
   onStatus,
   canCreate = true,
+  renewable = false,
   emptyText,
 }: {
   label: string;
@@ -637,6 +667,7 @@ function TodoLine({
   busy: boolean;
   onCreate: () => void;
   onStatus: (ref: SswTodoRef, status: string) => void;
+  renewable?: boolean; // 前のTODOが完了していても、新しいTODOを作れるか（保険の更新）
   canCreate?: boolean; // 作るボタンを出すか（保険の期限が残っている人の加入手続きは作らない）
   emptyText: string;
 }) {
@@ -669,6 +700,16 @@ function TodoLine({
                 </option>
               ))}
             </select>
+          )}
+          {canEdit && canCreate && renewable && todo.done && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onCreate}
+              className="rounded-lg border border-brand px-2.5 py-1 text-[11px] font-bold text-brand disabled:opacity-50"
+            >
+              更新のTODOを作る
+            </button>
           )}
         </>
       ) : (

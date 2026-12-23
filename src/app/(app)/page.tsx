@@ -225,7 +225,7 @@ export default function DashboardPage() {
 
   // 特定技能総合保険の期限アラート: 有効期限まで1か月以内（または超過）の外国人。
   // 所属機関が外国人負担で本人が自己負担加入を希望していない場合（未加入）は対象外。
-  // 加入手続きのTODOを進めている人（一覧の「申込手続中」）は、手続き中なので出さない
+  // 加入手続きのTODOが「申込手続中」の人は出さない（前の加入のTODOが完了の人は出す）
   const insuranceAlerts = renewalWorkers.filter((w) => {
     // まだ入社前（申請準備中・支援開始前）の人は保険に入らないので出さない
     if (!isSswInsuranceCandidate(w)) return false;

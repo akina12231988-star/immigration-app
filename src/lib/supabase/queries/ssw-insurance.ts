@@ -4,9 +4,11 @@ import {
   SSW_INSURANCE_TODO_KIND,
   SSW_JOIN_TODO_TITLE,
   SSW_TODO_CANCELED_STATUS,
+  isSswCancelTodoTitle,
   isSswCancelable,
   isSswStillInsured,
   slashDate,
+  sswJoinStatusWarning,
   sswTodosByWorker,
   type SswInsuranceWorker,
   type SswPermitApplication,
@@ -31,6 +33,7 @@ const COLUMNS = [
   "residence_permit_date",
   "residence_period",
   "leaving_on",
+  "leaving_org_name",
   "current_organization_id",
   "messenger_link",
   "ssw_insurance_link",
@@ -190,6 +193,24 @@ export async function listSswCerts(
     .order("created_at", { ascending: false });
   if (error) throw error;
   return (data as SswCertRow[]) ?? [];
+}
+
+// 加入手続きのTODOの経過を手で変える前の確認。進めてよければ true
+// （TODO一覧・特定技能総合保険の画面・外国人詳細のどこから変えても同じ確認を出す）
+export async function confirmSswJoinStatus(
+  supabase: SupabaseClient,
+  todo: { kind: string; title: string; worker_id: string | null },
+  status: string,
+): Promise<boolean> {
+  if (todo.kind !== SSW_INSURANCE_TODO_KIND || isSswCancelTodoTitle(todo.title) || !todo.worker_id) return true;
+  const { data, error } = await supabase
+    .from("workers")
+    .select("name, ssw_insurance_expiry_date, ssw_insurance_request_no, ssw_insurance_requested_on")
+    .eq("id", todo.worker_id)
+    .maybeSingle();
+  if (error || !data) return true; // 確認できないだけで、経過の変更は止めない
+  const warning = sswJoinStatusWarning(data as Parameters<typeof sswJoinStatusWarning>[0], status, todayStr());
+  return !warning || window.confirm(warning);
 }
 
 // 申込の直前に、保存されている有効期限を読み直す（画面を開いたままの間に、ほかの人が記録していることがあるため）。
