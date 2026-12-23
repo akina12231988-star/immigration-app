@@ -19,6 +19,7 @@ import {
   buildSswInsuranceRows,
   isSswInsuranceCandidate,
   isSswJoinHeld,
+  needsNewSswJoinTodo,
   isSswStillInsured,
   sswPastJoinSigns,
   sswWithdrawPatch,
@@ -318,6 +319,30 @@ describe("二重加入を防ぐ", () => {
     expect(sswColumnOf(row)).toBe("notStarted");
   });
 
+  it("前の加入のTODOが完了の人は、期限が近づいたらこれから申込む人に出る", () => {
+    const old = {
+      ssw_insurance_expiry_date: "2026-09-20",
+      ssw_insurance_paid_on: "2025-09-18",
+      ssw_insurance_start_on: "2025-09-21",
+      ssw_insurance_requested_on: "2025-09-18",
+    };
+    const row = build(old, "完了");
+    expect(sswColumnOf(row)).toBe("notStarted");
+    expect(needsNewSswJoinTodo(row)).toBe(true);
+    // 去年の振込日・保険始期を今回の申込に使わない
+    expect(sswEffectiveStartOn(row.worker)).toBe("");
+    // 今回の振込日を入れれば出る
+    expect(sswEffectiveStartOn({ ...row.worker, ssw_insurance_paid_on: "2026-09-07" })).toBe("2026-09-08");
+  });
+
+  it("完了にしたのに結果が未登録の人は、これから申込む人に出さない", () => {
+    const noExpiry = build({}, "完了");
+    expect(sswColumnOf(noExpiry)).toBe("inProgress");
+    expect(needsNewSswJoinTodo(noExpiry)).toBe(false);
+    const renewed = build({ ssw_insurance_expiry_date: "2026-09-20", ssw_insurance_start_on: "2026-09-21" }, "完了");
+    expect(sswColumnOf(renewed)).toBe("inProgress");
+  });
+
   it("有効期限が無い人の、前に加入したらしい記録を拾う", () => {
     expect(sswPastJoinSigns(build({}, "未着手"), false)).toEqual([]);
     expect(sswPastJoinSigns(build({}, "キャンセル"), false)).toEqual([]);
@@ -512,7 +537,7 @@ describe("未着手／申込手続中の2列", () => {
     expect(sswColumnOf({ ...base, todos: todos.get("w1") ?? {} })).toBe("inProgress");
   });
 
-  it("手続き中の判定: TODOが無い・未着手は手続き中でない。申込手続中・完了は手続き中（ダッシュボードのアラートから外す）", () => {
+  it("手続き中の判定: TODOが無い・未着手は手続き中でない。申込手続中だけ手続き中（完了は前の加入なのでアラートに出す）", () => {
     const todo = (status: string) =>
       sswTodosByWorker(
         [
@@ -531,7 +556,7 @@ describe("未着手／申込手続中の2列", () => {
     expect(isSswTodoInProgress(undefined)).toBe(false);
     expect(isSswTodoInProgress(todo("未着手"))).toBe(false);
     expect(isSswTodoInProgress(todo("申込手続中"))).toBe(true);
-    expect(isSswTodoInProgress(todo("完了"))).toBe(true);
+    expect(isSswTodoInProgress(todo("完了"))).toBe(false);
   });
 
   it("退職の行は解約手続きのTODOで列を決める", () => {

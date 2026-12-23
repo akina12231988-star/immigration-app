@@ -348,6 +348,7 @@ export function WorkerSswInsurance({
         onCreate={() => void createTodo(SSW_JOIN_TODO_TITLE)}
         onStatus={setTodoStatus}
         canCreate={!isSswStillInsured({ ssw_insurance_expiry_date: f.expiry }, today)}
+        renewable={!!f.expiry}
         emptyText={joined ? "加入手続きのTODOはありません（加入済み）" : "加入手続きのTODOはまだありません"}
       />
 
@@ -628,6 +629,7 @@ function TodoLine({
   onCreate,
   onStatus,
   canCreate = true,
+  renewable = false,
   emptyText,
 }: {
   label: string;
@@ -637,6 +639,7 @@ function TodoLine({
   busy: boolean;
   onCreate: () => void;
   onStatus: (ref: SswTodoRef, status: string) => void;
+  renewable?: boolean; // 前のTODOが完了していても、新しいTODOを作れるか（保険の更新）
   canCreate?: boolean; // 作るボタンを出すか（保険の期限が残っている人の加入手続きは作らない）
   emptyText: string;
 }) {
@@ -669,6 +672,16 @@ function TodoLine({
                 </option>
               ))}
             </select>
+          )}
+          {canEdit && canCreate && renewable && todo.done && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onCreate}
+              className="rounded-lg border border-brand px-2.5 py-1 text-[11px] font-bold text-brand disabled:opacity-50"
+            >
+              更新のTODOを作る
+            </button>
           )}
         </>
       ) : (

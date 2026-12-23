@@ -150,20 +150,26 @@ export function isSswStillInsured(
   return !!expiry && daysUntil(expiry, today) >= SSW_SOON_DAYS;
 }
 
+// 振込日が、今回の加入依頼より1か月以上前か（前の加入のときの振込日）
+export function isSswPaidBeforeRequest(
+  w: Pick<SswInsuranceWorker, "ssw_insurance_paid_on" | "ssw_insurance_requested_on">,
+): boolean {
+  const paid = w.ssw_insurance_paid_on;
+  const requested = w.ssw_insurance_requested_on;
+  return !!paid && !!requested && daysUntil(requested, paid) >= SSW_SOON_DAYS;
+}
+
 // 今回の申込から外すときに消す内容（受付番号・加入依頼日・保険始期・振込日）。被保険者証の番号と有効期限は残す。
 // 残しておくと、請求書作成に申し込んでいない保険料が出てしまう。
 // 振込日は、加入依頼日より1か月以上前なら前の加入のときのものなので残す
 export function sswWithdrawPatch(
   w: Pick<SswInsuranceWorker, "ssw_insurance_paid_on" | "ssw_insurance_requested_on">,
 ) {
-  const paid = w.ssw_insurance_paid_on;
-  const requested = w.ssw_insurance_requested_on;
-  const paidBefore = !!paid && !!requested && daysUntil(requested, paid) >= SSW_SOON_DAYS;
   return {
     ssw_insurance_request_no: "",
     ssw_insurance_requested_on: null,
     ssw_insurance_start_on: null,
-    ...(paidBefore ? {} : { ssw_insurance_paid_on: null }),
+    ...(isSswPaidBeforeRequest(w) ? {} : { ssw_insurance_paid_on: null }),
   };
 }
 
@@ -462,11 +468,36 @@ export function sswRowTodo(row: SswInsuranceRow): SswTodoRef | undefined {
   return row.state === "cancel" ? row.todos.cancel : row.todos.join;
 }
 
-// そのTODOで手続きを進めているか（経過が未着手以外＝「申込手続中」の列に出る人）。
-// ダッシュボードの期限アラートも、この人たちは手続き中なので出さない
+// そのTODOで手続きを進めているか（申込手続中・解約書類郵送済み）。
+// 完了したTODOは前の加入のものなので数えない（次の期限のアラートに出るようにする）
 export function isSswTodoInProgress(todo: SswTodoRef | undefined): boolean {
-  // キャンセルしたTODOは手続きをしていない（次の期限のアラート・加入手続きに出るようにする）
-  return !!todo && todo.stage !== "未着手" && todo.status !== SSW_TODO_CANCELED_STATUS;
+  return todo?.stage === "進行中";
+}
+
+// 加入手続きのTODOは完了なのに、その結果（新しい有効期限）がまだ記録されていないか。
+//  ・有効期限が無い … 結果が未登録（もう一度申し込むと二重加入になるおそれがあるので②に残す）
+//  ・有効期限より後の保険始期・加入依頼日がある … 更新の申込の結果が未登録
+//  ・それ以外 … 前の加入のTODO（期限が近づいたら、また申込が要る）
+export function isSswAwaitingResult(
+  w: Pick<
+    SswInsuranceWorker,
+    "ssw_insurance_expiry_date" | "ssw_insurance_paid_on" | "ssw_insurance_start_on" | "ssw_insurance_requested_on"
+  >,
+  todo: SswTodoRef | undefined,
+): boolean {
+  if (!todo?.done || todo.status === SSW_TODO_CANCELED_STATUS) return false;
+  const expiry = w.ssw_insurance_expiry_date;
+  if (!expiry) return true;
+  return sswEffectiveStartOn(w) > expiry || (w.ssw_insurance_requested_on ?? "") > expiry;
+}
+
+// 前の加入のTODOしか無く、新しく加入手続きのTODOを作れる人か（TODOの欄に「TODOを作成」を出す）
+export function needsNewSswJoinTodo(row: SswInsuranceRow): boolean {
+  return (
+    (row.state === "expired" || row.state === "soon" || row.state === "notJoined") &&
+    !!row.todos.join?.done &&
+    !isSswAwaitingResult(row.worker, row.todos.join)
+  );
 }
 
 // 保険の期限が残っているのに、申込前の加入手続きのTODOがある人（①には出さず、別に知らせる）
@@ -489,9 +520,11 @@ export function sswPastJoinSigns(
   return signs;
 }
 
-// どちらの列に出すか。TODOが無い・経過が未着手なら左、それ以外は右
+// どちらの列に出すか。手続きを進めている人と、完了にしたのに結果が未登録の人は右、それ以外は左
 export function sswColumnOf(row: SswInsuranceRow): SswColumnKey {
-  return isSswTodoInProgress(sswRowTodo(row)) ? "inProgress" : "notStarted";
+  const todo = sswRowTodo(row);
+  if (isSswTodoInProgress(todo)) return "inProgress";
+  return row.state !== "cancel" && isSswAwaitingResult(row.worker, todo) ? "inProgress" : "notStarted";
 }
 
 // 手続きの種類。加入手続きと解約手続きは別の欄に分けて出す
@@ -955,11 +988,16 @@ export function sswStartOnFromPaidOn(paidOn: string | null | undefined): string 
 
 // 加入の申込に使う保険始期希望日。
 // 「保険始期」（ssw_insurance_start_on）を手で入れていればそれ、無ければ振込日から出す（翌日。土日なら翌週の月曜日）。
-// ただし、前の加入のときの保険始期が残っている場合（いまの保険の有効期限より前）は使わず、振込日から出す
+// ただし、前の加入のときの保険始期が残っている場合（いまの保険の有効期限より前）は使わず、振込日から出す。
+// 振込日も前の加入のときのもの（始期が有効期限の1か月以上前になる）なら使わない（去年の日付で申し込まないように）
 export function sswEffectiveStartOn(
   w: Pick<SswInsuranceWorker, "ssw_insurance_paid_on" | "ssw_insurance_start_on" | "ssw_insurance_expiry_date">,
 ): string {
-  return sswManualStartOn(w) || sswStartOnFromPaidOn(w.ssw_insurance_paid_on);
+  const manual = sswManualStartOn(w);
+  if (manual) return manual;
+  const fromPaid = sswStartOnFromPaidOn(w.ssw_insurance_paid_on);
+  const expiry = w.ssw_insurance_expiry_date;
+  return fromPaid && expiry && daysUntil(expiry, fromPaid) >= SSW_SOON_DAYS ? "" : fromPaid;
 }
 
 // 請求書作成で「いくらだったか」を出すための保険始期。

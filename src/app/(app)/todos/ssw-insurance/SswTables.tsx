@@ -23,6 +23,9 @@ import {
   sswCancelFormRow,
   sswColumnOf,
   isSswStillInsured,
+  isSswPaidBeforeRequest,
+  needsNewSswJoinTodo,
+  sswStartOnFromPaidOn,
   sswPastJoinSigns,
   sswRowTodo,
   sswEffectiveStartOn,
@@ -374,12 +377,20 @@ function TodoCell({
   onTodoStatus: (todoId: string, status: string) => void;
 }) {
   const todo = sswRowTodo(row);
-  if (!todo) {
+  // 前の加入のTODO（完了・キャンセル）しか無い人は、新しいTODOを作れるようにする
+  if (!todo || needsNewSswJoinTodo(row)) {
     return canEdit ? (
-      <button type="button" className={SMALL_BTN} onClick={() => onMakeTodo(title)}>
-        <Plus size={11} className="mr-0.5 inline" />
-        TODOを作成
-      </button>
+      <span className="flex flex-col items-start gap-0.5">
+        <button type="button" className={SMALL_BTN} onClick={() => onMakeTodo(title)}>
+          <Plus size={11} className="mr-0.5 inline" />
+          TODOを作成
+        </button>
+        {todo && (
+          <span className="text-[10px] text-muted">
+            前回 {displayTodoNo(todo.todo_no)} {todo.status}
+          </span>
+        )}
+      </span>
     ) : (
       <span className="text-muted">―</span>
     );
@@ -889,6 +900,11 @@ export function SswJoinTable({
                     </td>
                     <td className={`${TD} text-center`}>
                       {startOn ? slashDate(startOn) : <span className="text-muted">振込日から</span>}
+                      {!startOn && w.ssw_insurance_paid_on && (
+                        <span className="mt-0.5 block text-[10px] font-bold text-status-notice-fg">
+                          振込日が前の加入のものです。今回の日付に直してください
+                        </span>
+                      )}
                       {startOn && (
                         <span className={`mt-0.5 block text-[10px] ${manualStart ? "font-bold text-status-notice-fg" : "text-muted"}`}>
                           {manualStart ? "手入力" : "振込日から"}
@@ -1049,7 +1065,9 @@ function SswResultRow({
   const [requestNo, setRequestNo] = useState(w.ssw_insurance_request_no ?? "");
   const [requestedOn, setRequestedOn] = useState(w.ssw_insurance_requested_on ?? "");
   // 保険始期は、まだ入っていなければ振込日から出した保険始期希望日を入れておく
-  const [startOn, setStartOn] = useState(sswEffectiveStartOn(w));
+  const [startOn, setStartOn] = useState(
+    sswEffectiveStartOn(w) || (isSswPaidBeforeRequest(w) ? "" : sswStartOnFromPaidOn(w.ssw_insurance_paid_on)),
+  );
   // 加入依頼のあとに保険終期・被保険者証がもう記録されている人（以前に登録したのにTODOが残った人）は、
   // その内容を入れておく（もう一度「登録」を押せばTODOが完了して②から外れる）
   const registeredAfterRequest =

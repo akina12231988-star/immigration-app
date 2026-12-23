@@ -40,6 +40,7 @@ import {
   isSswRefundRecord,
   isSswActionRow,
   isSswJoinHeld,
+  needsNewSswJoinTodo,
   sswWithdrawPatch,
   isSswInsuranceTarget,
   sortSswRows,
@@ -915,7 +916,7 @@ function SswWorkerRow({
         )}
 
         {row.state !== "declined" && row.state !== "active" && (
-          todo ? (
+          todo && !needsNewSswJoinTodo(row) ? (
             <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
               <Link href="/todos" className="font-bold text-brand hover:underline">
                 {displayTodoNo(todo.todo_no)}
