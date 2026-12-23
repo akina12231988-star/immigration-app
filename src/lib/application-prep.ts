@@ -591,6 +591,7 @@ export type PrepStatusExtra =
   | { kind: "mailing" } // 郵送請求ツールへの導線
   | { kind: "tracking" } // レターパック追跡番号2件（送付・返信用）
   | { kind: "bank_guide" } // 本人に送る振込先の口座案内（国籍別の画像をコピー）
+  | { kind: "exempt_wait" } // 年金免除の結果が出る目安の日と、年金記録の発行し直し
   | { kind: "reminder" }; // 督促への登録・登録済みの督促へのリンク（立替払いの受け取り）
 
 export interface PrepDocStatusOption {
@@ -783,6 +784,12 @@ export const PREP_DOC_STATUS_OPTIONS: Record<string, PrepDocStatusOption[]> = {
       extras: [{ kind: "amount", label: "未払いの金額" }, { kind: "date", label: "依頼日" }],
     },
     { value: "年金免除手続きの発行依頼中", done: false, extras: [{ kind: "date", label: "依頼日" }] },
+    // 免除の結果が出るまで約2か月。結果が出たら年金記録を発行し直す（nenkin-exempt.ts の PREP_STATUS_EXEMPT_WAIT）
+    {
+      value: "年金免除結果待ち",
+      done: false,
+      extras: [{ kind: "date", label: "年金免除の手続きをした日" }, { kind: "exempt_wait" }],
+    },
     ...ADVANCE_STATUS_OPTIONS,
     { value: "発行済み", done: true },
     // 前回の申請（1年以内）で提出済みなので、今回はその申請番号を転用して再提出を省く

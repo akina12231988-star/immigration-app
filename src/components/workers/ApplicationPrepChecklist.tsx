@@ -175,6 +175,8 @@ import {
   useWorkerPhotoChanged,
 } from "@/lib/worker-docs-events";
 import { todayStr } from "@/lib/ssw/calc";
+import { NENKIN_REISSUE_STATUS, exemptStatusChange } from "@/lib/nenkin-exempt";
+import { NenkinExemptWait } from "@/components/workers/NenkinExemptWait";
 import { formatAmountInput } from "@/lib/amount-format";
 import {
   EMPTY_PREP_META,
@@ -920,7 +922,12 @@ export function ApplicationPrepChecklist({
   const patchDocStatus = (docId: string, patch: Partial<PrepDocStatusInput>, save = true) => {
     if (!currentId) return;
     const before = docStatuses[docId] ?? EMPTY_PREP_DOC_STATUS;
-    const next = { ...EMPTY_PREP_DOC_STATUS, ...before, ...patch };
+    const next = {
+      ...EMPTY_PREP_DOC_STATUS,
+      ...before,
+      ...(patch.status !== undefined ? exemptStatusChange(before, patch.status) : {}),
+      ...patch,
+    };
     // 「〜依頼中」に変えたときは、依頼日を今日にしておく（TODO ＞ 依頼中 の一覧で経過日数を出す）
     if (
       patch.status !== undefined &&
@@ -4361,6 +4368,15 @@ function StatusExtraField({
             className={inputCls}
           />
         </label>
+      );
+    case "exempt_wait":
+      return (
+        <NenkinExemptWait
+          appliedOn={ds.date_on}
+          today={todayStr()}
+          canEdit={canEdit}
+          onReissue={() => onPatch({ status: NENKIN_REISSUE_STATUS })}
+        />
       );
     case "custody":
       return (

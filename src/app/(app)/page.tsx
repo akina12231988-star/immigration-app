@@ -33,6 +33,9 @@ import {
 } from "@/lib/custody";
 import { formatYmdJa } from "@/lib/support-plan-dates";
 import { OnboardingPendingAlert } from "@/components/OnboardingPendingAlert";
+import { exemptDueRows, type ExemptWaitRow } from "@/lib/nenkin-exempt";
+import { prepDetailHref } from "@/lib/application-prep";
+import { listExemptWaitRows } from "@/lib/supabase/queries/nenkin-exempt";
 import { AlertSection } from "@/components/dashboard/AlertSection";
 import { UpdatesBanner } from "@/components/UpdatesBanner";
 import { Card } from "@/components/ui/Card";
@@ -220,6 +223,24 @@ export default function DashboardPage() {
   }, []);
   const sswTodosOf = sswTodosByWorker(sswTodos, todoOptions);
 
+  // 年金免除の結果待ち: 手続きから2か月たち、年金記録を発行し直す時期になった人
+  const [exemptRows, setExemptRows] = useState<ExemptWaitRow[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    listExemptWaitRows(createClient())
+      .then((rows) => {
+        if (!cancelled) setExemptRows(rows);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const exemptAlerts = exemptDueRows(exemptRows, today).flatMap((r) => {
+    const w = renewalWorkers.find((x) => x.id === r.worker_id);
+    return w && w.status !== "帰国" && w.status !== "キャンセル" ? [{ ...r, w }] : [];
+  });
+
   // 試験結果の確認: 試験日を過ぎたのに合否（合格／不合格）が未確認の申込
   const examChecks = examResultChecks(sswTodos, today);
 
@@ -340,6 +361,37 @@ export default function DashboardPage() {
                     </span>
                   </span>
                   <ChevronRight size={18} className="shrink-0 text-muted" />
+                </Link>
+              ))}
+            </div>
+          </AlertSection>
+        )}
+
+        {/* 年金免除の結果が出る時期: 年金記録を発行し直す */}
+        {exemptAlerts.length > 0 && (
+          <AlertSection
+            id="nenkin-exempt"
+            icon={<Hourglass size={18} />}
+            title="年金免除の結果が出る時期です"
+            count={exemptAlerts.length}
+            lead="年金免除の手続きから2か月たちました。結果を確認して、年金記録を発行し直してください。申請準備の年金記録で「年金記録の再発行を依頼する」を押すと、ここから消えます。"
+          >
+            <div className="space-y-1.5">
+              {exemptAlerts.map(({ w, ...r }) => (
+                <Link
+                  key={w.id}
+                  href={prepDetailHref(w.id)}
+                  className="flex items-center justify-between gap-2 rounded-lg bg-surface px-3 py-2"
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-bold">{w.name}</span>
+                    <span className="block truncate text-xs text-muted">
+                      {w.organizations?.name ?? ""} 免除の手続き {formatDateSlash(r.date_on ?? "")} ／ 結果の目安{" "}
+                      {formatDateSlash(r.info.resultOn)}
+                      {r.info.days < 0 && `（${-r.info.days}日過ぎています）`}
+                    </span>
+                  </span>
+                  <ChevronRight size={16} className="shrink-0 text-seal" />
                 </Link>
               ))}
             </div>
