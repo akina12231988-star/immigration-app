@@ -23,6 +23,7 @@ import {
   sswCancelFormRow,
   sswColumnOf,
   isSswStillInsured,
+  hasSswRequestRecord,
   isSswPaidBeforeRequest,
   needsNewSswJoinTodo,
   sswStartOnFromPaidOn,
@@ -984,6 +985,7 @@ export function SswResultTable({
   today,
   canEdit,
   onWithdraw,
+  onBack,
   onSaved,
   onError,
 }: {
@@ -991,6 +993,7 @@ export function SswResultTable({
   today: string;
   canEdit: boolean;
   onWithdraw: (row: SswInsuranceRow) => Promise<void>; // 間違えて申し込んだ人を今回の申込から外す
+  onBack: (row: SswInsuranceRow) => Promise<void>; // まだ申し込んでいない人を①に戻す
   onSaved: () => void;
   onError: (message: string | null) => void;
 }) {
@@ -1034,7 +1037,7 @@ export function SswResultTable({
             </thead>
             <tbody>
               {rows.map((row) => (
-                <SswResultRow key={row.worker.id} row={row} today={today} canEdit={canEdit} onWithdraw={onWithdraw} onSaved={onSaved} onError={onError} />
+                <SswResultRow key={row.worker.id} row={row} today={today} canEdit={canEdit} onWithdraw={onWithdraw} onBack={onBack} onSaved={onSaved} onError={onError} />
               ))}
             </tbody>
           </table>
@@ -1049,6 +1052,7 @@ function SswResultRow({
   today,
   canEdit,
   onWithdraw,
+  onBack,
   onSaved,
   onError,
 }: {
@@ -1056,6 +1060,7 @@ function SswResultRow({
   today: string;
   canEdit: boolean;
   onWithdraw: (row: SswInsuranceRow) => Promise<void>;
+  onBack: (row: SswInsuranceRow) => Promise<void>;
   onSaved: () => void;
   onError: (message: string | null) => void;
 }) {
@@ -1174,6 +1179,16 @@ function SswResultRow({
               </button>
             )}
           </div>
+        )}
+        {!stillInsured && !hasSswRequestRecord(w) && (
+          <p className="mt-1 text-[11px] font-bold text-status-notice-fg">
+            申込の記録（受付番号・加入依頼日）がありません。TODOが「{row.todos.join?.status}」のため、ここに出ています。
+          </p>
+        )}
+        {!stillInsured && canEdit && (
+          <button type="button" disabled={busy} className={`${SMALL_BTN} mt-1`} onClick={() => void onBack(row)}>
+            まだ申し込んでいない（①に戻す）
+          </button>
         )}
       </td>
       <td className={TD}>{row.orgName}</td>

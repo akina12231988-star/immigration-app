@@ -47,6 +47,7 @@ import {
   type CustodyGroupMode,
 } from "@/lib/todo-custody-groups";
 import { createClient } from "@/lib/supabase/client";
+import { confirmSswJoinStatus } from "@/lib/supabase/queries/ssw-insurance";
 import { dbErrorMessage } from "@/lib/errors";
 import {
   EXAM_TODO_TITLES,
@@ -700,7 +701,8 @@ export function TodosClient({
                         (m) => m.todoKey && m.todoKey === normalizeTodoKey(t.todo_no),
                       )}
                       workers={workers}
-                      onChange={(patch) => {
+                      onChange={async (patch) => {
+                        if (patch.status && !(await confirmSswJoinStatus(createClient(), t, patch.status))) return;
                         // 取次士・本人申請の列は 0106、試験の申込の詳細は 0109 で追加。
                         // 未適用ならその案内を出す
                         const migration =

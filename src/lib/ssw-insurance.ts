@@ -491,6 +491,38 @@ export function isSswAwaitingResult(
   return sswEffectiveStartOn(w) > expiry || (w.ssw_insurance_requested_on ?? "") > expiry;
 }
 
+// 今回の加入の申込をした記録（受付番号・加入依頼日）があるか。前の加入のときの記録は数えない
+export function hasSswRequestRecord(
+  w: Pick<
+    SswInsuranceWorker,
+    "ssw_insurance_expiry_date" | "ssw_insurance_request_no" | "ssw_insurance_requested_on"
+  >,
+): boolean {
+  const requested = w.ssw_insurance_requested_on ?? "";
+  if (!requested) return !!(w.ssw_insurance_request_no ?? "").trim();
+  const expiry = w.ssw_insurance_expiry_date;
+  return !expiry || daysUntil(expiry, requested) < SSW_SOON_DAYS;
+}
+
+// 加入手続きのTODOの経過を手で変えるときに出す注意（要らなければ空）。
+// 申込の記録がないまま「申込手続中」「完了」にすると、まだ申し込んでいない人が②（加入の結果を登録）に移ってしまうため
+export function sswJoinStatusWarning(
+  w: Pick<
+    SswInsuranceWorker,
+    "name" | "ssw_insurance_expiry_date" | "ssw_insurance_request_no" | "ssw_insurance_requested_on"
+  >,
+  status: string,
+  today: string,
+): string {
+  if (status === SSW_JOIN_APPLYING_STATUS && !hasSswRequestRecord(w)) {
+    return `${w.name}さんは、受付番号・加入依頼日がまだ入っていません。「${status}」にすると、②「加入の結果を登録」に移ります。\n\n申込サイトで、もう申し込みましたか？（まだなら「キャンセル」を押してください）`;
+  }
+  if (status === "完了" && !isSswStillInsured(w, today)) {
+    return `${w.name}さんは、新しい有効期限がまだ登録されていません。「完了」にしても加入中にはなりません。\n\n加入したときは、特定技能総合保険の画面の②で保険終期と被保険者証の番号を入れて「登録」を押すと、自動で完了になります。このまま完了にしますか？`;
+  }
+  return "";
+}
+
 // 前の加入のTODOしか無く、新しく加入手続きのTODOを作れる人か（TODOの欄に「TODOを作成」を出す）
 export function needsNewSswJoinTodo(row: SswInsuranceRow): boolean {
   return (

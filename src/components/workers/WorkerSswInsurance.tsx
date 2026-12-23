@@ -7,6 +7,7 @@ import { FileDropArea } from "@/components/ui/FileDropArea";
 import { createClient } from "@/lib/supabase/client";
 import { dbErrorMessage } from "@/lib/errors";
 import {
+  confirmSswJoinStatus,
   ensureSswTodo,
   hasSswCertFile,
   listSswCerts,
@@ -217,6 +218,8 @@ export function WorkerSswInsurance({
   const setTodoStatus = async (ref: SswTodoRef, status: string) => {
     setError(null);
     try {
+      const target = { kind: SSW_INSURANCE_TODO_KIND, title: ref.title, worker_id: worker.id };
+      if (!(await confirmSswJoinStatus(createClient(), target, status))) return;
       await updateTodo(createClient(), ref.id, { status });
       await loadTodos();
     } catch (err) {

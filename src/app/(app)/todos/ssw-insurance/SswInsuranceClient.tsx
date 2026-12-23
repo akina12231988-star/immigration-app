@@ -40,6 +40,7 @@ import {
   isSswRefundRecord,
   isSswActionRow,
   isSswJoinHeld,
+  hasSswRequestRecord,
   needsNewSswJoinTodo,
   sswWithdrawPatch,
   isSswInsuranceTarget,
@@ -66,6 +67,7 @@ import {
   type SswPermitApplication,
 } from "@/lib/ssw-insurance";
 import {
+  confirmSswJoinStatus,
   ensureSswTodo,
   listSswCerts,
   listSswInsuranceSales,
@@ -300,6 +302,38 @@ export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
     }
   };
 
+  // まだ申し込んでいないのに②に出ている人を、①（加入の申込に入れる内容）に戻す
+  const backToJoin = async (row: SswInsuranceRow) => {
+    const joinTodo = row.todos.join;
+    if (!joinTodo) return;
+    const requested = hasSswRequestRecord(row.worker);
+    if (
+      !window.confirm(
+        `${row.worker.name}さんを①「加入の申込に入れる内容」に戻します。加入手続きのTODO（いまは「${joinTodo.status}」）を「未着手」にします。${
+          requested
+            ? `\n\n受付番号・加入依頼日（${row.worker.ssw_insurance_request_no || "番号なし"}）は消えます。申込サイトでもう申し込んでいる人は、戻すと二重に申し込むおそれがあります。`
+            : ""
+        }\n\nまだ申し込んでいませんか？`,
+      )
+    ) {
+      return;
+    }
+    setError(null);
+    try {
+      const supabase = createClient();
+      if (requested) {
+        await updateSswInsurance(supabase, row.worker.id, {
+          ssw_insurance_request_no: "",
+          ssw_insurance_requested_on: null,
+        });
+      }
+      await updateTodo(supabase, joinTodo.id, { status: "未着手" });
+      await reload();
+    } catch (err) {
+      setError(dbErrorMessage(err, MIGRATION, "①に戻せませんでした"));
+    }
+  };
+
   // 加入手続き・解約手続きのTODOを作る
   const makeTodo = async (workerId: string, title: string) => {
     setError(null);
@@ -358,6 +392,8 @@ export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
   const setTodoStatus = async (todoId: string, status: string) => {
     setError(null);
     try {
+      const target = todos.find((t) => t.id === todoId);
+      if (target && !(await confirmSswJoinStatus(createClient(), target, status))) return;
       await updateTodo(createClient(), todoId, { status });
       await reload();
     } catch (err) {
@@ -700,6 +736,7 @@ export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
                 today={today}
                 canEdit={canEdit}
                 onWithdraw={withdrawJoin}
+                onBack={backToJoin}
                 onSaved={() => void reload()}
                 onError={setError}
               />

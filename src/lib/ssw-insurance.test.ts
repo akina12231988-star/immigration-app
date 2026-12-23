@@ -19,6 +19,8 @@ import {
   buildSswInsuranceRows,
   isSswInsuranceCandidate,
   isSswJoinHeld,
+  hasSswRequestRecord,
+  sswJoinStatusWarning,
   needsNewSswJoinTodo,
   isSswStillInsured,
   sswPastJoinSigns,
@@ -341,6 +343,20 @@ describe("二重加入を防ぐ", () => {
     expect(needsNewSswJoinTodo(noExpiry)).toBe(false);
     const renewed = build({ ssw_insurance_expiry_date: "2026-09-20", ssw_insurance_start_on: "2026-09-21" }, "完了");
     expect(sswColumnOf(renewed)).toBe("inProgress");
+  });
+
+  it("申込の記録がないまま経過を進めるときは注意を出す", () => {
+    const none = worker();
+    expect(sswJoinStatusWarning(none, "申込手続中", TODAY)).toContain("受付番号");
+    expect(sswJoinStatusWarning(none, "完了", TODAY)).toContain("有効期限");
+    expect(sswJoinStatusWarning(none, "未着手", TODAY)).toBe("");
+    expect(sswJoinStatusWarning(none, "キャンセル", TODAY)).toBe("");
+    const applied = worker({ ssw_insurance_request_no: "R1", ssw_insurance_requested_on: "2026-09-05" });
+    expect(sswJoinStatusWarning(applied, "申込手続中", TODAY)).toBe("");
+    expect(sswJoinStatusWarning(worker({ ssw_insurance_expiry_date: "2027-09-07" }), "完了", TODAY)).toBe("");
+    // 去年の申込の記録は、今回の申込に数えない
+    const old = worker({ ssw_insurance_expiry_date: "2026-09-20", ssw_insurance_request_no: "R0", ssw_insurance_requested_on: "2025-09-18" });
+    expect(hasSswRequestRecord(old)).toBe(false);
   });
 
   it("有効期限が無い人の、前に加入したらしい記録を拾う", () => {
