@@ -50,6 +50,7 @@ import {
   type SswInsuranceWorker,
   type SswPermitInfo,
 } from "@/lib/ssw-insurance";
+import { sswCancelRowKey, type SswCancelRow } from "@/lib/ssw-org-cancel";
 
 // 中途解約返戻金明細の1人ぶん（返戻保険料。未入力は null）
 export interface SswRefundEntry {
@@ -1281,21 +1282,26 @@ export function SswCancelTable({
   onMakeTodo,
   onTodoStatus,
   onCancelled,
+  onAdd,
+  onSplit,
   onExported,
   onSaveMailing,
   onSaveRefunds,
   today,
   onError,
 }: {
-  rows: SswInsuranceRow[];
+  rows: SswCancelRow[];
   canEdit: boolean;
   statusOptions: TodoStatusOption[];
   openId: string | null;
   onToggle: (workerId: string) => void;
-  renderDetail: (row: SswInsuranceRow) => ReactNode;
-  onMakeTodo: (workerId: string, title: string) => void;
+  renderDetail: (row: SswCancelRow) => ReactNode;
+  onMakeTodo: (row: SswCancelRow) => void;
   onTodoStatus: (todoId: string, status: string) => void;
-  onCancelled: (row: SswInsuranceRow) => void;
+  onCancelled: (row: SswCancelRow) => void;
+  onAdd: () => void; // 所属機関を指定して解約手続きを追加する
+  onSplit: (row: SswCancelRow) => void; // 前の所属機関の解約として分ける（転職した人）
+  // 以下の workerIds・workerId は行の区別（sswCancelRowKey）。所属機関ごとの記録は記録の id
   // 届出書を出力した人の解約手続きのTODOを「解約書類郵送済み」にする（TODOが無ければ作る）
   onExported: (workerIds: string[]) => Promise<void>;
   // 投函日・追跡番号をまとめて保存する（workers.ssw_insurance_cancel_mailed_on / _tracking_no）
@@ -1313,7 +1319,7 @@ export function SswCancelTable({
   const [mailedOn, setMailedOn] = useState(today);
   const [trackingNo, setTrackingNo] = useState("");
   const [savingMailing, setSavingMailing] = useState(false);
-  const mailingRows = rows.filter((r) => mailingIds.includes(r.worker.id));
+  const mailingRows = rows.filter((r) => mailingIds.includes(sswCancelRowKey(r)));
 
   const openMailing = (ids: string[]) => {
     setMailingIds(ids);
@@ -1325,7 +1331,7 @@ export function SswCancelTable({
     setSavingMailing(true);
     try {
       await onSaveMailing(
-        mailingRows.map((r) => r.worker.id),
+        mailingRows.map((r) => sswCancelRowKey(r)),
         mailedOn || null,
         trackingNo.trim(),
       );
@@ -1342,13 +1348,13 @@ export function SswCancelTable({
   const [refundPaidOn, setRefundPaidOn] = useState("");
   const [refundMarkDone, setRefundMarkDone] = useState(true);
   const [savingRefund, setSavingRefund] = useState(false);
-  const refundRows = rows.filter((r) => refundIds.includes(r.worker.id));
-  const refundTotal = refundRows.reduce((sum, r) => sum + (parseYenDigits(refundTexts[r.worker.id] ?? "") ?? 0), 0);
+  const refundRows = rows.filter((r) => refundIds.includes(sswCancelRowKey(r)));
+  const refundTotal = refundRows.reduce((sum, r) => sum + (parseYenDigits(refundTexts[sswCancelRowKey(r)] ?? "") ?? 0), 0);
   const openRefund = (ids: string[]) => {
-    const targets = rows.filter((r) => ids.includes(r.worker.id));
+    const targets = rows.filter((r) => ids.includes(sswCancelRowKey(r)));
     setRefundIds(ids);
     setRefundTexts(
-      Object.fromEntries(targets.map((r) => [r.worker.id, formatYenInput(r.worker.ssw_insurance_refund_amount ?? null)])),
+      Object.fromEntries(targets.map((r) => [sswCancelRowKey(r), formatYenInput(r.worker.ssw_insurance_refund_amount ?? null)])),
     );
     setRefundPaidOn(targets.find((r) => r.worker.ssw_insurance_refund_paid_on)?.worker.ssw_insurance_refund_paid_on ?? "");
     setRefundMarkDone(true);
@@ -1358,7 +1364,7 @@ export function SswCancelTable({
     setSavingRefund(true);
     try {
       await onSaveRefunds(
-        refundRows.map((r) => ({ workerId: r.worker.id, amount: parseYenDigits(refundTexts[r.worker.id] ?? "") })),
+        refundRows.map((r) => ({ workerId: sswCancelRowKey(r), amount: parseYenDigits(refundTexts[sswCancelRowKey(r)] ?? "") })),
         refundPaidOn || null,
         refundMarkDone,
       );
@@ -1371,7 +1377,7 @@ export function SswCancelTable({
     }
   };
 
-  const allPicked = rows.length > 0 && rows.every((r) => picked.has(r.worker.id));
+  const allPicked = rows.length > 0 && rows.every((r) => picked.has(sswCancelRowKey(r)));
   const toggle = (id: string) =>
     setPicked((prev) => {
       const next = new Set(prev);
@@ -1379,12 +1385,13 @@ export function SswCancelTable({
       else next.add(id);
       return next;
     });
-  const pickedCount = rows.filter((r) => picked.has(r.worker.id)).length;
+  const pickedCount = rows.filter((r) => picked.has(sswCancelRowKey(r))).length;
 
   // チェックした人を解約の届出書（変更（解約）届出書・Excel）に書き込んでダウンロードする。
   // 合計人数はチェックした人数が入る
   const exportCancelForm = async () => {
-    const targets = rows.filter((r) => picked.has(r.worker.id)).map(sswCancelFormRow);
+    const pickedRows = rows.filter((r) => picked.has(sswCancelRowKey(r)));
+    const targets = pickedRows.map(sswCancelFormRow);
     if (targets.length === 0) return;
     if (targets.length > SSW_CANCEL_FORM_MAX_ROWS) {
       onError(`届出書に入れられるのは一度に${SSW_CANCEL_FORM_MAX_ROWS}人までです（チェックを減らしてください）`);
@@ -1409,7 +1416,7 @@ export function SswCancelTable({
       const bytes = await fillXlsxTemplate(await res.arrayBuffer(), sswCancelFormCells(targets, today));
       downloadXlsx(bytes, `特定技能総合保険_解約届_${today.replaceAll("-", "")}.xlsx`);
       // 出力した人の解約手続きのTODOを「解約書類郵送済み」にして、投函日・追跡番号の入力欄を出す
-      const ids = targets.map((t) => t.workerId);
+      const ids = pickedRows.map(sswCancelRowKey);
       if (canEdit) await onExported(ids);
       openMailing(ids);
     } catch (err) {
@@ -1423,6 +1430,16 @@ export function SswCancelTable({
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <p className="flex-1 text-sm font-black">退職した人・特定技能2号へ移行した人の解約手続き</p>
+        {canEdit && (
+          <button
+            type="button"
+            onClick={onAdd}
+            className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-brand bg-surface px-3 text-xs font-bold text-brand"
+          >
+            <Plus size={14} />
+            所属機関を指定して解約手続きを追加
+          </button>
+        )}
         <button
           type="button"
           disabled={pickedCount === 0 || exporting}
@@ -1436,7 +1453,7 @@ export function SswCancelTable({
           <button
             type="button"
             disabled={pickedCount === 0 || exporting}
-            onClick={() => openMailing(rows.filter((r) => picked.has(r.worker.id)).map((r) => r.worker.id))}
+            onClick={() => openMailing(rows.filter((r) => picked.has(sswCancelRowKey(r))).map((r) => sswCancelRowKey(r)))}
             className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-bold text-brand disabled:opacity-50"
             title="出力はせずに、チェックした人の投函日・追跡番号だけを入れ直します"
           >
@@ -1448,7 +1465,7 @@ export function SswCancelTable({
           <button
             type="button"
             disabled={pickedCount === 0 || exporting}
-            onClick={() => openRefund(rows.filter((r) => picked.has(r.worker.id)).map((r) => r.worker.id))}
+            onClick={() => openRefund(rows.filter((r) => picked.has(sswCancelRowKey(r))).map((r) => sswCancelRowKey(r)))}
             className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-bold text-brand disabled:opacity-50"
             title="国際研修サービスから届いた「中途解約返戻金明細のご案内」の返戻保険料と振込日を入れます"
           >
@@ -1539,20 +1556,20 @@ export function SswCancelTable({
               </thead>
               <tbody>
                 {refundRows.map((r) => (
-                  <tr key={r.worker.id}>
+                  <tr key={sswCancelRowKey(r)}>
                     <td className={TD}>{r.worker.name}</td>
                     <td className={`${TD} text-center tabular-nums`}>{r.worker.ssw_insurance_no}</td>
                     <td className={TD}>
                       <input
                         inputMode="numeric"
-                        value={refundTexts[r.worker.id] ?? ""}
+                        value={refundTexts[sswCancelRowKey(r)] ?? ""}
                         onChange={(e) => {
                           const v = e.target.value.normalize("NFKC").replace(/[^\d,]/g, "");
-                          setRefundTexts((prev) => ({ ...prev, [r.worker.id]: v }));
+                          setRefundTexts((prev) => ({ ...prev, [sswCancelRowKey(r)]: v }));
                         }}
                         onBlur={(e) => {
                           const v = formatYenInput(parseYenDigits(e.target.value));
-                          setRefundTexts((prev) => ({ ...prev, [r.worker.id]: v }));
+                          setRefundTexts((prev) => ({ ...prev, [sswCancelRowKey(r)]: v }));
                         }}
                         placeholder="例: 1320"
                         aria-label={`${r.worker.name}の返戻保険料`}
@@ -1615,7 +1632,7 @@ export function SswCancelTable({
                   <input
                     type="checkbox"
                     checked={allPicked}
-                    onChange={() => setPicked(allPicked ? new Set() : new Set(rows.map((r) => r.worker.id)))}
+                    onChange={() => setPicked(allPicked ? new Set() : new Set(rows.map((r) => sswCancelRowKey(r))))}
                     aria-label="全員を選ぶ"
                     className="h-4 w-4"
                   />
@@ -1633,15 +1650,16 @@ export function SswCancelTable({
             <tbody>
               {rows.map((row) => {
                 const w = row.worker;
-                const open = openId === w.id;
+                const key = sswCancelRowKey(row);
+                const open = openId === key;
                 return (
-                  <Fragment key={w.id}>
-                    <tr className={picked.has(w.id) ? "bg-brand/5" : ""}>
+                  <Fragment key={key}>
+                    <tr className={picked.has(key) ? "bg-brand/5" : ""}>
                       <td className={`${TD} text-center`}>
                         <input
                           type="checkbox"
-                          checked={picked.has(w.id)}
-                          onChange={() => toggle(w.id)}
+                          checked={picked.has(key)}
+                          onChange={() => toggle(key)}
                           aria-label={`${w.name}を届出書に入れる`}
                           className="h-4 w-4"
                         />
@@ -1649,7 +1667,14 @@ export function SswCancelTable({
                       <td className={TD}>
                         <SswNameCell worker={w} permit={row.permit} />
                       </td>
-                      <td className={TD}>{row.orgName}</td>
+                      <td className={TD}>
+                        {row.orgName}
+                        {!row.orgCancel && canEdit && w.leaving_on && w.status === "在籍中" && (
+                          <button type="button" className={`${SMALL_BTN} mt-1 block`} onClick={() => onSplit(row)}>
+                            前の所属機関の解約として分ける
+                          </button>
+                        )}
+                      </td>
                       <td className={`${TD} text-center`}>{w.leaving_on ? slashDate(w.leaving_on) : "―"}</td>
                       <td className={`${TD} text-center`}>{slashDate(w.ssw_insurance_expiry_date)}</td>
                       <td className={`${TD} text-center`}>{w.ssw_insurance_no}</td>
@@ -1659,7 +1684,7 @@ export function SswCancelTable({
                           title="特定技能総合保険の解約手続き"
                           canEdit={canEdit}
                           statusOptions={statusOptions}
-                          onMakeTodo={(title) => onMakeTodo(w.id, title)}
+                          onMakeTodo={() => onMakeTodo(row)}
                           onTodoStatus={onTodoStatus}
                         />
                       </td>
@@ -1690,7 +1715,7 @@ export function SswCancelTable({
                             解約済み
                           </button>
                         )}
-                        <button type="button" className={SMALL_BTN} onClick={() => onToggle(w.id)} aria-expanded={open}>
+                        <button type="button" className={SMALL_BTN} onClick={() => onToggle(key)} aria-expanded={open}>
                           {open ? <ChevronDown size={11} className="inline" /> : <ChevronRight size={11} className="inline" />}
                           詳細
                         </button>

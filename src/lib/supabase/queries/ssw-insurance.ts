@@ -4,6 +4,7 @@ import {
   SSW_INSURANCE_TODO_KIND,
   SSW_JOIN_TODO_TITLE,
   SSW_TODO_CANCELED_STATUS,
+  isSswCancelTodoTitle,
   isSswCancelable,
   isSswStillInsured,
   slashDate,
@@ -32,6 +33,7 @@ const COLUMNS = [
   "residence_permit_date",
   "residence_period",
   "leaving_on",
+  "leaving_org_name",
   "current_organization_id",
   "messenger_link",
   "ssw_insurance_link",
@@ -200,7 +202,7 @@ export async function confirmSswJoinStatus(
   todo: { kind: string; title: string; worker_id: string | null },
   status: string,
 ): Promise<boolean> {
-  if (todo.kind !== SSW_INSURANCE_TODO_KIND || todo.title === SSW_CANCEL_TODO_TITLE || !todo.worker_id) return true;
+  if (todo.kind !== SSW_INSURANCE_TODO_KIND || isSswCancelTodoTitle(todo.title) || !todo.worker_id) return true;
   const { data, error } = await supabase
     .from("workers")
     .select("name, ssw_insurance_expiry_date, ssw_insurance_request_no, ssw_insurance_requested_on")

@@ -15,6 +15,10 @@ export const SSW_INSURANCE_TODO_KIND = "特定技能総合保険";
 // 作るTODOの内容（この2種類だけ。行の突き合わせにも使う）
 export const SSW_JOIN_TODO_TITLE = "特定技能総合保険の加入手続き";
 export const SSW_CANCEL_TODO_TITLE = "特定技能総合保険の解約手続き";
+// 解約手続きのTODOか（所属機関名の付いた「…の解約手続き（〇〇）」も含む）
+export function isSswCancelTodoTitle(title: string): boolean {
+  return title.startsWith(SSW_CANCEL_TODO_TITLE);
+}
 
 // 特定技能総合保険のTODOの経過（0139 の初期選択肢と同じ3つ）
 export const SSW_INSURANCE_STATUSES = ["未着手", "申込手続中", "完了"] as const;
@@ -88,6 +92,7 @@ export interface SswInsuranceWorker {
   residence_permit_date: string | null; // 在留許可日
   residence_period?: string; // 在留カードの在留期間（例: 1年・6月）
   leaving_on: string | null;
+  leaving_org_name?: string; // 退職した所属機関（解約はこの所属機関の保険）
   current_organization_id: string | null;
   organizations?: { name: string } | null; // 一覧では機関マスタから引くので任意
   messenger_link: string;
@@ -288,6 +293,16 @@ export interface SswTodoPair {
   cancel?: SswTodoRef;
 }
 
+export function sswTodoRefOf(
+  t: { id: string; todo_no: string; title: string; status: string },
+  options: TodoStatusOption[],
+): SswTodoRef {
+  const opts = options.filter((o) => o.kind === SSW_INSURANCE_TODO_KIND);
+  // キャンセルは完了の扱い（0216 未適用で選択肢に無くても）
+  const stage: TodoStage = t.status === SSW_TODO_CANCELED_STATUS ? "完了" : stageOfStatus(t.status, opts);
+  return { id: t.id, todo_no: t.todo_no, title: t.title, status: t.status, stage, done: stage === "完了" };
+}
+
 // 外国人ID → 加入・解約のTODO。同じ内容が複数あるときは先頭（新しい順で渡す前提）を使う
 export function sswTodosByWorker(
   todos: {
@@ -305,16 +320,9 @@ export function sswTodosByWorker(
   const map = new Map<string, SswTodoPair>();
   for (const t of todos) {
     if (t.kind !== SSW_INSURANCE_TODO_KIND || !t.worker_id || t.deleted_at) continue;
-    // キャンセルは完了の扱い（0216 未適用で選択肢に無くても）
-    const stage: TodoStage = t.status === SSW_TODO_CANCELED_STATUS ? "完了" : stageOfStatus(t.status, opts);
-    const ref: SswTodoRef = {
-      id: t.id,
-      todo_no: t.todo_no,
-      title: t.title,
-      status: t.status,
-      stage,
-      done: stage === "完了",
-    };
+    const ref = sswTodoRefOf(t, opts);
+    // 所属機関を指定した解約（0253）は、その記録のほうで見る（ここで数えると加入のTODOと間違える）
+    if (t.title !== SSW_CANCEL_TODO_TITLE && isSswCancelTodoTitle(t.title)) continue;
     const pair = map.get(t.worker_id) ?? {};
     // 解約手続き以外（既定は加入手続き）は加入のTODOとして扱う
     if (t.title === SSW_CANCEL_TODO_TITLE) {

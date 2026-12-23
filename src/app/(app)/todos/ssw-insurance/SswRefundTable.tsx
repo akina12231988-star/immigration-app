@@ -13,6 +13,7 @@ import {
   sumSswRefunds,
   type SswInsuranceWorker,
 } from "@/lib/ssw-insurance";
+import { isSswCancelRecordEmpty, sswCancelRowKey, type SswOrgCancel } from "@/lib/ssw-org-cancel";
 import type { SswInsurancePatch } from "@/lib/supabase/queries/ssw-insurance";
 
 // 「解約済み・返戻金」タブ。解約した人の返戻金（返戻保険料）・振込日・解約売上No.を1人ずつ残す。
@@ -23,6 +24,8 @@ export interface SswRefundRow {
   worker: SswInsuranceWorker;
   orgName: string;
   cancelDone: boolean; // 解約手続きのTODOが完了しているか
+  todoId?: string; // 解約手続きのTODO
+  orgCancel?: SswOrgCancel; // 所属機関ごとの解約の記録（0253）
 }
 
 const TH = "border border-[#9fd3e0] bg-[#d7eef4] px-2 py-2 text-[11px] font-bold text-foreground";
@@ -34,11 +37,13 @@ export function SswRefundTable({
   rows,
   canEdit,
   onSave,
+  onReopen,
 }: {
   rows: SswRefundRow[];
   canEdit: boolean;
-  // 1人ぶんの返戻金・振込日・解約売上No.を保存する
-  onSave: (workerId: string, patch: SswInsurancePatch) => Promise<void>;
+  onReopen: (row: SswRefundRow) => void; // まだ解約していない人を解約手続きに戻す
+  // 1人ぶんの返戻金・振込日・解約売上No.を保存する（key は sswCancelRowKey）
+  onSave: (key: string, patch: SswInsurancePatch) => Promise<void>;
 }) {
   const [onlyMissing, setOnlyMissing] = useState(false);
   const missing = rows.filter((r) => needsSswRefundSalesNo(r.worker));
@@ -97,7 +102,7 @@ export function SswRefundTable({
             </thead>
             <tbody>
               {shown.map((r) => (
-                <SswRefundTr key={r.worker.id} row={r} canEdit={canEdit} onSave={onSave} />
+                <SswRefundTr key={sswCancelRowKey(r)} row={r} canEdit={canEdit} onSave={onSave} onReopen={onReopen} />
               ))}
               <tr>
                 <td className={`${TD} text-right font-bold`} colSpan={5}>
@@ -118,10 +123,12 @@ function SswRefundTr({
   row,
   canEdit,
   onSave,
+  onReopen,
 }: {
   row: SswRefundRow;
   canEdit: boolean;
-  onSave: (workerId: string, patch: SswInsurancePatch) => Promise<void>;
+  onReopen: (row: SswRefundRow) => void;
+  onSave: (key: string, patch: SswInsurancePatch) => Promise<void>;
 }) {
   const w = row.worker;
   const [amountText, setAmountText] = useState(formatYenInput(w.ssw_insurance_refund_amount ?? null));
@@ -131,12 +138,12 @@ function SswRefundTr({
   const commitAmount = () => {
     const n = parseYenDigits(amountText);
     setAmountText(formatYenInput(n));
-    if (n !== (w.ssw_insurance_refund_amount ?? null)) void onSave(w.id, { ssw_insurance_refund_amount: n });
+    if (n !== (w.ssw_insurance_refund_amount ?? null)) void onSave(sswCancelRowKey(row), { ssw_insurance_refund_amount: n });
   };
   const commitSalesNo = () => {
     const v = salesNo.trim();
     setSalesNo(v);
-    if (v !== (w.ssw_insurance_refund_sales_no ?? "")) void onSave(w.id, { ssw_insurance_refund_sales_no: v });
+    if (v !== (w.ssw_insurance_refund_sales_no ?? "")) void onSave(sswCancelRowKey(row), { ssw_insurance_refund_sales_no: v });
   };
 
   return (
@@ -149,6 +156,20 @@ function SswRefundTr({
           <CopyButton value={w.name} label={`${w.name}の氏名をコピー`} size={12} className="inline-flex" />
         </span>
         {!row.cancelDone && <span className="text-[10px] font-bold text-muted">解約手続き中</span>}
+        {row.cancelDone && !row.orgCancel && isSswCancelRecordEmpty(w) && (
+          <span className="mt-1 block text-[11px] text-status-notice-fg">
+            被保険者番号・投函日・返戻金の記録がありません。
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => onReopen(row)}
+                className="mt-1 block rounded-lg border border-border bg-background px-2 py-1 font-bold text-brand hover:border-brand"
+              >
+                まだ解約していない（解約手続きに戻す）
+              </button>
+            )}
+          </span>
+        )}
       </td>
       <td className={TD}>{row.orgName}</td>
       <td className={`${TD} text-center`}>{w.leaving_on ? slashDate(w.leaving_on) : "―"}</td>
@@ -173,7 +194,7 @@ function SswRefundTr({
           type="date"
           value={w.ssw_insurance_refund_paid_on ?? ""}
           disabled={!canEdit}
-          onChange={(e) => void onSave(w.id, { ssw_insurance_refund_paid_on: e.target.value || null })}
+          onChange={(e) => void onSave(sswCancelRowKey(row), { ssw_insurance_refund_paid_on: e.target.value || null })}
           aria-label={`${w.name}の返戻金の振込日`}
           className={CELL_INPUT}
         />
