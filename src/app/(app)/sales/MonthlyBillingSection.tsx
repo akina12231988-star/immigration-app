@@ -34,6 +34,7 @@ import {
   isSswLeaverInsured,
   slashDate,
   sswInsuranceExpiryState,
+  isSswStillInsured,
   sswLeaverCancelState,
   sswInsuranceMonths,
   sswPremium,
@@ -610,10 +611,11 @@ export function MonthlyBillingSection({
           if (!isSswInsuranceTarget(row.worker.residence_status ?? "")) return false;
           if (burdenByOrg.get(org.organizationId) !== "会社負担") return false;
           const info = sswInfo.get(row.worker.id);
-          return !!info && (!info.joinTodo || info.joinTodo.done);
+          // 保険の期限がまだ残っている人（更新許可の人に多い）は、作ると二重加入になるので除く
+          return !!info && !isSswStillInsured(info.worker, today) && (!info.joinTodo || info.joinTodo.done);
         })
         .map(({ row }) => row.worker.id),
-    [permittedRows, sswInfo, burdenByOrg],
+    [permittedRows, sswInfo, burdenByOrg, today],
   );
   // 特定技能総合保険のTODO（加入手続き・解約手続き）を作る（同じ内容の未完了のTODOがあれば増やさない）
   const makeSswTodos = async (
@@ -4301,6 +4303,17 @@ function PermittedInsuranceCell({
         <Link href="/todos/ssw-insurance" className="text-[10px] font-bold text-brand hover:underline">
           {displayTodoNo(todo.todo_no)}
         </Link>
+        {expiryNote}
+      </span>
+    );
+  }
+  if (isSswStillInsured(info.worker, today)) {
+    return (
+      <span
+        className="inline-flex flex-wrap items-center gap-1"
+        title="保険の期限がまだ残っているため、加入TODOは作りません（作ると二重加入になります）"
+      >
+        <span className="rounded-full bg-status-approved-bg px-1.5 py-0.5 text-[10px] font-bold text-status-approved-fg">加入中</span>
         {expiryNote}
       </span>
     );

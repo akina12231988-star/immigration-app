@@ -22,6 +22,7 @@ import {
   formatYenInput,
   formatYenLabel,
   isSswJoined,
+  isSswStillInsured,
   parseYenDigits,
   SSW_CANCEL_TODO_TITLE,
   SSW_INSURANCE_TODO_KIND,
@@ -346,6 +347,7 @@ export function WorkerSswInsurance({
         busy={busy === SSW_JOIN_TODO_TITLE}
         onCreate={() => void createTodo(SSW_JOIN_TODO_TITLE)}
         onStatus={setTodoStatus}
+        canCreate={!isSswStillInsured({ ssw_insurance_expiry_date: f.expiry }, today)}
         emptyText={joined ? "加入手続きのTODOはありません（加入済み）" : "加入手続きのTODOはまだありません"}
       />
 
@@ -625,6 +627,7 @@ function TodoLine({
   busy,
   onCreate,
   onStatus,
+  canCreate = true,
   emptyText,
 }: {
   label: string;
@@ -634,6 +637,7 @@ function TodoLine({
   busy: boolean;
   onCreate: () => void;
   onStatus: (ref: SswTodoRef, status: string) => void;
+  canCreate?: boolean; // 作るボタンを出すか（保険の期限が残っている人の加入手続きは作らない）
   emptyText: string;
 }) {
   const stageCls =
@@ -670,7 +674,7 @@ function TodoLine({
       ) : (
         <>
           <span className="text-muted">{emptyText}</span>
-          {canEdit && (
+          {canEdit && canCreate && (
             <button
               type="button"
               disabled={busy}

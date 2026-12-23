@@ -140,6 +140,33 @@ export function isSswJoined(w: Pick<SswInsuranceWorker, "ssw_insurance_expiry_da
   return !!w.ssw_insurance_expiry_date;
 }
 
+// まだ期限に余裕のある保険に入っているか（有効期限まで SSW_SOON_DAYS 日以上）。
+// この人をもう一度申し込むと二重加入になるので、加入手続きのTODO作成・申込の対象から外す
+export function isSswStillInsured(
+  w: { ssw_insurance_expiry_date?: string | null },
+  today: string,
+): boolean {
+  const expiry = w.ssw_insurance_expiry_date;
+  return !!expiry && daysUntil(expiry, today) >= SSW_SOON_DAYS;
+}
+
+// 今回の申込から外すときに消す内容（受付番号・加入依頼日・保険始期・振込日）。被保険者証の番号と有効期限は残す。
+// 残しておくと、請求書作成に申し込んでいない保険料が出てしまう。
+// 振込日は、加入依頼日より1か月以上前なら前の加入のときのものなので残す
+export function sswWithdrawPatch(
+  w: Pick<SswInsuranceWorker, "ssw_insurance_paid_on" | "ssw_insurance_requested_on">,
+) {
+  const paid = w.ssw_insurance_paid_on;
+  const requested = w.ssw_insurance_requested_on;
+  const paidBefore = !!paid && !!requested && daysUntil(requested, paid) >= SSW_SOON_DAYS;
+  return {
+    ssw_insurance_request_no: "",
+    ssw_insurance_requested_on: null,
+    ssw_insurance_start_on: null,
+    ...(paidBefore ? {} : { ssw_insurance_paid_on: null }),
+  };
+}
+
 // 特定技能総合保険の有効期限の状態（請求書作成の名簿の保険No.の下に出す）。
 //  ・none: 有効期限が登録されていない（未加入）
 //  ・expired: 有効期限が今日より前（期限切れ。アラートを出す）
@@ -208,8 +235,9 @@ export function sswInsuranceState(
   burden: string, // 所属機関の負担区分（'' / 会社負担 / 外国人負担）
   today: string,
   cancelDone = false, // 解約手続きのTODOが完了しているか
-  joinOpen = false, // 加入手続きのTODOが未完了であるか（加入中・加入しないの人でも加入手続きに出す）
+  joinOpen = false, // 加入手続きのTODOが未完了であるか（加入しないの人でも加入手続きに出す）
   cancelOpen = false, // 解約手続きのTODOが未完了であるか（退職していない人でも解約手続きに出す）
+  joinApplying = false, // 加入手続きのTODOが申込手続中か（申込済みなので、加入中の人でも結果の登録に出す）
 ): SswGroupKey {
   // まだ入社前（申請準備中・支援開始前）の人は一覧に出さない
   if (!isSswInsuranceCandidate(w)) return "none";
@@ -224,9 +252,10 @@ export function sswInsuranceState(
     return isSswCancelable(w, today) && !cancelDone ? "cancel" : "none";
   }
   // まだ期限に余裕があるうちは、加入しないと決めていても加入中のまま。
-  // ただし加入手続きのTODOを作ってある人（更新許可で新しい期間の加入が要る人など）は加入手続きに出す
-  if (joined && daysUntil(w.ssw_insurance_expiry_date as string, today) >= SSW_SOON_DAYS) {
-    return joinOpen ? "renew" : "active";
+  // 加入手続きのTODOがあっても、申込前なら加入手続きに出さない（二重加入を防ぐ）。
+  // すでに申込手続中の人だけは、結果の登録と確認ができるように出す
+  if (isSswStillInsured(w, today)) {
+    return joinApplying ? "renew" : "active";
   }
   // 加入しないと決めた人は、その所属機関にいる間はTODO（未加入・期限切れ）に出さない（TODOを作ってあれば出す）
   if (isSswDeclineActive(w)) return joinOpen ? "renew" : "declined";
@@ -333,6 +362,7 @@ export function buildSswInsuranceRows(
           todos.cancel?.done ?? false,
           !!todos.join && !todos.join.done,
           !!todos.cancel && !todos.cancel.done,
+          !!todos.join && !todos.join.done && isSswTodoInProgress(todos.join),
         ),
         todos,
       };
@@ -370,8 +400,8 @@ export const SSW_SECTIONS: {
   },
   {
     key: "renew",
-    title: "加入手続き中（加入中・更新）",
-    lead: "加入中（または加入しない）の人で、加入手続きのTODOを作ってある人です（更新許可で新しい在留期間の分に加入する人など）。手続きが済んだらTODOを完了にしてください。",
+    title: "加入手続き中",
+    lead: "加入しないと決めたあとに加入手続きのTODOを作った人と、保険の期限が残っているのに申込手続中の人です。期限が残っている人は二重加入になっていないか確認してください。",
   },
   {
     key: "willCheck",
@@ -435,7 +465,28 @@ export function sswRowTodo(row: SswInsuranceRow): SswTodoRef | undefined {
 // そのTODOで手続きを進めているか（経過が未着手以外＝「申込手続中」の列に出る人）。
 // ダッシュボードの期限アラートも、この人たちは手続き中なので出さない
 export function isSswTodoInProgress(todo: SswTodoRef | undefined): boolean {
-  return !!todo && todo.stage !== "未着手";
+  // キャンセルしたTODOは手続きをしていない（次の期限のアラート・加入手続きに出るようにする）
+  return !!todo && todo.stage !== "未着手" && todo.status !== SSW_TODO_CANCELED_STATUS;
+}
+
+// 保険の期限が残っているのに、申込前の加入手続きのTODOがある人（①には出さず、別に知らせる）
+export function isSswJoinHeld(row: SswInsuranceRow, today: string): boolean {
+  return row.state === "active" && !!row.todos.join && !row.todos.join.done && isSswStillInsured(row.worker, today);
+}
+
+// 有効期限が登録されていない人に残っている、前に加入したらしい記録（申込の前に確認してもらう）
+export function sswPastJoinSigns(
+  row: Pick<SswInsuranceRow, "worker" | "todos">,
+  salesJoined: boolean, // 保険の売上に加入済みの記録があるか
+  certExpiry = "", // 被保険者証の記録にある、いちばん新しい有効期限
+): string[] {
+  if (isSswJoined(row.worker)) return [];
+  const signs: string[] = [];
+  if ((row.worker.ssw_insurance_no ?? "").trim()) signs.push(`被保険者証の番号 ${row.worker.ssw_insurance_no.trim()}`);
+  if (certExpiry) signs.push(`被保険者証の記録（期限 ${slashDate(certExpiry)}）`);
+  if (row.todos.join?.done && row.todos.join.status !== SSW_TODO_CANCELED_STATUS) signs.push("前の加入手続きのTODOが完了");
+  if (salesJoined) signs.push("保険No.に加入済みの記録");
+  return signs;
 }
 
 // どちらの列に出すか。TODOが無い・経過が未着手なら左、それ以外は右
