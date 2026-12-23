@@ -18,6 +18,10 @@ import {
   SSW_CANCEL_MAIL_TO,
   buildSswInsuranceRows,
   isSswInsuranceCandidate,
+  isSswJoinHeld,
+  isSswStillInsured,
+  sswPastJoinSigns,
+  sswWithdrawPatch,
   isSswInsuranceTarget,
   sswActionCount,
   sswApplyCopyText,
@@ -134,9 +138,10 @@ describe("sswInsuranceState", () => {
     ).toBe("declined");
   });
 
-  it("加入中・加入しないの人でも、加入手続きのTODOが未完了なら加入手続き中", () => {
+  it("保険の期限が残っている人は、加入手続きのTODOがあっても加入手続きに出さない（申込手続中の人だけ出す）", () => {
     const active = worker({ ssw_insurance_expiry_date: "2027-04-07" });
-    expect(sswInsuranceState(active, "会社負担", TODAY, false, true)).toBe("renew");
+    expect(sswInsuranceState(active, "会社負担", TODAY, false, true)).toBe("active");
+    expect(sswInsuranceState(active, "会社負担", TODAY, false, true, false, true)).toBe("renew");
     expect(sswInsuranceState(active, "会社負担", TODAY, false, false)).toBe("active");
     const declined = worker({ ssw_insurance_declined: true });
     expect(sswInsuranceState(declined, "外国人負担", TODAY, false, true)).toBe("renew");
@@ -273,6 +278,57 @@ describe("sswTodosByWorker", () => {
       OPTIONS,
     );
     expect(map.get("w1")).toBeUndefined();
+  });
+});
+
+describe("二重加入を防ぐ", () => {
+  const build = (over: Partial<SswInsuranceWorker>, status: string) =>
+    buildSswInsuranceRows(
+      [worker(over)],
+      new Map([["o1", { name: "株式会社ベース", burden: "会社負担" }]]),
+      sswTodosByWorker(
+        [{ id: "t1", todo_no: "TODO-1", kind: "特定技能総合保険", worker_id: "w1", title: SSW_JOIN_TODO_TITLE, status }],
+        OPTIONS,
+      ),
+      TODAY,
+    )[0];
+
+  it("期限まで31日以上なら加入中とみなす", () => {
+    expect(isSswStillInsured({ ssw_insurance_expiry_date: "2026-10-08" }, TODAY)).toBe(true);
+    expect(isSswStillInsured({ ssw_insurance_expiry_date: "2026-10-07" }, TODAY)).toBe(false);
+    expect(isSswStillInsured({ ssw_insurance_expiry_date: null }, TODAY)).toBe(false);
+  });
+
+  it("期限が残っていて未着手のTODOがある人は、対応が必要な行に入れず別に知らせる", () => {
+    const row = build({ ssw_insurance_expiry_date: "2027-09-07" }, "未着手");
+    expect(isSswActionRow(row)).toBe(false);
+    expect(isSswJoinHeld(row, TODAY)).toBe(true);
+  });
+
+  it("申込手続中なら結果の登録に残す。キャンセルにしたら外れる", () => {
+    expect(build({ ssw_insurance_expiry_date: "2027-09-07" }, "申込手続中").state).toBe("renew");
+    const canceled = build({ ssw_insurance_expiry_date: "2027-09-07" }, "キャンセル");
+    expect(canceled.state).toBe("active");
+    expect(isSswJoinHeld(canceled, TODAY)).toBe(false);
+  });
+
+  it("キャンセルしたTODOがあっても、期限が近づいたらこれから申込む人に出る", () => {
+    const row = build({ ssw_insurance_expiry_date: "2026-09-20" }, "キャンセル");
+    expect(row.state).toBe("soon");
+    expect(sswColumnOf(row)).toBe("notStarted");
+  });
+
+  it("有効期限が無い人の、前に加入したらしい記録を拾う", () => {
+    expect(sswPastJoinSigns(build({}, "未着手"), false)).toEqual([]);
+    expect(sswPastJoinSigns(build({}, "キャンセル"), false)).toEqual([]);
+    expect(sswPastJoinSigns(build({ ssw_insurance_no: "B1" }, "完了"), true, "2027-09-07")).toHaveLength(4);
+  });
+
+  it("申込から外すとき、前の加入の振込日は残す", () => {
+    const now = sswWithdrawPatch({ ssw_insurance_paid_on: "2026-12-18", ssw_insurance_requested_on: "2026-12-18" });
+    expect(now).toHaveProperty("ssw_insurance_paid_on", null);
+    const old = sswWithdrawPatch({ ssw_insurance_paid_on: "2026-09-05", ssw_insurance_requested_on: "2026-12-18" });
+    expect(old).not.toHaveProperty("ssw_insurance_paid_on");
   });
 });
 

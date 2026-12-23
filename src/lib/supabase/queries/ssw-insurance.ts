@@ -3,7 +3,10 @@ import {
   SSW_CANCEL_TODO_TITLE,
   SSW_INSURANCE_TODO_KIND,
   SSW_JOIN_TODO_TITLE,
+  SSW_TODO_CANCELED_STATUS,
   isSswCancelable,
+  isSswStillInsured,
+  slashDate,
   sswTodosByWorker,
   type SswInsuranceWorker,
   type SswPermitApplication,
@@ -189,13 +192,52 @@ export async function listSswCerts(
   return (data as SswCertRow[]) ?? [];
 }
 
+// 申込の直前に、保存されている有効期限を読み直す（画面を開いたままの間に、ほかの人が記録していることがあるため）。
+//  ・expiry: 外国人情報の有効期限
+//  ・certExpiry: 被保険者証の記録にある、いちばん新しい有効期限
+export async function fetchSswExpiries(
+  supabase: SupabaseClient,
+  workerIds: string[],
+): Promise<Map<string, { expiry: string; certExpiry: string }>> {
+  const [ws, cs] = await Promise.all([
+    supabase.from("workers").select("id, ssw_insurance_expiry_date").in("id", workerIds),
+    supabase.from("worker_ssw_insurance_certs").select("worker_id, expiry_date").in("worker_id", workerIds),
+  ]);
+  if (ws.error) throw ws.error;
+  if (cs.error) throw cs.error;
+  const map = new Map<string, { expiry: string; certExpiry: string }>();
+  for (const w of (ws.data as { id: string; ssw_insurance_expiry_date: string | null }[]) ?? []) {
+    map.set(w.id, { expiry: w.ssw_insurance_expiry_date ?? "", certExpiry: "" });
+  }
+  for (const c of (cs.data as { worker_id: string; expiry_date: string | null }[]) ?? []) {
+    const cur = map.get(c.worker_id);
+    if (cur && c.expiry_date && c.expiry_date > cur.certExpiry) cur.certExpiry = c.expiry_date;
+  }
+  return map;
+}
+
 // 特定技能総合保険のTODO（加入手続き・解約手続き）を作る。
+// 加入手続きは、保険の期限がまだ残っている人には作らない（どの画面から作っても二重加入を防ぐ）。
 // 同じ内容の未完了のTODOがすでにあるときは作らずにその行を返す（二重に増やさない）
 export async function ensureSswTodo(
   supabase: SupabaseClient,
   workerId: string,
   title: typeof SSW_JOIN_TODO_TITLE | typeof SSW_CANCEL_TODO_TITLE,
 ): Promise<{ row: TodoRow | null; created: boolean }> {
+  if (title === SSW_JOIN_TODO_TITLE) {
+    const { data: w, error } = await supabase
+      .from("workers")
+      .select("name, ssw_insurance_expiry_date")
+      .eq("id", workerId)
+      .maybeSingle();
+    if (error) throw error;
+    const insured = w as { name: string; ssw_insurance_expiry_date: string | null } | null;
+    if (insured && isSswStillInsured(insured, todayStr())) {
+      throw new Error(
+        `${insured.name}さんは特定技能総合保険の期限が${slashDate(insured.ssw_insurance_expiry_date)}まで残っているため、加入手続きのTODOは作りません`,
+      );
+    }
+  }
   const { data } = await supabase
     .from("todos")
     .select("*")
@@ -203,7 +245,7 @@ export async function ensureSswTodo(
     .eq("worker_id", workerId)
     .eq("title", title);
   const rows = ((data as TodoRow[] | null) ?? []).filter(
-    (r) => !r.deleted_at && r.status !== "完了",
+    (r) => !r.deleted_at && r.status !== "完了" && r.status !== SSW_TODO_CANCELED_STATUS,
   );
   if (rows.length > 0) return { row: rows[0], created: false };
   const row = await insertTodo(supabase, {

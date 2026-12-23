@@ -22,6 +22,8 @@ import {
   sswCancelFormCells,
   sswCancelFormRow,
   sswColumnOf,
+  isSswStillInsured,
+  sswPastJoinSigns,
   sswRowTodo,
   sswEffectiveStartOn,
   sswManualStartOn,
@@ -50,7 +52,7 @@ export interface SswRefundEntry {
   workerId: string;
   amount: number | null;
 }
-import { ensureSswTodo, updateSswInsurance, type SswInsurancePatch } from "@/lib/supabase/queries/ssw-insurance";
+import { ensureSswTodo, fetchSswExpiries, updateSswInsurance, type SswInsurancePatch } from "@/lib/supabase/queries/ssw-insurance";
 import { effectiveResidencePeriod } from "@/lib/residence-card";
 import { updateTodo } from "@/lib/supabase/queries/todos";
 
@@ -583,6 +585,22 @@ export function SswJoinTable({
     }
   };
 
+  // 申込の前に、保存されている有効期限を読み直して、まだ保険に入っている人がいれば止める（二重加入を防ぐ）。
+  // 止めたときは null を返す
+  const checkNotInsured = async (targets: SswInsuranceRow[]) => {
+    const expiries = await fetchSswExpiries(createClient(), targets.map((r) => r.worker.id));
+    const insured = targets.filter((r) =>
+      isSswStillInsured({ ssw_insurance_expiry_date: expiries.get(r.worker.id)?.expiry }, today),
+    );
+    if (insured.length === 0) return expiries;
+    onError(
+      `保険の期限が残っている人がいるため、止めました。チェックを外してください: ${insured
+        .map((r) => `${r.worker.name}（${slashDate(expiries.get(r.worker.id)?.expiry ?? "")}まで）`)
+        .join("、")}`,
+    );
+    return null;
+  };
+
   // 申込サイトの受付番号（加入依頼検索の「受付番号」）を、チェックした人にまとめて登録する。
   // 登録したら加入手続きのTODOを「申込手続中」にする（TODOが無い人は作る）。申込手続中の人は②の表に移る
   const [bulkReqNo, setBulkReqNo] = useState("");
@@ -595,6 +613,7 @@ export function SswJoinTable({
     setBulkBusy(true);
     onError(null);
     try {
+      if (!(await checkNotInsured(targets))) return;
       const supabase = createClient();
       for (const r of targets) {
         await updateSswInsurance(supabase, r.worker.id, {
@@ -621,7 +640,8 @@ export function SswJoinTable({
 
   // チェックした人を、申込サイトにアップロードする「特定技能名簿」（Excel）に書き込んでダウンロードする
   const exportFile = async () => {
-    const targets = rows.filter((r) => picked.has(r.worker.id)).map(sswUploadRow);
+    const pickedRows = rows.filter((r) => picked.has(r.worker.id));
+    const targets = pickedRows.map(sswUploadRow);
     if (targets.length === 0) return;
     if (targets.length > SSW_UPLOAD_MAX_ROWS) {
       onError(`一度に出せるのは${SSW_UPLOAD_MAX_ROWS}人までです`);
@@ -641,6 +661,32 @@ export function SswJoinTable({
     setExporting(true);
     onError(null);
     try {
+      const expiries = await checkNotInsured(pickedRows);
+      if (!expiries) return;
+      // 有効期限が登録されていない人は、加入しているかをアプリでは判断できないので、申込サイトで確認してもらう
+      const unknown = pickedRows.filter((r) => !expiries.get(r.worker.id)?.expiry);
+      const signed = unknown
+        .map((r) => ({
+          name: r.worker.name,
+          signs: sswPastJoinSigns(
+            r,
+            (salesByWorker.get(r.worker.id) ?? []).some((s) => !!s.insurance_joined_on),
+            expiries.get(r.worker.id)?.certExpiry,
+          ),
+        }))
+        .filter((r) => r.signs.length > 0);
+      if (
+        unknown.length > 0 &&
+        !window.confirm(
+          `有効期限の記録がない人が${unknown.length}人います。申込サイトの「被保険者検索」で、まだ加入していないことを確認しましたか？${
+            signed.length > 0
+              ? `\n\n次の人は前に加入した記録があります。必ず確認してください。\n${signed.map((r) => `・${r.name}: ${r.signs.join("・")}`).join("\n")}`
+              : ""
+          }`,
+        )
+      ) {
+        return;
+      }
       const res = await fetch(TEMPLATE_URL);
       if (!res.ok) throw new Error("申込用のファイルのひな形を読み込めませんでした");
       const bytes = await fillXlsxTemplate(await res.arrayBuffer(), sswUploadCells(targets));
@@ -919,12 +965,16 @@ export function SswJoinTable({
 // ② 加入の結果を登録（申込サイトの「被保険者検索」と同じ並び）
 export function SswResultTable({
   rows,
+  today,
   canEdit,
+  onWithdraw,
   onSaved,
   onError,
 }: {
   rows: SswInsuranceRow[];
+  today: string;
   canEdit: boolean;
+  onWithdraw: (row: SswInsuranceRow) => Promise<void>; // 間違えて申し込んだ人を今回の申込から外す
   onSaved: () => void;
   onError: (message: string | null) => void;
 }) {
@@ -968,7 +1018,7 @@ export function SswResultTable({
             </thead>
             <tbody>
               {rows.map((row) => (
-                <SswResultRow key={row.worker.id} row={row} canEdit={canEdit} onSaved={onSaved} onError={onError} />
+                <SswResultRow key={row.worker.id} row={row} today={today} canEdit={canEdit} onWithdraw={onWithdraw} onSaved={onSaved} onError={onError} />
               ))}
             </tbody>
           </table>
@@ -980,16 +1030,22 @@ export function SswResultTable({
 
 function SswResultRow({
   row,
+  today,
   canEdit,
+  onWithdraw,
   onSaved,
   onError,
 }: {
   row: SswInsuranceRow;
+  today: string;
   canEdit: boolean;
+  onWithdraw: (row: SswInsuranceRow) => Promise<void>;
   onSaved: () => void;
   onError: (message: string | null) => void;
 }) {
   const w = row.worker;
+  // 保険の期限が残っているのに申込手続中の人（二重加入のおそれ）
+  const stillInsured = isSswStillInsured(w, today);
   const [requestNo, setRequestNo] = useState(w.ssw_insurance_request_no ?? "");
   const [requestedOn, setRequestedOn] = useState(w.ssw_insurance_requested_on ?? "");
   // 保険始期は、まだ入っていなければ振込日から出した保険始期希望日を入れておく
@@ -1027,6 +1083,15 @@ function SswResultRow({
     }
     if (certFiles.length > 0 && !endOn) {
       onError("被保険者証の画像を登録するときは、保険終期と被保険者証の番号も入れてください");
+      return;
+    }
+    if (
+      stillInsured &&
+      endOn === w.ssw_insurance_expiry_date &&
+      !window.confirm(
+        `${w.name}さんの保険終期は、すでに記録されている有効期限（${slashDate(endOn)}）と同じです。今回の申込の結果ですか？\n\n前からの加入なら「キャンセル」を押して、「今回の申込から外す」を使ってください。`,
+      )
+    ) {
       return;
     }
     setBusy(true);
@@ -1081,6 +1146,17 @@ function SswResultRow({
     <tr>
       <td className={TD}>
         <SswNameCell worker={w} permit={row.permit} />
+        {stillInsured && (
+          <div className="mt-1 rounded-lg border border-seal/40 bg-seal/5 p-1.5 text-[11px] text-seal">
+            <p className="font-bold">有効期限 {slashDate(w.ssw_insurance_expiry_date)} の加入の記録があります</p>
+            <p>前からの加入なら二重加入です。申込サイトで確認してください。</p>
+            {canEdit && (
+              <button type="button" disabled={busy} className={`${SMALL_BTN} mt-1`} onClick={() => void onWithdraw(row)}>
+                今回の申込から外す
+              </button>
+            )}
+          </div>
+        )}
       </td>
       <td className={TD}>{row.orgName}</td>
       <td className={TD}>

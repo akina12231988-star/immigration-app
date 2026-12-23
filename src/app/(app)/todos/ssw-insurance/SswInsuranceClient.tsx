@@ -39,6 +39,8 @@ import {
   compareSswRefundRecords,
   isSswRefundRecord,
   isSswActionRow,
+  isSswJoinHeld,
+  sswWithdrawPatch,
   isSswInsuranceTarget,
   sortSswRows,
   sswSalesByWorker,
@@ -267,6 +269,36 @@ export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
     }
   };
 
+  // 加入手続きのTODOをキャンセルにする（保険の期限が残っている人）
+  const cancelJoinTodo = async (row: SswInsuranceRow) => {
+    const joinTodo = row.todos.join;
+    if (!joinTodo || joinTodo.done) return;
+    if (!window.confirm(`${row.worker.name}さんの加入手続きのTODOを「キャンセル」にします。よろしいですか？`)) return;
+    await setTodoStatus(joinTodo.id, SSW_TODO_CANCELED_STATUS);
+  };
+
+  // 間違えて申込手続中にした人を、今回の申込から外す（被保険者証の番号・有効期限はそのまま残す）
+  const withdrawJoin = async (row: SswInsuranceRow) => {
+    const joinTodo = row.todos.join;
+    const patch = sswWithdrawPatch(row.worker);
+    if (
+      !window.confirm(
+        `${row.worker.name}さんを今回の申込から外します。\n\n・加入手続きのTODOを「キャンセル」にします\n・今回の受付番号・加入依頼日・保険始期${"ssw_insurance_paid_on" in patch ? "・振込日" : ""}を消します\n・被保険者証の番号と有効期限は残ります\n\n保険会社への申込は取り消されません。申込サイトで申込済みなら、別に連絡してください。よろしいですか？`,
+      )
+    ) {
+      return;
+    }
+    setError(null);
+    try {
+      const supabase = createClient();
+      await updateSswInsurance(supabase, row.worker.id, patch);
+      if (joinTodo && !joinTodo.done) await updateTodo(supabase, joinTodo.id, { status: SSW_TODO_CANCELED_STATUS });
+      await reload();
+    } catch (err) {
+      setError(dbErrorMessage(err, "0216_ssw_todo_canceled_status.sql", "申込から外せませんでした"));
+    }
+  };
+
   // 加入手続き・解約手続きのTODOを作る
   const makeTodo = async (workerId: string, title: string) => {
     setError(null);
@@ -448,6 +480,8 @@ export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
     () => actionRows.filter((r) => sswTaskOf(r) === "join" && !isWillCheckOnly(r)),
     [actionRows],
   );
+  // 保険の期限が残っているのに加入手続きのTODOがある人（①には出さない）
+  const heldRows = useMemo(() => shown.filter((r) => isSswJoinHeld(r, today)), [shown, today]);
   const willCheckRows = useMemo(() => actionRows.filter(isWillCheckOnly), [actionRows]);
   const cancelRows = useMemo(() => actionRows.filter((r) => sswTaskOf(r) === "cancel"), [actionRows]);
   // 解約済み・返戻金（解約手続きのTODOが完了した人と、返戻金・振込日を入れた人）。
@@ -611,6 +645,39 @@ export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
                   )}
                 </div>
               )}
+              {/* 保険の期限が残っている人は、加入手続きのTODOがあっても①に出さない（二重加入を防ぐ） */}
+              {heldRows.length > 0 && (
+                <div className="mb-2 rounded-xl border border-status-notice-fg/40 bg-status-notice-bg p-2.5 text-xs">
+                  <p className="font-bold text-status-notice-fg">
+                    保険の期限が残っているため、①に出していない人 {heldRows.length}名
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-muted">
+                    加入手続きのTODOがありますが、申し込むと二重加入になります。要らないTODOはキャンセルしてください。期限の1か月前になると①に出ます。
+                    解約済みなどで今は加入していない人は、外国人詳細の有効期限を空にすると①に出ます。
+                  </p>
+                  <ul className="mt-1.5 space-y-1">
+                    {heldRows.map((r) => (
+                      <li key={r.worker.id} className="flex flex-wrap items-center gap-2">
+                        <Link href={`/workers/${r.worker.id}`} className="font-bold text-brand hover:underline">
+                          {r.worker.name}
+                        </Link>
+                        <span className="text-muted">
+                          {r.orgName}・期限 {slashDate(r.worker.ssw_insurance_expiry_date)}
+                        </span>
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => void cancelJoinTodo(r)}
+                            className="rounded-lg border border-border bg-surface px-2 py-0.5 text-[11px] font-bold text-brand hover:border-brand"
+                          >
+                            TODOをキャンセルする
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {/* ①はこれから申込が必要な人だけ。すでに申込手続中の人は②（結果の登録）にだけ出す */}
               <SswJoinTable
                 rows={joinRows.filter((r) => !isSswApplying(r))}
@@ -629,7 +696,9 @@ export function SswInsuranceClient({ canEdit }: { canEdit: boolean }) {
               />
               <SswResultTable
                 rows={joinRows.filter(isSswApplying)}
+                today={today}
                 canEdit={canEdit}
+                onWithdraw={withdrawJoin}
                 onSaved={() => void reload()}
                 onError={setError}
               />
