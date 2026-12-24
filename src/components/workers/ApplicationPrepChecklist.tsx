@@ -235,6 +235,7 @@ import type { OnboardingDocumentRow, OrganizationIntake } from "@/types/db";
 import { effectiveResidencePeriod } from "@/lib/residence-card";
 import { ApplicationCopyPanel } from "@/components/workers/ApplicationCopyPanel";
 import { Prep117Section, PrepAgriNoticeSection } from "@/components/workers/PrepSupportOrgSection";
+import { SubmitListNotice } from "@/components/workers/SubmitListNotice";
 import { PrepAgentField } from "@/components/workers/PrepAgentField";
 import {
   PrepApplyConfirmDialog,
@@ -2203,7 +2204,9 @@ export function ApplicationPrepChecklist({
             : undefined
         }
       />
-
+          {canEdit && (
+            <SubmitListNotice workerId={workerId} todo={currentTodo} todos={workerTodos} />
+          )}
 
           {current != null && (
             <dl className="grid grid-cols-[4.5rem_1fr] gap-x-2 gap-y-1 border-t border-border pt-2 text-[11px]">

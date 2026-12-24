@@ -2,7 +2,7 @@
 
 import { onlineReceiptNextStep, onlineReceiptStepHref } from "@/lib/online-receipt";
 import { messengerWebUrl } from "@/lib/messenger-link";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -69,6 +69,7 @@ import {
   buildRenewalPlaceholders,
   isRenewalPlaceholder,
 } from "@/lib/renewal-placeholders";
+import { submitReadyWorkerIds } from "@/lib/submit-ready";
 import { isImmigrationAppliedStatus, isPrepSubmitReady, normalizeTodoKey } from "@/lib/todo";
 import { listTodos, type TodoRow } from "@/lib/supabase/queries/todos";
 import type { Application } from "@/types/application";
@@ -414,6 +415,19 @@ export function ApplicationsExplorer({
   // スマホで担当者・並び順・表示件数の欄を開いているか
   const [showControls, setShowControls] = useState(false);
 
+  // TODOが「入管へ申請！！」で申請登録がまだの人。在留期限が先でも、対応状況が「準備中」でなくても出す
+  const submitReady = useMemo(
+    () => submitReadyWorkerIds(renewalWorkers, prepTodos ?? [], applications),
+    [renewalWorkers, prepTodos, applications],
+  );
+  // 「申請前」の実レコードを「申請前＜入管提出！！＞」に出すか
+  const isPreRow = useCallback(
+    (a: Application) =>
+      a.status === "申請前" &&
+      (a.workerRenewalStatus === "準備中" || (!!a.workerId && submitReady.has(a.workerId))),
+    [submitReady],
+  );
+
   // 申請前＜入管提出！！＞の擬似行（申請準備のTODOが「入管へ申請！！」になった人）。
   // TODOが読み込めない間（0102未適用を含む）は従来どおり全員表示する
   const appliedPlaceholders = useMemo(() => {
@@ -422,9 +436,10 @@ export function ApplicationsExplorer({
     // 今の申請準備がまだ未着手なら出さない。今のTODO番号が未入力の人だけ、外国人で見る
     const isApplied = (a: Application) =>
       !appliedPrep ||
+      (!!a.workerId && submitReady.has(a.workerId)) ||
       isPrepSubmitReady(a.workerId, workersById.get(a.workerId ?? "")?.residence_renewal_todo, appliedPrep);
-    return buildRenewalPlaceholders(renewalWorkers, applications, TODAY, orgNameById).filter(isApplied);
-  }, [renewalWorkers, applications, orgNameById, appliedPrep, workersById]);
+    return buildRenewalPlaceholders(renewalWorkers, applications, TODAY, orgNameById, submitReady).filter(isApplied);
+  }, [renewalWorkers, applications, orgNameById, appliedPrep, workersById, submitReady]);
 
   // 段階の帯に出す件数（検索・担当者の絞り込みの前の件数）
   const viewCounts = useMemo(() => {
@@ -432,7 +447,7 @@ export function ApplicationsExplorer({
     for (const c of VIEW_CHIPS) {
       if (c.key === "pre-prep") {
         counts[c.key] =
-          applications.filter((a) => a.status === "申請前" && a.workerRenewalStatus === "準備中").length +
+          applications.filter(isPreRow).length +
           appliedPlaceholders.length;
       } else if (c.key === "all") {
         counts[c.key] = applications.length + appliedPlaceholders.length;
@@ -445,7 +460,7 @@ export function ApplicationsExplorer({
       }
     }
     return counts;
-  }, [applications, appliedPlaceholders, openExtraCount, openPostApply]);
+  }, [applications, appliedPlaceholders, isPreRow, openExtraCount, openPostApply]);
 
   const filtered = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
@@ -464,8 +479,8 @@ export function ApplicationsExplorer({
 
     const rows = applications.filter((a) => {
       if (view === "pre-prep") {
-        // 申請前＜入管提出！！＞タブ: 実レコードは「申請前」かつ在留更新が準備中の案件のみ
-        if (a.status !== "申請前" || a.workerRenewalStatus !== "準備中") return false;
+        // 申請前＜入管提出！！＞タブ: 実レコードは「申請前」の案件のみ
+        if (!isPreRow(a)) return false;
       } else if (view !== "all" && view !== "extra-request" && view !== "post-apply" && !STAT_VIEWS[view].test(a)) {
         return false;
       }
@@ -488,7 +503,7 @@ export function ApplicationsExplorer({
     }
     return rows;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [applications, appliedPlaceholders, keyword, view, showIssued, permitFrom, permitTo, tantouFilter, prepTantou]);
+  }, [applications, appliedPlaceholders, isPreRow, keyword, view, showIssued, permitFrom, permitTo, tantouFilter, prepTantou]);
 
   // 並び替え。日付が未設定の行は末尾に回す
   const sorted = useMemo(() => {
