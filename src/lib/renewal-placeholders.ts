@@ -42,13 +42,18 @@ export function isRenewalPlaceholder(app: Application): boolean {
 // 「新規で申請書類準備」の人は在留期限に関係なく、「更新」の人は4か月前から対象。
 // orgNameById: 申請準備の所属機関（転職先）の名称を引くための機関マスタ。
 // 渡さない場合は現在の所属機関の名称をそのまま使う。
+// submitReady: TODOが「入管へ申請！！」で申請登録がまだの人（lib/submit-ready.ts）。
+// 在留期限・対応状況に関係なく出す。
 export function buildRenewalPlaceholders(
   workers: WorkerWithOrg[],
   applications: Application[],
   today: string,
   orgNameById?: Map<string, string>,
+  submitReady: Set<string> = new Set(),
 ): Application[] {
   const underReview = new Set(underReviewWorkerIds(applications));
+  // 取下げた申請・許可年月日が記録済みの申請（状態の進め忘れ）を除いた、本当に申請の途中の人
+  const reallyUnderReview = new Set(underReviewWorkerIds(applications, workers));
   // 実レコードとして「申請前」を登録済みの外国人は擬似行を出さない（二重表示防止）
   const hasPreApplication = new Set(
     applications
@@ -57,7 +62,11 @@ export function buildRenewalPlaceholders(
   );
 
   return workers
-    .filter((w) => isPrepListTarget(w, today) && !underReview.has(w.id) && !hasPreApplication.has(w.id))
+    .filter((w) => {
+      if (hasPreApplication.has(w.id)) return false;
+      if (submitReady.has(w.id)) return !reallyUnderReview.has(w.id);
+      return isPrepListTarget(w, today) && !underReview.has(w.id);
+    })
     .sort((a, b) => (a.residence_expiry_date ?? "").localeCompare(b.residence_expiry_date ?? ""))
     .map((w) => ({
       id: `${PLACEHOLDER_PREFIX}${w.id}`,

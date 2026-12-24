@@ -435,8 +435,8 @@ export function WorkerRenewalFields({
         <p className="rounded-lg bg-status-notice-bg px-2.5 py-1.5 text-[11px] text-status-notice-fg">
           {worker.status === "退職"
             ? "退職の人は申請一覧の「申請前＜入管提出！！＞」には出ません。"
-            : "在留期限が4か月より先（または未登録）のため、このままでは申請一覧の「申請前＜入管提出！！＞」に出ません。" +
-              (showPrepKind ? "上の「新規で申請書類準備として扱う」を選ぶと出ます。" : "")}
+            : "在留期限が4か月より先（または未登録）のため、申請一覧の「申請前＜入管提出！！＞」には、TODOのステータスを「入管へ申請！！」にすると出ます。" +
+              (showPrepKind ? "それより前から出すときは、上の「新規で申請書類準備として扱う」を選びます。" : "")}
         </p>
       )}
       <Button fullWidth disabled={busy} onClick={save}>
