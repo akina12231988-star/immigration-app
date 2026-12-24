@@ -9,10 +9,17 @@ import { setAppSetting } from "@/lib/supabase/queries/app-settings";
 import {
   STAMP_FEE_PAYERS,
   STAMP_FEE_RULES_SETTING_KEY,
+  isStampFeePayer,
   stampFeePayerLabel,
   type StampFeeOrgRule,
   type StampFeePayer,
 } from "@/lib/stamp-fee";
+import {
+  applyStampFeeOrgPatch,
+  isStampRuleEmpty,
+  matchStampFeeOrgs,
+  type StampFeeOrg,
+} from "@/lib/stamp-fee-org-list";
 
 const SELECT =
   "min-h-[36px] w-full rounded-lg border border-border bg-surface px-2 text-xs focus:border-brand focus:outline-none";
@@ -28,10 +35,12 @@ const BUILT_IN: { who: string; when: string; payer: string }[] = [
 // 適用開始日以降に登録した申請準備では、詳細画面でその負担に自動で設定する
 export function StampFeeRulesClient({
   initialRules,
+  supportedOrgs,
   orgNames,
   today,
 }: {
   initialRules: StampFeeOrgRule[];
+  supportedOrgs: StampFeeOrg[]; // 現在支援している所属機関
   orgNames: string[];
   today: string;
 }) {
@@ -41,6 +50,22 @@ export function StampFeeRulesClient({
   const [notice, setNotice] = useState<{ ok: boolean; message: string } | null>(null);
   const dirty = JSON.stringify(rules) !== saved;
   const names = useMemo(() => [...new Set(orgNames)].sort((a, b) => a.localeCompare(b, "ja")), [orgNames]);
+
+  // 現在支援している所属機関を全部並べ、登録済みの設定を引き当てる（当てはまらない設定は下の「そのほか」へ）
+  const { rows, others } = useMemo(() => matchStampFeeOrgs(supportedOrgs, rules), [supportedOrgs, rules]);
+  const savedRules = useMemo(() => JSON.parse(saved) as StampFeeOrgRule[], [saved]);
+  // 「未登録だけ」は保存済みの内容で絞る（選んだとたんに行が消えないように）
+  const unsetIds = useMemo(
+    () =>
+      new Set(matchStampFeeOrgs(supportedOrgs, savedRules).rows.filter((r) => isStampRuleEmpty(r.rule)).map((r) => r.org.id)),
+    [supportedOrgs, savedRules],
+  );
+  const [onlyUnset, setOnlyUnset] = useState(false);
+  const shown = onlyUnset ? rows.filter((r) => unsetIds.has(r.org.id)) : rows;
+  const setOrg = (name: string, patch: Partial<Pick<StampFeeOrgRule, "renewal" | "newApp" | "from">>) =>
+    setRules((prev) =>
+      applyStampFeeOrgPatch(prev, name, patch, today, `rule-${Date.now()}`, new Set(savedRules.map((r) => r.id))),
+    );
 
   const update = (id: string, patch: Partial<StampFeeOrgRule>) =>
     setRules((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
@@ -94,9 +119,27 @@ export function StampFeeRulesClient({
       <Card className="p-4">
         <h2 className="mb-1 text-sm font-bold">所属機関ごとの自動設定</h2>
         <p className="mb-3 text-[11px] text-muted">
-          「行を追加」で所属機関を選び、更新の申請・新規の申請の負担を選んで「保存」を押してください。
+          現在支援している所属機関を全部出しています。行ごとに更新の申請・新規の申請の負担を選び、最後に「保存」を押してください。
           特定技能2号に関わる申請は、ここでの設定にかかわらず本人負担です（下の「最初から決まっている自動設定」）。
         </p>
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-xs font-bold">
+          {[
+            { v: false, label: `支援している所属機関すべて（${rows.length}）` },
+            { v: true, label: `未登録だけ（${unsetIds.size}）` },
+          ].map((c) => (
+            <button
+              key={c.label}
+              type="button"
+              aria-pressed={onlyUnset === c.v}
+              onClick={() => setOnlyUnset(c.v)}
+              className={`min-h-[36px] rounded-full border px-3 ${
+                onlyUnset === c.v ? "border-brand bg-brand text-brand-foreground" : "border-border bg-surface text-muted"
+              }`}
+            >
+              {c.label}
+            </button>
+          ))}
+        </div>
         <div className="hidden grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_8.5rem_2.5rem] gap-2 px-1 pb-1 text-[11px] font-bold text-muted md:grid">
           <span>所属機関</span>
           <span>更新の申請（在留期間の更新）</span>
@@ -104,9 +147,73 @@ export function StampFeeRulesClient({
           <span>適用開始日</span>
           <span />
         </div>
-        {rules.length === 0 && <p className="rounded-lg bg-background p-3 text-xs text-muted">まだ登録がありません。</p>}
+        {shown.length === 0 && (
+          <p className="rounded-lg bg-background p-3 text-xs text-muted">
+            {onlyUnset ? "未登録の所属機関はありません。" : "現在支援している所属機関がありません。"}
+          </p>
+        )}
         <div className="flex flex-col gap-2">
-          {rules.map((r) => (
+          {shown.map(({ org, rule }) => {
+            const empty = isStampRuleEmpty(rule);
+            return (
+              <div
+                key={org.id}
+                className={`grid grid-cols-1 gap-2 rounded-xl border p-2 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_8.5rem_2.5rem] md:items-center ${
+                  empty ? "border-dashed border-border bg-surface" : "border-border bg-background"
+                }`}
+              >
+                <div className="min-w-0 px-1">
+                  <p className="flex flex-wrap items-center gap-1.5 text-xs font-bold">
+                    {org.name}
+                    {empty && (
+                      <span className="rounded-full bg-status-notice-bg px-2 py-0.5 text-[10px] text-status-notice-fg">
+                        未登録
+                      </span>
+                    )}
+                  </p>
+                  <p className="text-[11px] text-muted">
+                    {[
+                      `支援中 ${org.workerCount}名`,
+                      org.contractStatus,
+                      isStampFeePayer(org.orgDefault) ? `所属機関の情報では「${stampFeePayerLabel(org.orgDefault)}」` : "",
+                    ]
+                      .filter(Boolean)
+                      .join("・")}
+                  </p>
+                </div>
+                {payerSelect(rule?.renewal ?? "", (v) => setOrg(org.name, { renewal: v }), `${org.name}の更新の申請の負担`)}
+                {payerSelect(rule?.newApp ?? "", (v) => setOrg(org.name, { newApp: v }), `${org.name}の新規の申請の負担`)}
+                {rule ? (
+                  <>
+                    <input
+                      type="date"
+                      value={rule.from}
+                      onChange={(e) => setOrg(org.name, { from: e.target.value })}
+                      aria-label={`${org.name}の適用開始日`}
+                      className={SELECT}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => remove(rule.id)}
+                      aria-label={`${org.name}の設定を消す`}
+                      title="設定を消して未登録に戻す"
+                      className="flex h-9 w-9 items-center justify-center rounded-lg border border-border text-seal"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </>
+                ) : (
+                  <span className="hidden px-1 text-[11px] text-muted md:col-span-2 md:block">選ぶと今日から</span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        {others.length > 0 && (
+          <p className="mb-2 mt-4 text-xs font-bold text-muted">そのほかの所属機関（現在は支援していない機関・手で足した行）</p>
+        )}
+        <div className="flex flex-col gap-2">
+          {others.map((r) => (
             <div
               key={r.id}
               className="grid grid-cols-1 gap-2 rounded-xl border border-border bg-background p-2 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_8.5rem_2.5rem] md:items-center"
@@ -151,7 +258,7 @@ export function StampFeeRulesClient({
             className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-dashed border-brand px-3 text-xs font-bold text-brand"
           >
             <Plus size={14} />
-            行を追加
+            ほかの所属機関を追加
           </button>
           <button
             type="button"
